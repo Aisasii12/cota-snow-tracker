@@ -1,7 +1,18 @@
 import 'dart:math' as math;
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import '../models/resort.dart';
 import '../theme/app_theme.dart';
+
+/// ScaleGestureRecognizer that eagerly claims gestures inside the 3D viewport
+/// so vertical/diagonal drags never fight the parent ListView scroll.
+class _EagerScaleGestureRecognizer extends ScaleGestureRecognizer {
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    super.addAllowedPointer(event);
+    resolve(GestureDisposition.accepted);
+  }
+}
 
 class SkiMap3D extends StatefulWidget {
   final Resort resort;
@@ -20,11 +31,15 @@ class SkiMap3D extends StatefulWidget {
 }
 
 class _SkiMap3DState extends State<SkiMap3D> {
-  double _yaw = -0.32;
-  double _pitch = 0.72;
-  double _zoom = 1.08;
-  double _baseZoom = 1.08;
+  // Default view: dramatic front-quarter alpine view looking up the massif
+  double _yaw = 0.34;
+  double _pitch = 0.52;
+  double _zoom = 1.06;
+  double _baseZoom = 1.06;
   Offset? _lastFocal;
+  Offset? _startFocal;
+  double _totalDragDistance = 0.0;
+  int _maxPointersInGesture = 1;
 
   String _openFilter = 'all';
   bool _showLifts = true;
@@ -36,40 +51,63 @@ class _SkiMap3DState extends State<SkiMap3D> {
   final List<_ProjectedPoiHit> _poiHits = [];
   final List<_ProjectedPisteHit> _pisteHits = [];
 
+  /// Sculpted 3D alpine mountain massif elevation function (dramatic peaks, ridges & ski bowls).
   static double terrainHeight(double x, double z, Map3dData map) {
-    double baseSlope = (1.0 - z) * 0.34;
-    final s = map.terrainSeed * 0.13;
-    double ridge = math.sin(x * 2.8 + s) * 0.085 + math.cos(z * 2.4 - s) * 0.065;
-    double fine = math.sin((x + z) * 5.2 + s) * 0.025;
+    final s = map.terrainSeed * 0.17;
+    // Main alpine slope rising dramatically from base village (z = +1) toward high crest (z = -1)
+    final zNorm = ((1.0 - z) * 0.5).clamp(0.0, 1.0); // 0 at base, 1 at back ridge
+    double baseSlope = math.pow(zNorm, 1.18) * 0.72;
 
+    // Gentle tapering near lateral edges so the mountain has sculpted shoulders
+    final flankTaper = (1.0 - (x * x) * 0.24).clamp(0.55, 1.0);
+    baseSlope *= flankTaper;
+
+    // Main sculpted summit peaks along the upper massif
+    final mainPeak =
+        math.exp(-((x + 0.24) * (x + 0.24) * 3.8 + (z + 0.72) * (z + 0.72) * 4.5)) * 0.44;
+    final secondaryPeak =
+        math.exp(-((x - 0.38) * (x - 0.38) * 4.4 + (z + 0.58) * (z + 0.58) * 4.8)) * 0.36;
+    final spurPeak =
+        math.exp(-((x - 0.02) * (x - 0.02) * 6.0 + (z + 0.30) * (z + 0.30) * 5.2)) * 0.16;
+
+    // Natural jagged alpine ridges & gullies
+    final ridge1 = math.sin(x * 3.4 + s) * math.cos(z * 2.2 - s * 0.6) * 0.095 * (0.35 + zNorm * 0.65);
+    final ridge2 = math.sin((x * 5.5 - z * 4.2) + s) * 0.032 * (0.3 + zNorm * 0.7);
+    final crag = (math.cos(x * 8.0 + z * 6.5 + s).abs() - 0.5) * 0.025 * zNorm;
+
+    double styleMod = 0.0;
     if (map.terrainStyle == 'bowl') {
-      baseSlope += (x * x) * 0.16;
+      // Amphitheatre cirque enclosing a snowy bowl
+      styleMod = (x * x) * 0.28 * zNorm + mainPeak * 0.75 + secondaryPeak * 0.85;
     } else if (map.terrainStyle == 'peaks') {
-      final peak1 =
-          math.exp(-((x + 0.35) * (x + 0.35) + (z + 0.65) * (z + 0.65)) * 4.5) * 0.28;
-      final peak2 =
-          math.exp(-((x - 0.42) * (x - 0.42) + (z + 0.55) * (z + 0.55)) * 5.0) * 0.24;
-      baseSlope += peak1 + peak2;
+      // Dramatic twin jagged alpine summits
+      styleMod = mainPeak * 1.15 + secondaryPeak * 1.10 + spurPeak * 0.6;
     } else if (map.terrainStyle == 'valley') {
-      baseSlope += (x * x) * 0.12 - math.exp(-(x * x) * 5.0) * 0.06;
+      // Central carved glacial valley with twin flanking ridges
+      final valleyCut = math.exp(-(x * x) * 5.5) * 0.18 * (1.0 - zNorm * 0.3);
+      styleMod = (x * x) * 0.26 + mainPeak * 0.9 + secondaryPeak * 0.95 - valleyCut;
     } else {
-      baseSlope += math.exp(-((z + 0.55) * (z + 0.55)) * 4.0) * 0.16;
+      // High Pyrenean crest ridge
+      styleMod = mainPeak * 0.95 +
+          secondaryPeak * 0.9 +
+          math.exp(-((z + 0.62) * (z + 0.62)) * 5.0) * 0.22;
     }
-    return (baseSlope + ridge + fine).clamp(0.0, 1.05);
+
+    return (baseSlope + styleMod + ridge1 + ridge2 + crag).clamp(0.02, 1.32);
   }
 
   void _resetCamera() {
     widget.onTapHaptic?.call();
     setState(() {
-      _yaw = -0.32;
-      _pitch = 0.72;
-      _zoom = 1.08;
+      _yaw = 0.34;
+      _pitch = 0.52;
+      _zoom = 1.06;
     });
   }
 
   void _handleTap(Offset localPos) {
     _ProjectedPoiHit? bestPoi;
-    double bestPoiDist = 24.0;
+    double bestPoiDist = 26.0;
     for (final hit in _poiHits) {
       final d = (hit.screen - localPos).distance;
       if (d < bestPoiDist) {
@@ -87,7 +125,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
     }
 
     Piste3d? bestPiste;
-    double bestPisteDist = 18.0;
+    double bestPisteDist = 20.0;
     for (final hit in _pisteHits) {
       for (int i = 0; i < hit.screenPoints.length - 1; i++) {
         final d = _distPointToSegment(localPos, hit.screenPoints[i], hit.screenPoints[i + 1]);
@@ -132,6 +170,8 @@ class _SkiMap3DState extends State<SkiMap3D> {
               children: [
                 Text(
                   'Mapa 3D · ${widget.resort.name}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
                 ),
                 Text(
@@ -159,14 +199,14 @@ class _SkiMap3DState extends State<SkiMap3D> {
   static Color difficultyColor(String diff, bool isDark) {
     switch (diff) {
       case 'green':
-        return const Color(0xFF34D399);
+        return const Color(0xFF22C55E);
       case 'blue':
-        return const Color(0xFF60A5FA);
+        return const Color(0xFF3B82F6);
       case 'red':
-        return const Color(0xFFF87171);
+        return const Color(0xFFEF4444);
       case 'black':
       default:
-        return isDark ? const Color(0xFFFAFAFA) : const Color(0xFF09090B);
+        return isDark ? const Color(0xFFFAFAFA) : const Color(0xFF111114);
     }
   }
 
@@ -235,27 +275,65 @@ class _SkiMap3DState extends State<SkiMap3D> {
     final canvasWidget = ClipRRect(
       borderRadius: BorderRadius.circular(14),
       child: Container(
-        color: p.isDark ? const Color(0xFF060608) : const Color(0xFFECEEF2),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: p.isDark
+                ? const [Color(0xFF0B0C10), Color(0xFF050507)]
+                : const [Color(0xFFDCE2EC), Color(0xFFF1F3F7)],
+          ),
+        ),
         child: Stack(
           children: [
-            GestureDetector(
-              onScaleStart: (details) {
-                _baseZoom = _zoom;
-                _lastFocal = details.localFocalPoint;
+            RawGestureDetector(
+              gestures: <Type, GestureRecognizerFactory>{
+                _EagerScaleGestureRecognizer:
+                    GestureRecognizerFactoryWithHandlers<_EagerScaleGestureRecognizer>(
+                  () => _EagerScaleGestureRecognizer(),
+                  (_EagerScaleGestureRecognizer instance) {
+                    instance
+                      ..onStart = (details) {
+                        _baseZoom = _zoom;
+                        _lastFocal = details.localFocalPoint;
+                        _startFocal = details.localFocalPoint;
+                        _totalDragDistance = 0.0;
+                        _maxPointersInGesture = details.pointerCount;
+                      }
+                      ..onUpdate = (details) {
+                        if (details.pointerCount > _maxPointersInGesture) {
+                          _maxPointersInGesture = details.pointerCount;
+                        }
+                        setState(() {
+                          if (details.pointerCount >= 2) {
+                            _zoom = (_baseZoom * details.scale).clamp(0.72, 2.4);
+                          }
+                          if (_lastFocal != null) {
+                            final delta = details.localFocalPoint - _lastFocal!;
+                            _totalDragDistance += delta.distance;
+                            if (details.pointerCount == 1) {
+                              // Intuitive object-grab turntable controls:
+                              // Drag RIGHT -> front of mountain rotates RIGHT
+                              // Drag DOWN  -> tilts mountain top toward you (more top-down)
+                              _yaw += delta.dx * 0.0085;
+                              _pitch = (_pitch + delta.dy * 0.0068).clamp(0.24, 1.15);
+                            }
+                          }
+                          _lastFocal = details.localFocalPoint;
+                        });
+                      }
+                      ..onEnd = (_) {
+                        if (_maxPointersInGesture == 1 &&
+                            _totalDragDistance < 10.0 &&
+                            _startFocal != null) {
+                          _handleTap(_startFocal!);
+                        }
+                        _lastFocal = null;
+                        _startFocal = null;
+                      };
+                  },
+                ),
               },
-              onScaleUpdate: (details) {
-                setState(() {
-                  if (details.pointerCount >= 2) {
-                    _zoom = (_baseZoom * details.scale).clamp(0.75, 2.5);
-                  } else if (_lastFocal != null) {
-                    final delta = details.localFocalPoint - _lastFocal!;
-                    _yaw += delta.dx * 0.0085;
-                    _pitch = (_pitch + delta.dy * 0.0065).clamp(0.35, 1.28);
-                  }
-                  _lastFocal = details.localFocalPoint;
-                });
-              },
-              onTapUp: (details) => _handleTap(details.localPosition),
               child: CustomPaint(
                 size: Size.infinite,
                 painter: _Mountain3DPainter(
@@ -290,8 +368,8 @@ class _SkiMap3DState extends State<SkiMap3D> {
                     Icon(Icons.view_in_ar_rounded, size: 12, color: p.textPrimary),
                     const SizedBox(width: 5),
                     Text(
-                      '3D · ARRASTRA Y TOCA PISTAS',
-                      style: monoStyle(context, size: 9, weight: FontWeight.w600),
+                      '3D · GIRA Y PELLIZCA',
+                      style: monoStyle(context, size: 8.5, weight: FontWeight.w600),
                     ),
                   ],
                 ),
@@ -304,12 +382,12 @@ class _SkiMap3DState extends State<SkiMap3D> {
                 children: [
                   _camCtrlBtn(Icons.remove_rounded, () {
                     widget.onTapHaptic?.call();
-                    setState(() => _zoom = (_zoom - 0.18).clamp(0.75, 2.5));
+                    setState(() => _zoom = (_zoom - 0.18).clamp(0.72, 2.4));
                   }),
                   const SizedBox(width: 5),
                   _camCtrlBtn(Icons.add_rounded, () {
                     widget.onTapHaptic?.call();
-                    setState(() => _zoom = (_zoom + 0.18).clamp(0.75, 2.5));
+                    setState(() => _zoom = (_zoom + 0.18).clamp(0.72, 2.4));
                   }),
                   const SizedBox(width: 5),
                   _camCtrlBtn(Icons.refresh_rounded, _resetCamera),
@@ -323,26 +401,32 @@ class _SkiMap3DState extends State<SkiMap3D> {
             Positioned(
               bottom: 8,
               left: 10,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: p.bg.withValues(alpha: 0.82),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: p.border),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _legendDot(difficultyColor('green', p.isDark), 'V'),
-                    _legendDot(difficultyColor('blue', p.isDark), 'A'),
-                    _legendDot(difficultyColor('red', p.isDark), 'R'),
-                    _legendDot(difficultyColor('black', p.isDark), 'N'),
-                    const SizedBox(width: 6),
-                    Text(
-                      '— Abierta  -- Cerrada',
-                      style: monoStyle(context, size: 9, color: p.textSecondary),
-                    ),
-                  ],
+              right: 10,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: p.bg.withValues(alpha: 0.84),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: p.border),
+                  ),
+                  child: Wrap(
+                    spacing: 2,
+                    runSpacing: 2,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      _legendDot(difficultyColor('green', p.isDark), 'V'),
+                      _legendDot(difficultyColor('blue', p.isDark), 'A'),
+                      _legendDot(difficultyColor('red', p.isDark), 'R'),
+                      _legendDot(difficultyColor('black', p.isDark), 'N'),
+                      const SizedBox(width: 4),
+                      Text(
+                        '— Abierta  -- Cerrada',
+                        style: monoStyle(context, size: 8.5, color: p.textSecondary),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -364,7 +448,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
           if (widget.fullscreen)
             Expanded(child: canvasWidget)
           else
-            SizedBox(height: 295, width: double.infinity, child: canvasWidget),
+            SizedBox(height: 315, width: double.infinity, child: canvasWidget),
           const SizedBox(height: 10),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -511,7 +595,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
             decoration: BoxDecoration(color: c, shape: BoxShape.circle),
           ),
           const SizedBox(width: 3),
-          Text(letter, style: monoStyle(context, size: 9, weight: FontWeight.w700)),
+          Text(letter, style: monoStyle(context, size: 8.5, weight: FontWeight.w700)),
         ],
       ),
     );
@@ -607,6 +691,8 @@ class _SkiMap3DState extends State<SkiMap3D> {
                     Flexible(
                       child: Text(
                         piste.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 13.5,
                           fontWeight: FontWeight.w600,
@@ -636,7 +722,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
                 const SizedBox(height: 3),
                 Text(
                   '${difficultyLabel(piste.difficulty)} · ${piste.sector} · ${piste.lengthKm} km · Desnivel ${piste.verticalM} m',
-                  style: monoStyle(context, size: 10.5, color: p.textSecondary),
+                  style: monoStyle(context, size: 10, color: p.textSecondary),
                 ),
               ],
             ),
@@ -676,6 +762,8 @@ class _SkiMap3DState extends State<SkiMap3D> {
               children: [
                 Text(
                   poi.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
@@ -711,11 +799,11 @@ class _ProjectedPoint {
   const _ProjectedPoint(this.screen, this.depth);
 }
 
-class _QuadFace {
+class _PolyFace {
   final List<Offset> pts;
   final double depth;
   final Color fill;
-  const _QuadFace(this.pts, this.depth, this.fill);
+  const _PolyFace(this.pts, this.depth, this.fill);
 }
 
 class _ProjectedPoiHit {
@@ -760,27 +848,75 @@ class _Mountain3DPainter extends CustomPainter {
     required this.pisteHitsOut,
   });
 
+  /// Right-handed intuitive turntable projection:
+  /// Increasing yaw rotates the front (z > 0) to the RIGHT on screen.
+  /// Increasing pitch tilts the top forward (more top-down view).
   _ProjectedPoint _project(_Vec3 v, Size size) {
     final cy = math.cos(yaw);
     final sy = math.sin(yaw);
     final cp = math.cos(pitch);
     final sp = math.sin(pitch);
 
-    final x1 = v.x * cy - v.z * sy;
-    final z1 = v.x * sy + v.z * cy;
-    final y1 = v.y - 0.25;
+    // Center vertically around mountain mid-height (~0.42)
+    final x1 = v.x * cy + v.z * sy;
+    final z1 = -v.x * sy + v.z * cy;
+    final y1 = v.y - 0.40;
 
     final y2 = y1 * cp - z1 * sp;
     final z2 = y1 * sp + z1 * cp;
 
-    const camDist = 3.4;
-    final denom = (camDist - z2).clamp(0.6, 10.0);
-    final persp = (math.min(size.width, size.height) * 0.92 * zoom) / denom;
+    const camDist = 3.55;
+    final denom = (camDist - z2).clamp(0.7, 10.0);
+    final persp = (math.min(size.width, size.height) * 0.94 * zoom) / denom;
 
     return _ProjectedPoint(
-      Offset(size.width * 0.5 + x1 * persp, size.height * 0.54 - y2 * persp),
+      Offset(size.width * 0.5 + x1 * persp, size.height * 0.56 - y2 * persp),
       z2,
     );
+  }
+
+  Color _shadeMountainTri(_Vec3 a, _Vec3 b, _Vec3 c) {
+    final ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z;
+    final vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
+    var nx = vy * uz - vz * uy;
+    var ny = vz * ux - vx * uz;
+    var nz = vx * uy - vy * ux;
+    final len = math.sqrt(nx * nx + ny * ny + nz * nz);
+    if (len > 1e-6) {
+      nx /= len;
+      ny /= len;
+      nz /= len;
+    }
+    if (ny < 0) {
+      nx = -nx;
+      ny = -ny;
+      nz = -nz;
+    }
+
+    // Alpine directional sunlight from upper-left-front
+    const lx = -0.52, ly = 0.72, lz = 0.46;
+    final sun = (nx * lx + ny * ly + nz * lz).clamp(0.0, 1.0);
+    // Subtle cool sky bounce on shaded slopes
+    final skyFill = (ny * 0.5 + 0.5).clamp(0.0, 1.0);
+    final avgH = (a.y + b.y + c.y) / 3.0;
+
+    // Steep slopes expose rocky granite crags; gentle/high slopes carry crisp bright snowpack
+    final snowMask = (((ny - 0.56) * 2.8) + (avgH - 0.20) * 0.95).clamp(0.0, 1.0);
+
+    if (palette.isDark) {
+      // Dark minimalist monochrome mountain: charcoal rock crags -> crisp silver-white snow peaks
+      final rockL = 24.0 + sun * 34.0 + skyFill * 10.0;
+      final snowL = 56.0 + sun * 124.0 + avgH * 42.0;
+      final lum = (rockL * (1.0 - snowMask) + snowL * snowMask).round().clamp(18, 224);
+      final blueTint = (lum + (snowMask * 8).round()).clamp(0, 236);
+      return Color.fromARGB(255, lum, (lum + 2).clamp(0, 230), blueTint);
+    } else {
+      // Light "Modo Nieve" alpine relief: slate rock -> pure sunlit white snow
+      final rockL = 102.0 + sun * 52.0;
+      final snowL = 186.0 + sun * 58.0 + avgH * 14.0;
+      final lum = (rockL * (1.0 - snowMask) + snowL * snowMask).round().clamp(96, 252);
+      return Color.fromARGB(255, (lum - 2).clamp(0, 255), lum, (lum + 5).clamp(0, 255));
+    }
   }
 
   @override
@@ -789,8 +925,20 @@ class _Mountain3DPainter extends CustomPainter {
     pisteHitsOut.clear();
 
     final map = resort.map3d;
-    const grid = 20;
+    const grid = 26;
+    const baseY = -0.18;
 
+    // 1. Soft drop shadow beneath the 3D massif pedestal
+    final shadowCenter = _project(const _Vec3(0, baseY - 0.04, 0), size).screen;
+    final shadowW = math.min(size.width, size.height) * 0.72 * zoom;
+    canvas.drawOval(
+      Rect.fromCenter(center: shadowCenter, width: shadowW, height: shadowW * 0.42),
+      Paint()
+        ..color = Colors.black.withValues(alpha: palette.isDark ? 0.55 : 0.14)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 18),
+    );
+
+    // 2. Build sculpted mountain vertex grid + base skirt vertices
     final verts = List.generate(grid + 1, (iz) {
       final z = -1.0 + (iz / grid) * 2.0;
       return List.generate(grid + 1, (ix) {
@@ -805,83 +953,121 @@ class _Mountain3DPainter extends CustomPainter {
       (iz) => List.generate(grid + 1, (ix) => _project(verts[iz][ix], size)),
     );
 
-    const lx = -0.45, ly = 0.78, lz = 0.42;
+    final faces = <_PolyFace>[];
 
-    final faces = <_QuadFace>[];
+    // 3. Solid 3D geological cutaway base walls around all 4 edges of the massif
+    void addWallQuad(_Vec3 topA, _Vec3 topB, _ProjectedPoint pTopA, _ProjectedPoint pTopB, double shadeFactor) {
+      final pBotA = _project(_Vec3(topA.x, baseY, topA.z), size);
+      final pBotB = _project(_Vec3(topB.x, baseY, topB.z), size);
+      final depth = (pTopA.depth + pTopB.depth + pBotA.depth + pBotB.depth) * 0.25;
+      final int lum = palette.isDark
+          ? (16 + shadeFactor * 16).round()
+          : (84 + shadeFactor * 36).round();
+      faces.add(_PolyFace(
+        [pTopA.screen, pTopB.screen, pBotB.screen, pBotA.screen],
+        depth,
+        Color.fromARGB(255, lum, lum, (lum + 4).clamp(0, 255)),
+      ));
+    }
+
+    for (int i = 0; i < grid; i++) {
+      // Front wall (z = +1)
+      addWallQuad(verts[grid][i], verts[grid][i + 1], projVerts[grid][i], projVerts[grid][i + 1], 0.9);
+      // Back wall (z = -1)
+      addWallQuad(verts[0][i + 1], verts[0][i], projVerts[0][i + 1], projVerts[0][i], 0.35);
+      // Left wall (x = -1)
+      addWallQuad(verts[i][0], verts[i + 1][0], projVerts[i][0], projVerts[i + 1][0], 0.65);
+      // Right wall (x = +1)
+      addWallQuad(verts[i + 1][grid], verts[i][grid], projVerts[i + 1][grid], projVerts[i][grid], 0.45);
+    }
+
+    // 4. Triangulated sculpted mountain surface (2 shaded triangles per cell, ZERO wireframe grid!)
     for (int iz = 0; iz < grid; iz++) {
       for (int ix = 0; ix < grid; ix++) {
         final v00 = verts[iz][ix];
         final v10 = verts[iz][ix + 1];
         final v01 = verts[iz + 1][ix];
+        final v11 = verts[iz + 1][ix + 1];
 
-        final ax = v10.x - v00.x, ay = v10.y - v00.y, az = v10.z - v00.z;
-        final bx = v01.x - v00.x, by = v01.y - v00.y, bz = v01.z - v00.z;
-        var nx = by * az - bz * ay;
-        var ny = bz * ax - bx * az;
-        var nz = bx * ay - by * ax;
-        final nlen = math.sqrt(nx * nx + ny * ny + nz * nz);
-        if (nlen > 1e-6) {
-          nx /= nlen;
-          ny /= nlen;
-          nz /= nlen;
-        }
-        if (ny < 0) {
-          nx = -nx;
-          ny = -ny;
-          nz = -nz;
-        }
+        final p00 = projVerts[iz][ix];
+        final p10 = projVerts[iz][ix + 1];
+        final p01 = projVerts[iz + 1][ix];
+        final p11 = projVerts[iz + 1][ix + 1];
 
-        final dot = (nx * lx + ny * ly + nz * lz).clamp(0.0, 1.0);
-        final avgH = (v00.y + v10.y + v01.y) / 3.0;
-        final depth = (projVerts[iz][ix].depth +
-                projVerts[iz][ix + 1].depth +
-                projVerts[iz + 1][ix + 1].depth +
-                projVerts[iz + 1][ix].depth) *
-            0.25;
+        // Triangle 1: (00, 10, 11)
+        faces.add(_PolyFace(
+          [p00.screen, p10.screen, p11.screen],
+          (p00.depth + p10.depth + p11.depth) / 3.0,
+          _shadeMountainTri(v00, v10, v11),
+        ));
 
-        final int shade;
-        if (palette.isDark) {
-          shade = (22 + dot * 54 + avgH * 46).round().clamp(16, 130);
-        } else {
-          shade = (165 + dot * 56 + avgH * 30).round().clamp(155, 250);
-        }
-
-        faces.add(_QuadFace(
-          [
-            projVerts[iz][ix].screen,
-            projVerts[iz][ix + 1].screen,
-            projVerts[iz + 1][ix + 1].screen,
-            projVerts[iz + 1][ix].screen,
-          ],
-          depth,
-          Color.fromARGB(255, shade, shade, (shade + 3).clamp(0, 255)),
+        // Triangle 2: (00, 11, 01)
+        faces.add(_PolyFace(
+          [p00.screen, p11.screen, p01.screen],
+          (p00.depth + p11.depth + p01.depth) / 3.0,
+          _shadeMountainTri(v00, v11, v01),
         ));
       }
     }
 
+    // Painter's algorithm (back-to-front)
     faces.sort((a, b) => a.depth.compareTo(b.depth));
 
-    final wirePaint = Paint()
-      ..color = (palette.isDark ? Colors.white : Colors.black).withValues(alpha: 0.06)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.6;
-
     for (final f in faces) {
-      final path = Path()
-        ..moveTo(f.pts[0].dx, f.pts[0].dy)
-        ..lineTo(f.pts[1].dx, f.pts[1].dy)
-        ..lineTo(f.pts[2].dx, f.pts[2].dy)
-        ..lineTo(f.pts[3].dx, f.pts[3].dy)
-        ..close();
-      canvas.drawPath(path, Paint()..color = f.fill);
-      canvas.drawPath(path, wirePaint);
+      final path = Path()..moveTo(f.pts[0].dx, f.pts[0].dy);
+      for (int i = 1; i < f.pts.length; i++) {
+        path.lineTo(f.pts[i].dx, f.pts[i].dy);
+      }
+      path.close();
+      // Draw fill + tiny matching stroke to prevent sub-pixel seam gaps between triangles
+      final paint = Paint()..color = f.fill;
+      canvas.drawPath(path, paint);
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = f.fill
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.6,
+      );
     }
 
+    // 5. Miniature alpine pine trees along lower treeline for instant mountain scale
+    final treeRand = math.Random(map.terrainSeed + 77);
+    final treeColor = palette.isDark
+        ? const Color(0x9927272E)
+        : const Color(0x993F3F46);
+    final treePaint = Paint()..color = treeColor;
+    for (int t = 0; t < 28; t++) {
+      final tx = -0.88 + treeRand.nextDouble() * 1.76;
+      final tz = 0.20 + treeRand.nextDouble() * 0.72;
+      final th = _SkiMap3DState.terrainHeight(tx, tz, map);
+      if (th > 0.45) continue;
+      final base = _project(_Vec3(tx, th, tz), size).screen;
+      final tip = _project(_Vec3(tx, th + 0.065, tz), size).screen;
+      final wTree = 3.2 * zoom;
+      final treePath = Path()
+        ..moveTo(tip.dx, tip.dy)
+        ..lineTo(base.dx - wTree, base.dy)
+        ..lineTo(base.dx + wTree, base.dy)
+        ..close();
+      canvas.drawPath(treePath, treePaint);
+    }
+
+    // 6. Pistes draped cleanly over the sculpted mountain slopes
     for (final piste in pistes) {
       if (piste.points.length < 2) continue;
       final screenPts = <Offset>[];
-      for (final pt in piste.points) {
-        final h = _SkiMap3DState.terrainHeight(pt[0], pt[1], map) + 0.018;
+      // Subdivide segments slightly so lines hug the curved 3D slope tightly
+      for (int i = 0; i < piste.points.length; i++) {
+        final pt = piste.points[i];
+        if (i > 0) {
+          final prev = piste.points[i - 1];
+          final mx = (prev[0] + pt[0]) * 0.5;
+          final mz = (prev[1] + pt[1]) * 0.5;
+          final mh = _SkiMap3DState.terrainHeight(mx, mz, map) + 0.022;
+          screenPts.add(_project(_Vec3(mx, mh, mz), size).screen);
+        }
+        final h = _SkiMap3DState.terrainHeight(pt[0], pt[1], map) + 0.022;
         screenPts.add(_project(_Vec3(pt[0], h, pt[1]), size).screen);
       }
       pisteHitsOut.add(_ProjectedPisteHit(piste, screenPts));
@@ -890,6 +1076,17 @@ class _Mountain3DPainter extends CustomPainter {
       final baseColor = _SkiMap3DState.difficultyColor(piste.difficulty, palette.isDark);
 
       if (piste.open) {
+        // Subtle contrast casing so colored pistes pop crisply against snow
+        _drawPolyline(
+          canvas,
+          screenPts,
+          Paint()
+            ..color = (palette.isDark ? Colors.black : Colors.white).withValues(alpha: 0.6)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = isSelected ? 7.5 : 4.4
+            ..strokeCap = StrokeCap.round
+            ..strokeJoin = StrokeJoin.round,
+        );
         if (isSelected) {
           _drawPolyline(
             canvas,
@@ -897,7 +1094,7 @@ class _Mountain3DPainter extends CustomPainter {
             Paint()
               ..color = baseColor.withValues(alpha: 0.35)
               ..style = PaintingStyle.stroke
-              ..strokeWidth = 9.0
+              ..strokeWidth = 11.0
               ..strokeCap = StrokeCap.round
               ..strokeJoin = StrokeJoin.round,
           );
@@ -908,7 +1105,7 @@ class _Mountain3DPainter extends CustomPainter {
           Paint()
             ..color = baseColor
             ..style = PaintingStyle.stroke
-            ..strokeWidth = isSelected ? 4.0 : 2.5
+            ..strokeWidth = isSelected ? 4.2 : 2.6
             ..strokeCap = StrokeCap.round
             ..strokeJoin = StrokeJoin.round,
         );
@@ -917,23 +1114,24 @@ class _Mountain3DPainter extends CustomPainter {
           canvas,
           screenPts,
           Paint()
-            ..color = isSelected ? baseColor : palette.textMuted.withValues(alpha: 0.72)
+            ..color = isSelected ? baseColor : palette.textMuted.withValues(alpha: 0.78)
             ..style = PaintingStyle.stroke
-            ..strokeWidth = isSelected ? 3.2 : 1.7
+            ..strokeWidth = isSelected ? 3.2 : 1.8
             ..strokeCap = StrokeCap.round,
         );
       }
     }
 
+    // 7. 3D Ski lifts (pylons + elevated cable)
     if (showLifts) {
       for (final lift in map.lifts) {
         final x1 = lift.start[0], z1 = lift.start[1];
         final x2 = lift.end[0], z2 = lift.end[1];
         final liftColor = lift.open
             ? (palette.isDark
-                ? Colors.white.withValues(alpha: 0.85)
-                : Colors.black.withValues(alpha: 0.8))
-            : palette.textMuted.withValues(alpha: 0.4);
+                ? Colors.white.withValues(alpha: 0.9)
+                : const Color(0xFF18181B).withValues(alpha: 0.85))
+            : palette.textMuted.withValues(alpha: 0.45);
 
         final cablePts = <Offset>[];
         const segs = 5;
@@ -943,14 +1141,14 @@ class _Mountain3DPainter extends CustomPainter {
           final z = z1 + (z2 - z1) * t;
           final hGround = _SkiMap3DState.terrainHeight(x, z, map);
           final pGround = _project(_Vec3(x, hGround, z), size).screen;
-          final pTop = _project(_Vec3(x, hGround + 0.065, z), size).screen;
+          final pTop = _project(_Vec3(x, hGround + 0.075, z), size).screen;
           cablePts.add(pTop);
 
           canvas.drawLine(
             pGround,
             pTop,
             Paint()
-              ..color = liftColor.withValues(alpha: 0.65)
+              ..color = liftColor.withValues(alpha: 0.72)
               ..strokeWidth = 1.4,
           );
         }
@@ -960,13 +1158,14 @@ class _Mountain3DPainter extends CustomPainter {
           Paint()
             ..color = liftColor
             ..style = PaintingStyle.stroke
-            ..strokeWidth = lift.type == 'gondola' ? 1.8 : 1.2,
+            ..strokeWidth = lift.type == 'gondola' ? 1.9 : 1.3,
         );
       }
     }
 
+    // 8. Sector summit / elevation tags
     for (final sec in map.sectors) {
-      final h = _SkiMap3DState.terrainHeight(sec.x, sec.z, map) + 0.11;
+      final h = _SkiMap3DState.terrainHeight(sec.x, sec.z, map) + 0.14;
       final pt = _project(_Vec3(sec.x, h, sec.z), size).screen;
       final tp = TextPainter(
         text: TextSpan(
@@ -974,24 +1173,32 @@ class _Mountain3DPainter extends CustomPainter {
           style: TextStyle(
             fontFamily: 'monospace',
             fontSize: 8.5,
-            fontWeight: FontWeight.w600,
-            color: palette.textSecondary.withValues(alpha: 0.9),
+            fontWeight: FontWeight.w700,
+            color: palette.textPrimary,
           ),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
       final bgRect = RRect.fromRectAndRadius(
-        Rect.fromCenter(center: pt, width: tp.width + 8, height: tp.height + 4),
-        const Radius.circular(4),
+        Rect.fromCenter(center: pt, width: tp.width + 10, height: tp.height + 5),
+        const Radius.circular(5),
       );
-      canvas.drawRRect(bgRect, Paint()..color = palette.bg.withValues(alpha: 0.72));
+      canvas.drawRRect(bgRect, Paint()..color = palette.bg.withValues(alpha: 0.82));
+      canvas.drawRRect(
+        bgRect,
+        Paint()
+          ..color = palette.borderStrong
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.8,
+      );
       tp.paint(canvas, Offset(pt.dx - tp.width / 2, pt.dy - tp.height / 2));
     }
 
+    // 9. Tappable POI service markers (WC, Cafeterías, Alquiler, Escuela, Parking, Enfermería)
     final projectedPois = <_ProjectedPoiHit>[];
     for (final poi in map.pois) {
       if (!visiblePois.contains(poi.type)) continue;
-      final h = _SkiMap3DState.terrainHeight(poi.x, poi.z, map) + 0.055;
+      final h = _SkiMap3DState.terrainHeight(poi.x, poi.z, map) + 0.065;
       final pr = _project(_Vec3(poi.x, h, poi.z), size);
       projectedPois.add(_ProjectedPoiHit(poi, pr.screen, pr.depth));
     }
@@ -1004,6 +1211,11 @@ class _Mountain3DPainter extends CustomPainter {
       final fill = isSel ? palette.accent : palette.surface;
       final fg = isSel ? palette.accentInk : palette.textPrimary;
 
+      canvas.drawCircle(
+        hit.screen + const Offset(0, 1.5),
+        r,
+        Paint()..color = Colors.black.withValues(alpha: 0.3),
+      );
       canvas.drawCircle(hit.screen, r, Paint()..color = fill);
       canvas.drawCircle(
         hit.screen,
@@ -1011,7 +1223,7 @@ class _Mountain3DPainter extends CustomPainter {
         Paint()
           ..color = isSel ? palette.accent : palette.borderStrong
           ..style = PaintingStyle.stroke
-          ..strokeWidth = isSel ? 2.0 : 1.2,
+          ..strokeWidth = isSel ? 2.0 : 1.3,
       );
 
       final code = _poiCode(hit.poi.type);

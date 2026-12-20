@@ -1,11 +1,11 @@
 import 'dart:io';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../models/resort.dart';
 import '../services/app_controller.dart';
 import '../services/update_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/resort_logo.dart';
 
 class SettingsScreen extends StatefulWidget {
   final AppController controller;
@@ -225,14 +225,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                       ),
                                     ),
                                     const SizedBox(width: 7),
-                                    Text(
-                                      c.isLiveConnected
-                                          ? 'Conectado en directo · Open-Meteo'
-                                          : 'Respaldo local · Sin red externa',
-                                      style: TextStyle(
-                                        fontSize: 13.5,
-                                        fontWeight: FontWeight.w600,
-                                        color: p.textPrimary,
+                                    Expanded(
+                                      child: Text(
+                                        c.isLiveConnected
+                                            ? (c.isSnowReportsLive
+                                                ? 'En directo · Open-Meteo + Infonieve'
+                                                : 'En directo · Open-Meteo')
+                                            : 'Respaldo local · Sin red externa',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: p.textPrimary,
+                                        ),
                                       ),
                                     ),
                                   ],
@@ -240,11 +246,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 const SizedBox(height: 3),
                                 Text(
                                   'Última comprobación: ${_formatSyncTime(c.lastSyncedAt)} · ${c.resorts.length} estaciones',
-                                  style: monoStyle(context, size: 10.5, color: p.textMuted),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: monoStyle(context, size: 10, color: p.textMuted),
                                 ),
                               ],
                             ),
                           ),
+                          const SizedBox(width: 8),
                           OutlinedButton(
                             style: OutlinedButton.styleFrom(
                               foregroundColor: p.textPrimary,
@@ -322,14 +331,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                               child: Row(
                                 children: [
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(8),
-                                    child: SizedBox(
-                                      width: 32,
-                                      height: 32,
-                                      child: SvgPicture.asset(watched[i].logo),
-                                    ),
-                                  ),
+                                  ResortLogo(resort: watched[i], size: 34, borderRadius: 9),
                                   const SizedBox(width: 10),
                                   Expanded(
                                     child: Column(
@@ -337,6 +339,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                       children: [
                                         Text(
                                           watched[i].name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
                                             fontSize: 13.5,
                                             fontWeight: FontWeight.w600,
@@ -345,6 +349,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                         ),
                                         Text(
                                           watched[i].location,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
                                           style: TextStyle(fontSize: 11.5, color: p.textMuted),
                                         ),
                                       ],
@@ -489,26 +495,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Versión instalada: v${c.currentVersion}',
-                                    style: TextStyle(
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: p.textPrimary,
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Versión instalada: v${c.currentVersion}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: p.textPrimary,
+                                      ),
                                     ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    c.githubRepo,
-                                    style: monoStyle(context, size: 10.5, color: p.textMuted),
-                                  ),
-                                ],
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      c.githubRepo,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: monoStyle(context, size: 10.5, color: p.textMuted),
+                                    ),
+                                  ],
+                                ),
                               ),
+                              const SizedBox(width: 8),
                               OutlinedButton(
                                 style: OutlinedButton.styleFrom(
                                   foregroundColor: p.textPrimary,
@@ -593,8 +605,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ],
                           const SizedBox(height: 12),
                           Text(
-                            'Token de lectura GitHub (opcional para repo privado)',
-                            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: p.textSecondary),
+                            'Token de lectura GitHub (solo necesario si tu repo es privado)',
+                            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: p.textSecondary),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            'GitHub → Settings → Developer settings → Fine-grained tokens → Only select "cota-snow-tracker" → Repository permissions → Contents: Read-only.',
+                            style: TextStyle(fontSize: 10.5, color: p.textMuted, height: 1.35),
                           ),
                           const SizedBox(height: 6),
                           Row(
@@ -736,14 +753,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, size: 15, color: active ? p.accentInk : p.textSecondary),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                  color: active ? p.accentInk : p.textSecondary,
+              Icon(icon, size: 14, color: active ? p.accentInk : p.textSecondary),
+              const SizedBox(width: 5),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                    color: active ? p.accentInk : p.textSecondary,
+                  ),
                 ),
               ),
             ],

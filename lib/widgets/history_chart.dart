@@ -94,34 +94,38 @@ class _HistoryChartState extends State<HistoryChart> {
           ),
           const SizedBox(height: 12),
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${_formatDate(activePt.daysAgo)}${activePt.snowfallCm > 0 ? ' · Nevada +${activePt.snowfallCm} cm' : ''}',
-                    style: monoStyle(context, size: 10.5, color: p.textMuted),
-                  ),
-                  const SizedBox(height: 2),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.baseline,
-                    textBaseline: TextBaseline.alphabetic,
-                    children: [
-                      Text(
-                        _formatVal(_valueFor(activePt)),
-                        style: monoStyle(context, size: 24, weight: FontWeight.w700),
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        _unit(),
-                        style: monoStyle(context, size: 12, color: p.textSecondary),
-                      ),
-                    ],
-                  ),
-                ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${_formatDate(activePt.daysAgo)}${activePt.snowfallCm > 0 ? ' · Nevada +${activePt.snowfallCm} cm' : ''}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: monoStyle(context, size: 10.5, color: p.textMuted),
+                    ),
+                    const SizedBox(height: 2),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: [
+                        Text(
+                          _formatVal(_valueFor(activePt)),
+                          style: monoStyle(context, size: 24, weight: FontWeight.w700),
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          _unit(),
+                          style: monoStyle(context, size: 12, color: p.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
@@ -180,12 +184,16 @@ class _HistoryChartState extends State<HistoryChart> {
           ),
           const SizedBox(height: 8),
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                'Espesor: ${activePt.snowDepthCm} cm · Km: ${activePt.kmOpen} · Pistas: ${activePt.pistesOpen}',
-                style: monoStyle(context, size: 10, color: p.textSecondary),
+              Expanded(
+                child: Text(
+                  'Espesor: ${activePt.snowDepthCm} cm · Km: ${activePt.kmOpen} · Pistas: ${activePt.pistesOpen}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: monoStyle(context, size: 10, color: p.textSecondary),
+                ),
               ),
+              const SizedBox(width: 8),
               Text(
                 'Desliza',
                 style: TextStyle(fontSize: 10, color: p.textMuted),

@@ -39,6 +39,7 @@ class LastSnowfall {
   final double kmAfter;
   final double kmGained;
   final String resultingQuality;
+  final bool isRealData;
 
   LastSnowfall({
     required this.daysAgo,
@@ -54,6 +55,7 @@ class LastSnowfall {
     required this.kmAfter,
     required this.kmGained,
     required this.resultingQuality,
+    this.isRealData = false,
   });
 
   factory LastSnowfall.fromJson(Map<String, dynamic> j) => LastSnowfall(
@@ -140,6 +142,20 @@ class WebcamInfo {
         hasLift: j['hasLift'] as bool,
         hasTrees: j['hasTrees'] as bool,
       );
+}
+
+class LiveWebcam {
+  final String id;
+  final String name;
+  final String liveUrl;
+  final DateTime? capturedAt;
+
+  const LiveWebcam({
+    required this.id,
+    required this.name,
+    required this.liveUrl,
+    this.capturedAt,
+  });
 }
 
 class RoadAccess {
@@ -314,10 +330,10 @@ class Map3dData {
 
 class HistoryPoint {
   final int daysAgo;
-  final int snowDepthCm;
-  final double kmOpen;
-  final int pistesOpen;
-  final int snowfallCm;
+  int snowDepthCm;
+  double kmOpen;
+  int pistesOpen;
+  int snowfallCm;
 
   HistoryPoint({
     required this.daysAgo,
@@ -370,21 +386,24 @@ class Resort {
   final int elevationMid;
   final String logo;
   final String officialWebcamUrl;
-  final String status;
+
+  String status;
+  String? reportDateLabel;
+  bool hasLiveSnowReport;
+  bool hasLiveWeather;
 
   bool isSnowingNow;
   double currentSnowRateCmH;
   int snowDepthMin;
   int snowDepthMax;
-  int snowDensity;
   String snowQuality;
-  final double kmTotal;
+  double kmTotal;
   double kmOpen;
-  final int pistesTotal;
+  int pistesTotal;
   int pistesOpen;
   final PistesBreakdown pistesBreakdown;
-  final int liftsOpen;
-  final int liftsTotal;
+  int liftsOpen;
+  int liftsTotal;
   TempInfo temp;
   LastSnowfall lastSnowfall;
   List<ForecastDay> forecast;
@@ -407,11 +426,13 @@ class Resort {
     required this.logo,
     required this.officialWebcamUrl,
     required this.status,
+    this.reportDateLabel,
+    this.hasLiveSnowReport = false,
+    this.hasLiveWeather = false,
     required this.isSnowingNow,
     required this.currentSnowRateCmH,
     required this.snowDepthMin,
     required this.snowDepthMax,
-    required this.snowDensity,
     required this.snowQuality,
     required this.kmTotal,
     required this.kmOpen,
@@ -428,6 +449,83 @@ class Resort {
     required this.map3d,
     required this.history30d,
   });
+
+  static const Map<String, String> _infonieveSlugs = {
+    'grandvalira': 'grandvalira',
+    'ordino-arcalis': 'ordino-arcalis',
+    'pal-arinsal': 'pal-arinsal',
+    'alto-campoo': 'alto-campoo',
+    'cerler': 'cerler',
+    'formigal-panticosa': 'formigal-panticosa',
+    'javalambre': 'javalambre',
+    'valdelinares': 'valdelinares',
+    'astun': 'astun',
+    'baqueira-beret': 'baqueira-beret',
+    'boi-taull': 'boi-taull',
+    'candanchu': 'candanchu',
+    'espot-esqui': 'espot',
+    'fuentes-de-invierno': 'fuentes-de-invierno',
+    'la-molina': 'la-molina',
+    'la-pinilla': 'la-pinilla',
+    'manzaneda': 'manzaneda',
+    'masella': 'masella',
+    'port-aine': 'port-aine',
+    'port-del-comte': 'port-del-comte',
+    'puerto-navacerrada': 'puerto-de-navacerrada',
+    'san-isidro': 'san-isidro',
+    'sierra-bejar': 'sierra-de-bejar',
+    'sierra-nevada': 'sierra-nevada',
+    'tavascan': 'tavascan',
+    'valdesqui': 'valdesqui',
+    'valdezcaray': 'valdezcaray',
+    'valgrande-pajares': 'valgrande-pajares',
+    'vall-de-nuria': 'vall-de-nuria',
+    'valle-laciana-leitariegos': 'valle-laciana-leitariegos',
+    'vallter-2000': 'vallter',
+    'lunada': 'lunada',
+    'punto-nieve-santa-ines': 'punto-de-nieve-santa-ines',
+    'larra-belagua': 'larra-belagua',
+    'llanos-del-hospital': 'llanos-del-hospital',
+    'tuixent-la-vansa': 'tuixent-la-vansa',
+    'aransa': 'aransa',
+    'llessui-lles': 'lles',
+    'guils-fontanera': 'guils-fontanera',
+    'puerto-la-ragua': 'puerto-de-la-ragua',
+    'somport-candanchu': 'candanchu',
+    'balneario-panticosa': 'panticosa',
+    'pineta': 'pineta',
+    'navafria': 'navafria',
+  };
+
+  static const Map<String, String> _fallbackWebcamSlugs = {
+    'formigal-panticosa': 'formigal',
+    'balneario-panticosa': 'panticosa',
+    'somport-candanchu': 'candanchu',
+  };
+
+  String get infonieveSlug => _infonieveSlugs[id] ?? id;
+  String? get fallbackWebcamSlug => _fallbackWebcamSlugs[id];
+
+  String get monogram {
+    final cleaned = name
+        .replaceAll('Aramón ', '')
+        .replaceAll('Puerto de ', '')
+        .replaceAll('Espacio Nórdico ', '')
+        .replaceAll('Valle Laciana · ', '')
+        .replaceAll('Sierra de ', '')
+        .replaceAll('·', ' ')
+        .replaceAll('-', ' ');
+    final words = cleaned.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    if (words.isEmpty) return 'CT';
+    if (words.length == 1) {
+      final w = words.first.toUpperCase();
+      return w.length >= 2 ? w.substring(0, 2) : w;
+    }
+    final skip = {'DE', 'DEL', 'LA', 'EL', 'LOS', 'LAS', 'Y'};
+    final significant = words.where((w) => !skip.contains(w.toUpperCase())).toList();
+    final src = significant.length >= 2 ? significant : words;
+    return '${src[0][0]}${src[1][0]}'.toUpperCase();
+  }
 
   int get forecastNext48hCm {
     int sum = 0;
@@ -475,7 +573,6 @@ class Resort {
         currentSnowRateCmH: (j['currentSnowRateCmH'] as num).toDouble(),
         snowDepthMin: (j['snowDepthMin'] as num).toInt(),
         snowDepthMax: (j['snowDepthMax'] as num).toInt(),
-        snowDensity: (j['snowDensity'] as num).toInt(),
         snowQuality: j['snowQuality'] as String,
         kmTotal: (j['kmTotal'] as num).toDouble(),
         kmOpen: (j['kmOpen'] as num).toDouble(),
@@ -544,7 +641,6 @@ class AlertRecord {
 
 enum ResortSortKey {
   country,
-  snowDensity,
   snowDepth,
   kmOpen,
   kmTotal,

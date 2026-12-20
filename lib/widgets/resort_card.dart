@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import '../models/resort.dart';
 import '../theme/app_theme.dart';
+import 'resort_logo.dart';
 
 class ResortCard extends StatelessWidget {
   final Resort resort;
@@ -25,12 +25,14 @@ class ResortCard extends StatelessWidget {
     required this.onNotificationTap,
   });
 
-  String _formatKm(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(1);
+  String _formatKm(double v) =>
+      v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(1);
 
   @override
   Widget build(BuildContext context) {
     final p = context.cota;
     final roadWarn = resort.worstRoadStatus != 'open';
+    final isClosed = resort.status.toLowerCase() == 'cerrada';
 
     return Material(
       color: p.surface,
@@ -46,18 +48,8 @@ class ResortCard extends StatelessWidget {
           ),
           child: Row(
             children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: SizedBox(
-                  width: 46,
-                  height: 46,
-                  child: SvgPicture.asset(
-                    resort.logo,
-                    fit: BoxFit.cover,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
+              ResortLogo(resort: resort, size: 46, borderRadius: 12),
+              const SizedBox(width: 11),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -88,10 +80,29 @@ class ResortCard extends StatelessWidget {
                             child: Text(
                               'NEVANDO',
                               style: TextStyle(
-                                fontSize: 9,
+                                fontSize: 8.5,
                                 fontWeight: FontWeight.w700,
                                 letterSpacing: 0.4,
                                 color: p.accentInk,
+                              ),
+                            ),
+                          ),
+                        ] else if (isClosed) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                            decoration: BoxDecoration(
+                              color: p.surface2,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(color: p.border),
+                            ),
+                            child: Text(
+                              'CERRADA',
+                              style: monoStyle(
+                                context,
+                                size: 8,
+                                weight: FontWeight.w600,
+                                color: p.textMuted,
                               ),
                             ),
                           ),
@@ -108,7 +119,7 @@ class ResortCard extends StatelessWidget {
                     const SizedBox(height: 6),
                     Wrap(
                       spacing: 8,
-                      runSpacing: 2,
+                      runSpacing: 3,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         _metric(
@@ -118,14 +129,13 @@ class ResortCard extends StatelessWidget {
                         ),
                         _metric(
                           context,
-                          '${resort.snowDensity} kg/m³',
-                          highlight: activeSort == ResortSortKey.snowDensity,
+                          '${_formatKm(resort.kmOpen)}/${_formatKm(resort.kmTotal)} km',
+                          highlight: activeSort == ResortSortKey.kmOpen ||
+                              activeSort == ResortSortKey.kmTotal,
                         ),
                         _metric(
                           context,
-                          '${_formatKm(resort.kmOpen)}/${_formatKm(resort.kmTotal)} km',
-                          highlight:
-                              activeSort == ResortSortKey.kmOpen || activeSort == ResortSortKey.kmTotal,
+                          '${resort.pistesOpen}/${resort.pistesTotal} pistas',
                         ),
                         _metric(context, '${resort.temp.current}°C'),
                         if (roadWarn)
@@ -143,7 +153,7 @@ class ResortCard extends StatelessWidget {
                                       : 'HIELO',
                               style: monoStyle(
                                 context,
-                                size: 9,
+                                size: 8.5,
                                 weight: FontWeight.w600,
                                 color: p.textPrimary,
                               ),

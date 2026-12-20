@@ -1,11 +1,11 @@
 import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import '../models/resort.dart';
 import '../services/app_controller.dart';
 import '../theme/app_theme.dart';
 import '../widgets/history_chart.dart';
 import '../widgets/interactive_webcam.dart';
+import '../widgets/resort_logo.dart';
 import '../widgets/road_status_card.dart';
 import '../widgets/ski_map_3d.dart';
 
@@ -29,12 +29,19 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
   final GlobalKey<InteractiveWebcamState> _webcamKey = GlobalKey<InteractiveWebcamState>();
   final GlobalKey _webcamSectionKey = GlobalKey();
 
-  String _formatKm(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(1);
+  String _formatKm(double v) =>
+      v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(1);
 
   String _formatLastSnowfallDate(int daysAgo) {
+    if (daysAgo <= 0) return 'Hoy';
     final d = DateTime.now().subtract(Duration(days: daysAgo));
-    const months = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
-    return daysAgo == 1 ? 'Ayer · ${d.day} ${months[d.month - 1]}' : '${d.day} ${months[d.month - 1]}';
+    const months = [
+      'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun',
+      'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic',
+    ];
+    return daysAgo == 1
+        ? 'Ayer · ${d.day} ${months[d.month - 1]}'
+        : '${d.day} ${months[d.month - 1]}';
   }
 
   (String, String) _forecastDayLabels(ForecastDay day) {
@@ -43,7 +50,10 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
             DateTime.now().add(Duration(days: day.offsetDays)))
         : DateTime.now().add(Duration(days: day.offsetDays));
     const days = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
-    const months = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+    const months = [
+      'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun',
+      'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic',
+    ];
     final name = day.offsetDays == 1 ? 'Mañana' : days[d.weekday - 1];
     return (name, '${d.day} ${months[d.month - 1]}');
   }
@@ -74,15 +84,18 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
         final isFav = widget.controller.isFavorite(resort.id);
         final isSub = widget.controller.isSubscribed(resort.id);
         final globalNotif = widget.controller.notificationsEnabled;
+        final isOpen = resort.status.toLowerCase() != 'cerrada';
 
         final kmPct = resort.kmTotal > 0 ? (resort.kmOpen / resort.kmTotal).clamp(0.0, 1.0) : 0.0;
-        final pistesPct =
-            resort.pistesTotal > 0 ? (resort.pistesOpen / resort.pistesTotal).clamp(0.0, 1.0) : 0.0;
+        final pistesPct = resort.pistesTotal > 0
+            ? (resort.pistesOpen / resort.pistesTotal).clamp(0.0, 1.0)
+            : 0.0;
 
         final ls = resort.lastSnowfall;
-        final maxBar = math.max(ls.depthAfterCm, 100);
+        final maxBar = math.max(ls.depthAfterCm, 50);
         final beforeFrac = (ls.depthBeforeCm / maxBar).clamp(0.0, 1.0);
-        final gainFrac = ((ls.depthAfterCm - ls.depthBeforeCm) / maxBar).clamp(0.04, 1.0 - beforeFrac);
+        final gainFrac =
+            ((ls.depthAfterCm - ls.depthBeforeCm) / maxBar).clamp(0.04, 1.0 - beforeFrac);
 
         final maxDaySnow = resort.forecast.isEmpty
             ? 15
@@ -109,7 +122,9 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                 context,
                 active: isSub,
                 dimmed: isSub && !globalNotif,
-                icon: isSub ? Icons.notifications_active_rounded : Icons.notifications_off_outlined,
+                icon: isSub
+                    ? Icons.notifications_active_rounded
+                    : Icons.notifications_off_outlined,
                 tooltip: isSub ? 'Desactivar notificaciones' : 'Activar notificaciones',
                 onTap: () => widget.controller.toggleSubscription(resort.id),
               ),
@@ -134,27 +149,57 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(15),
-                      child: SizedBox(
-                        width: 58,
-                        height: 58,
-                        child: SvgPicture.asset(resort.logo),
-                      ),
-                    ),
+                    ResortLogo(resort: resort, size: 58, borderRadius: 15),
                     const SizedBox(width: 14),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                '${resort.country.toUpperCase()} · ${resort.elevationMin}–${resort.elevationMax} m',
+                                style: monoStyle(
+                                  context,
+                                  size: 10,
+                                  color: p.textMuted,
+                                  letterSpacing: 0.6,
+                                ),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                decoration: BoxDecoration(
+                                  color: isOpen ? p.accent : p.surface2,
+                                  borderRadius: BorderRadius.circular(99),
+                                  border: Border.all(
+                                    color: isOpen ? p.accent : p.borderStrong,
+                                  ),
+                                ),
+                                child: Text(
+                                  isOpen ? 'ABIERTA' : 'CERRADA',
+                                  style: monoStyle(
+                                    context,
+                                    size: 8.5,
+                                    weight: FontWeight.w700,
+                                    color: isOpen ? p.accentInk : p.textMuted,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 3),
                           Text(
-                            '${resort.country.toUpperCase()} · ${resort.elevationMin}–${resort.elevationMax} m',
-                            style: monoStyle(context, size: 10.5, color: p.textMuted, letterSpacing: 0.8),
+                            resort.name,
+                            style: Theme.of(context).textTheme.headlineMedium,
                           ),
                           const SizedBox(height: 2),
-                          Text(resort.name, style: Theme.of(context).textTheme.headlineMedium),
-                          const SizedBox(height: 2),
-                          Text(resort.location, style: TextStyle(fontSize: 13, color: p.textSecondary)),
+                          Text(
+                            resort.location,
+                            style: TextStyle(fontSize: 13, color: p.textSecondary),
+                          ),
                         ],
                       ),
                     ),
@@ -169,85 +214,104 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Row(
-                          children: [
-                            Icon(Icons.ac_unit_rounded, size: 15, color: p.accentInk),
-                            const SizedBox(width: 8),
-                            Text(
-                              'Nevando ahora · ~${resort.currentSnowRateCmH.toStringAsFixed(1)} cm/h',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w700,
-                                color: p.accentInk,
-                              ),
+                        Icon(Icons.ac_unit_rounded, size: 15, color: p.accentInk),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Nevando ahora · ~${resort.currentSnowRateCmH.toStringAsFixed(1)} cm/h',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: p.accentInk,
                             ),
-                          ],
+                          ),
                         ),
+                        const SizedBox(width: 8),
                         Text(
                           'Cota ${resort.temp.snowline} m',
-                          style: monoStyle(context, size: 11, weight: FontWeight.w700, color: p.accentInk),
+                          style: monoStyle(
+                            context,
+                            size: 11,
+                            weight: FontWeight.w700,
+                            color: p.accentInk,
+                          ),
                         ),
                       ],
                     ),
                   ),
                   const SizedBox(height: 12),
                 ],
+                // Responsive Temperature Hero Card (never overflows on 360dp screens)
                 Container(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(15),
                   decoration: BoxDecoration(
                     color: p.surface,
                     borderRadius: BorderRadius.circular(16),
                     border: Border.all(color: p.border),
                   ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
-                        crossAxisAlignment: CrossAxisAlignment.baseline,
-                        textBaseline: TextBaseline.alphabetic,
+                        crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
                           Text(
                             '${resort.temp.current}°',
-                            style: monoStyle(context, size: 42, weight: FontWeight.w500),
+                            style: monoStyle(context, size: 40, weight: FontWeight.w500),
                           ),
                           const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Actual · cota ${resort.elevationMid} m',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 12, color: p.textSecondary),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  'Sensación ${resort.temp.feelsLike}°',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 11.5, color: p.textMuted),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
                           Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                            crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
                               Text(
-                                'Actual · cota ${resort.elevationMid} m',
-                                style: TextStyle(fontSize: 11.5, color: p.textSecondary),
+                                'Máx ${resort.temp.max}°',
+                                style: monoStyle(context, size: 12.5, weight: FontWeight.w700),
                               ),
+                              const SizedBox(height: 2),
                               Text(
-                                'Sensación ${resort.temp.feelsLike}° · Viento ${resort.temp.windKmh} km/h',
-                                style: TextStyle(fontSize: 11, color: p.textMuted),
+                                'Mín ${resort.temp.min}°',
+                                style: monoStyle(context, size: 12.5, color: p.textSecondary),
                               ),
                             ],
                           ),
                         ],
                       ),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
+                      const SizedBox(height: 10),
+                      Divider(height: 1, color: p.border),
+                      const SizedBox(height: 9),
+                      Wrap(
+                        spacing: 14,
+                        runSpacing: 4,
                         children: [
-                          Row(
-                            children: [
-                              Text(
-                                'Máx ${resort.temp.max}°',
-                                style: monoStyle(context, size: 13, weight: FontWeight.w700),
-                              ),
-                              const SizedBox(width: 10),
-                              Text(
-                                'Mín ${resort.temp.min}°',
-                                style: monoStyle(context, size: 13, color: p.textSecondary),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
+                          _tempChip(context, Icons.air_rounded, 'Viento ${resort.temp.windKmh} km/h'),
+                          _tempChip(
+                            context,
+                            Icons.height_rounded,
                             'Cota nieve ${resort.temp.snowline} m',
-                            style: monoStyle(context, size: 10.5, color: p.textMuted),
                           ),
                         ],
                       ),
@@ -301,30 +365,53 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                     Expanded(
                       child: _statCard(
                         context,
-                        label: 'DENSIDAD NIEVE',
-                        big: '${resort.snowDensity}',
-                        denom: 'kg/m³',
-                        footLeft: 'Calidad',
-                        footRight: resort.snowQuality,
+                        label: 'PREVISIÓN 7 DÍAS',
+                        big: '+${resort.forecastNext7dCm}',
+                        denom: 'cm',
+                        footLeft: 'Próx. 48 h',
+                        footRight: '+${resort.forecastNext48hCm} cm',
                       ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 10),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                   decoration: BoxDecoration(
                     color: p.surface,
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(color: p.border),
                   ),
                   child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceAround,
                     children: [
-                      _pisteTier('Verdes', const Color(0xFF34D399), resort.pistesBreakdown.green),
-                      _pisteTier('Azules', const Color(0xFF60A5FA), resort.pistesBreakdown.blue),
-                      _pisteTier('Rojas', const Color(0xFFF87171), resort.pistesBreakdown.red),
-                      _pisteTier('Negras', p.textPrimary, resort.pistesBreakdown.black),
+                      Expanded(
+                        child: _pisteTier(
+                          'Verdes',
+                          const Color(0xFF34D399),
+                          resort.pistesBreakdown.green,
+                        ),
+                      ),
+                      Expanded(
+                        child: _pisteTier(
+                          'Azules',
+                          const Color(0xFF60A5FA),
+                          resort.pistesBreakdown.blue,
+                        ),
+                      ),
+                      Expanded(
+                        child: _pisteTier(
+                          'Rojas',
+                          const Color(0xFFF87171),
+                          resort.pistesBreakdown.red,
+                        ),
+                      ),
+                      Expanded(
+                        child: _pisteTier(
+                          'Negras',
+                          p.textPrimary,
+                          resort.pistesBreakdown.black,
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -337,7 +424,7 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                 const SizedBox(height: 22),
                 _sectionHeader(
                   context,
-                  'MAPA INTERACTIVO 3D · PISTAS Y SERVICIOS',
+                  'MAPA 3D · PISTAS Y SERVICIOS',
                   '${resort.map3d.pistes.length} pistas · ${resort.map3d.pois.length} POI',
                 ),
                 SkiMap3D(
@@ -347,11 +434,12 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                 const SizedBox(height: 22),
                 Container(
                   key: _webcamSectionKey,
-                  child: _sectionHeader(context, 'WEBCAMS', '${resort.webcams.length} cámaras'),
+                  child: _sectionHeader(context, 'WEBCAMS EN DIRECTO', 'Foto real · Archivo'),
                 ),
                 InteractiveWebcam(
                   key: _webcamKey,
                   resort: resort,
+                  infonieveService: widget.controller.infonieveService,
                   onTapHaptic: widget.controller.triggerTapFeedback,
                 ),
                 const SizedBox(height: 22),
@@ -367,22 +455,26 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '+${ls.newSnowCm} cm',
-                                style: monoStyle(context, size: 32, weight: FontWeight.w700),
-                              ),
-                              Text(
-                                'Nieve nueva acumulada',
-                                style: TextStyle(fontSize: 12, color: p.textSecondary),
-                              ),
-                            ],
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '+${ls.newSnowCm} cm',
+                                  style: monoStyle(context, size: 30, weight: FontWeight.w700),
+                                ),
+                                Text(
+                                  'Nieve nueva acumulada',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 12, color: p.textSecondary),
+                                ),
+                              ],
+                            ),
                           ),
+                          const SizedBox(width: 8),
                           Column(
                             crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
@@ -409,15 +501,19 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                         child: Column(
                           children: [
                             Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text(
-                                  'Salto de espesor en pistas',
-                                  style: TextStyle(fontSize: 11.5, color: p.textSecondary),
+                                Expanded(
+                                  child: Text(
+                                    'Salto de espesor en pistas',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 11.5, color: p.textSecondary),
+                                  ),
                                 ),
+                                const SizedBox(width: 8),
                                 Text(
-                                  '${ls.depthBeforeCm} cm → ${ls.depthAfterCm} cm',
-                                  style: monoStyle(context, size: 12.5, weight: FontWeight.w700),
+                                  '${ls.depthBeforeCm} → ${ls.depthAfterCm} cm',
+                                  style: monoStyle(context, size: 12, weight: FontWeight.w700),
                                 ),
                               ],
                             ),
@@ -476,18 +572,24 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                       ),
                       const SizedBox(height: 12),
                       Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(
-                            ls.resultingQuality,
-                            style: monoStyle(context, size: 11, color: p.textSecondary),
+                          Expanded(
+                            child: Text(
+                              ls.resultingQuality,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: monoStyle(context, size: 11, color: p.textSecondary),
+                            ),
                           ),
+                          const SizedBox(width: 8),
                           OutlinedButton.icon(
                             style: OutlinedButton.styleFrom(
                               foregroundColor: p.textPrimary,
                               side: BorderSide(color: p.borderStrong),
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
                             ),
                             onPressed: () {
                               final d = DateTime.now().subtract(Duration(days: ls.daysAgo));
@@ -510,13 +612,13 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                   ),
                 ),
                 const SizedBox(height: 22),
-                _sectionHeader(context, 'GRÁFICA DE EVOLUCIÓN (30 DÍAS)', 'Espesor · Km · Pistas'),
+                _sectionHeader(context, 'EVOLUCIÓN (30 DÍAS)', 'Espesor · Km · Pistas'),
                 HistoryChart(
                   resort: resort,
                   onTapHaptic: widget.controller.triggerTapFeedback,
                 ),
                 const SizedBox(height: 22),
-                _sectionHeader(context, 'PREVISIÓN PRÓXIMOS 7 DÍAS', 'Mín / Máx °C'),
+                _sectionHeader(context, 'PREVISIÓN 7 DÍAS', 'Mín / Máx °C'),
                 Container(
                   decoration: BoxDecoration(
                     color: p.surface,
@@ -530,15 +632,19 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
                         color: p.surface2,
                         child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              'Acumulado previsto · 48 h: +${resort.forecastNext48hCm} cm',
-                              style: TextStyle(fontSize: 12, color: p.textSecondary),
+                            Expanded(
+                              child: Text(
+                                'Previsto 48 h: +${resort.forecastNext48hCm} cm',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 12, color: p.textSecondary),
+                              ),
                             ),
+                            const SizedBox(width: 8),
                             Text(
                               '+${resort.forecastNext7dCm} cm (7d)',
-                              style: monoStyle(context, size: 12.5, weight: FontWeight.w700),
+                              style: monoStyle(context, size: 12, weight: FontWeight.w700),
                             ),
                           ],
                         ),
@@ -556,11 +662,48 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                     ],
                   ),
                 ),
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: p.surface,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: p.border),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'FUENTES DE DATOS',
+                        style: monoStyle(context, size: 9.5, weight: FontWeight.w700, color: p.textMuted),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        resort.hasLiveSnowReport
+                            ? 'Parte oficial: Infonieve (${resort.reportDateLabel ?? 'hoy'}) · Meteo: Open-Meteo'
+                            : 'Meteo y nieve: Open-Meteo (ECMWF/ICON) · Parte oficial sin cobertura para esta estación',
+                        style: TextStyle(fontSize: 11, color: p.textSecondary, height: 1.35),
+                      ),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
         );
       },
+    );
+  }
+
+  Widget _tempChip(BuildContext context, IconData icon, String label) {
+    final p = context.cota;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 13, color: p.textMuted),
+        const SizedBox(width: 5),
+        Text(label, style: monoStyle(context, size: 10.5, color: p.textSecondary)),
+      ],
     );
   }
 
@@ -602,18 +745,22 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            title,
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 1.1,
-              color: p.textSecondary,
+          Expanded(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1.0,
+                color: p.textSecondary,
+              ),
             ),
           ),
-          Text(meta, style: monoStyle(context, size: 10.5, color: p.textMuted)),
+          const SizedBox(width: 8),
+          Text(meta, style: monoStyle(context, size: 10, color: p.textMuted)),
         ],
       ),
     );
@@ -630,7 +777,7 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
   }) {
     final p = context.cota;
     return Container(
-      padding: const EdgeInsets.all(13),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: p.surface,
         borderRadius: BorderRadius.circular(16),
@@ -639,20 +786,25 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: Theme.of(context).textTheme.labelSmall),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.labelSmall,
+          ),
           const SizedBox(height: 6),
           Row(
             crossAxisAlignment: CrossAxisAlignment.baseline,
             textBaseline: TextBaseline.alphabetic,
             children: [
-              Text(big, style: monoStyle(context, size: 22, weight: FontWeight.w700)),
+              Text(big, style: monoStyle(context, size: 21, weight: FontWeight.w700)),
               const SizedBox(width: 4),
-              Flexible(
+              Expanded(
                 child: Text(
                   denom,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: monoStyle(context, size: 11.5, color: p.textMuted),
+                  style: monoStyle(context, size: 11, color: p.textMuted),
                 ),
               ),
             ],
@@ -671,17 +823,25 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
           ],
           const SizedBox(height: 8),
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Flexible(
+              Expanded(
                 child: Text(
                   footLeft,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11, color: p.textSecondary),
+                  style: TextStyle(fontSize: 10.5, color: p.textSecondary),
                 ),
               ),
-              Text(footRight, style: monoStyle(context, size: 11, color: p.textSecondary)),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  footRight,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: monoStyle(context, size: 10.5, color: p.textSecondary),
+                ),
+              ),
             ],
           ),
         ],
@@ -697,18 +857,25 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 8,
-              height: 8,
+              width: 7,
+              height: 7,
               decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
             ),
-            const SizedBox(width: 5),
-            Text(label, style: TextStyle(fontSize: 10.5, color: p.textMuted)),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 10, color: p.textMuted),
+              ),
+            ),
           ],
         ),
         const SizedBox(height: 3),
         Text(
           '${counts[0]}/${counts[1]}',
-          style: monoStyle(context, size: 12, weight: FontWeight.w600),
+          style: monoStyle(context, size: 11.5, weight: FontWeight.w600),
         ),
       ],
     );
@@ -731,11 +898,26 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(delta, style: monoStyle(context, size: 17, weight: FontWeight.w700)),
+          Text(
+            delta,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: monoStyle(context, size: 16, weight: FontWeight.w700),
+          ),
           const SizedBox(height: 2),
-          Text(label, style: TextStyle(fontSize: 11, color: p.textSecondary)),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 10.5, color: p.textSecondary),
+          ),
           const SizedBox(height: 3),
-          Text(range, style: monoStyle(context, size: 10, color: p.textMuted)),
+          Text(
+            range,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: monoStyle(context, size: 9.5, color: p.textMuted),
+          ),
         ],
       ),
     );
@@ -755,43 +937,55 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
     final widthFrac = ((day.tempMax - day.tempMin) / weekSpan).clamp(0.14, 1.0 - leftFrac);
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
       child: Row(
         children: [
           SizedBox(
-            width: 64,
+            width: 58,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   dayName,
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: p.textPrimary),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.textPrimary),
                 ),
-                Text(dateLabel, style: monoStyle(context, size: 10, color: p.textMuted)),
+                Text(
+                  dateLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: monoStyle(context, size: 9.5, color: p.textMuted),
+                ),
               ],
             ),
           ),
-          Icon(_condIcon(day.condition), size: 17, color: p.textPrimary),
-          const SizedBox(width: 12),
+          Icon(_condIcon(day.condition), size: 16, color: p.textPrimary),
+          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
                       day.snowCm > 0 ? '+${day.snowCm} cm' : '0 cm',
                       style: monoStyle(
                         context,
-                        size: 12,
+                        size: 11.5,
                         weight: day.snowCm > 0 ? FontWeight.w700 : FontWeight.w400,
                         color: day.snowCm > 0 ? p.textPrimary : p.textMuted,
                       ),
                     ),
-                    Text(
-                      '${day.probSnow}% · ${day.snowline} m',
-                      style: monoStyle(context, size: 10, color: p.textMuted),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        '${day.probSnow}% · ${day.snowline}m',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.right,
+                        style: monoStyle(context, size: 9.5, color: p.textMuted),
+                      ),
                     ),
                   ],
                 ),
@@ -808,25 +1002,32 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
               ],
             ),
           ),
-          const SizedBox(width: 14),
+          const SizedBox(width: 10),
           SizedBox(
-            width: 72,
+            width: 66,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    Text('${day.tempMin}°', style: monoStyle(context, size: 12, color: p.textMuted)),
-                    const SizedBox(width: 7),
-                    Text('${day.tempMax}°', style: monoStyle(context, size: 12, weight: FontWeight.w700)),
-                  ],
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      Text('${day.tempMin}°', style: monoStyle(context, size: 11.5, color: p.textMuted)),
+                      const SizedBox(width: 6),
+                      Text(
+                        '${day.tempMax}°',
+                        style: monoStyle(context, size: 11.5, weight: FontWeight.w700),
+                      ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 5),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(99),
                   child: SizedBox(
-                    width: 64,
+                    width: 60,
                     height: 3.5,
                     child: LayoutBuilder(
                       builder: (context, c) => Stack(

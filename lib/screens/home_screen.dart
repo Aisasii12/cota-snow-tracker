@@ -1,13 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../models/resort.dart';
 import '../services/app_controller.dart';
 import '../services/update_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/resort_card.dart';
+import '../widgets/resort_logo.dart';
 import 'alerts_sheet.dart';
 import 'peninsula_map_screen.dart';
 import 'resort_detail_screen.dart';
@@ -34,7 +34,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
   static const _allSortOptions = [
     (ResortSortKey.country, 'País · A–Z'),
-    (ResortSortKey.snowDensity, 'Densidad nieve'),
     (ResortSortKey.snowDepth, 'Espesor (cm)'),
     (ResortSortKey.kmOpen, 'Km actuales'),
     (ResortSortKey.kmTotal, 'Km totales'),
@@ -42,7 +41,6 @@ class _HomeScreenState extends State<HomeScreen> {
   ];
 
   static const _favSortOptions = [
-    (ResortSortKey.snowDensity, 'Densidad nieve'),
     (ResortSortKey.snowDepth, 'Espesor (cm)'),
     (ResortSortKey.kmOpen, 'Km actuales'),
     (ResortSortKey.kmTotal, 'Km totales'),
@@ -110,14 +108,7 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(14),
-                child: SizedBox(
-                  width: 52,
-                  height: 52,
-                  child: SvgPicture.asset(resort.logo),
-                ),
-              ),
+              ResortLogo(resort: resort, size: 54, borderRadius: 14),
               const SizedBox(height: 12),
               Text(
                 'Quitar de favoritos',
@@ -286,7 +277,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
         return Scaffold(
           appBar: AppBar(
-            titleSpacing: 16,
+            titleSpacing: 14,
             title: Row(
               children: [
                 Container(
@@ -299,24 +290,30 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                   child: Icon(Icons.terrain_rounded, size: 18, color: p.textPrimary),
                 ),
-                const SizedBox(width: 10),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'COTA',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 3.4,
-                        color: p.textPrimary,
+                const SizedBox(width: 9),
+                Flexible(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'COTA',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 3.0,
+                          color: p.textPrimary,
+                        ),
                       ),
-                    ),
-                    Text(
-                      'ESPAÑA · ANDORRA',
-                      style: monoStyle(context, size: 9, color: p.textMuted, letterSpacing: 1.0),
-                    ),
-                  ],
+                      Text(
+                        'ESPAÑA · ANDORRA',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: monoStyle(context, size: 8.5, color: p.textMuted, letterSpacing: 0.8),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -391,7 +388,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 tooltip: 'Ajustes',
                 onTap: _openSettings,
               ),
-              const SizedBox(width: 14),
+              const SizedBox(width: 12),
             ],
           ),
           body: Stack(
@@ -416,16 +413,20 @@ class _HomeScreenState extends State<HomeScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text(
-                                  'Nueva versión v${c.updateResult!.release!.version} disponible',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    color: p.accentInk,
+                                Expanded(
+                                  child: Text(
+                                    'Nueva versión v${c.updateResult!.release!.version} disponible',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: p.accentInk,
+                                    ),
                                   ),
                                 ),
+                                const SizedBox(width: 8),
                                 GestureDetector(
                                   onTap: c.dismissUpdateBanner,
                                   child: Icon(Icons.close_rounded, size: 16, color: p.accentInk),
@@ -449,7 +450,9 @@ class _HomeScreenState extends State<HomeScreen> {
                                 style: OutlinedButton.styleFrom(
                                   foregroundColor: p.accentInk,
                                   side: BorderSide(color: p.accentInk.withValues(alpha: 0.4)),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(9),
+                                  ),
                                 ),
                                 onPressed: c.isDownloadingUpdate
                                     ? null
@@ -468,7 +471,9 @@ class _HomeScreenState extends State<HomeScreen> {
                                 child: Text(
                                   c.isDownloadingUpdate
                                       ? 'Descargando…'
-                                      : (Platform.isAndroid ? 'Actualizar ahora' : 'Ver actualización (iOS)'),
+                                      : (Platform.isAndroid
+                                          ? 'Actualizar ahora'
+                                          : 'Ver actualización (iOS)'),
                                   style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                                 ),
                               ),
@@ -487,12 +492,16 @@ class _HomeScreenState extends State<HomeScreen> {
                           border: Border.all(color: p.borderStrong),
                         ),
                         child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              'Notificaciones globales silenciadas',
-                              style: TextStyle(fontSize: 12, color: p.textSecondary),
+                            Expanded(
+                              child: Text(
+                                'Notificaciones globales silenciadas',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 12, color: p.textSecondary),
+                              ),
                             ),
+                            const SizedBox(width: 8),
                             GestureDetector(
                               onTap: () => c.setNotificationsEnabled(true),
                               child: Container(
@@ -516,14 +525,18 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ],
                     Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       crossAxisAlignment: CrossAxisAlignment.baseline,
                       textBaseline: TextBaseline.alphabetic,
                       children: [
-                        Text(
-                          isFavTab ? 'Favoritos' : 'Todas las estaciones',
-                          style: Theme.of(context).textTheme.headlineMedium,
+                        Expanded(
+                          child: Text(
+                            isFavTab ? 'Favoritos' : 'Todas las estaciones',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.headlineMedium,
+                          ),
                         ),
+                        const SizedBox(width: 8),
                         Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
@@ -555,7 +568,8 @@ class _HomeScreenState extends State<HomeScreen> {
                         isDense: true,
                         filled: true,
                         fillColor: p.surface,
-                        hintText: isFavTab ? 'Buscar en favoritos…' : 'Buscar estación, valle o país…',
+                        hintText:
+                            isFavTab ? 'Buscar en favoritos…' : 'Buscar estación, valle o país…',
                         hintStyle: TextStyle(fontSize: 13, color: p.textMuted),
                         prefixIcon: Icon(Icons.search_rounded, size: 18, color: p.textMuted),
                         suffixIcon: _query.isNotEmpty
@@ -638,7 +652,9 @@ class _HomeScreenState extends State<HomeScreen> {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Icon(
-                                  sortAsc ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded,
+                                  sortAsc
+                                      ? Icons.arrow_upward_rounded
+                                      : Icons.arrow_downward_rounded,
                                   size: 13,
                                   color: p.textPrimary,
                                 ),
@@ -807,25 +823,25 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildEmptyFavorites(BuildContext context) {
     final p = context.cota;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 44),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 34),
       decoration: BoxDecoration(
         color: p.surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: p.borderStrong),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: p.border),
       ),
       child: Column(
         children: [
-          Icon(Icons.star_outline_rounded, size: 36, color: p.textSecondary),
-          const SizedBox(height: 12),
+          Icon(Icons.star_outline_rounded, size: 32, color: p.textMuted),
+          const SizedBox(height: 10),
           Text(
-            'Sin estaciones favoritas',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: p.textPrimary),
+            'Sin estaciones en favoritos',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: p.textPrimary),
           ),
           const SizedBox(height: 6),
           Text(
-            'Añade tus estaciones de España y Andorra para consultar sus mapas 3D, webcams y nevadas al instante.',
+            'Explora todas las estaciones de España y Andorra y guarda tus favoritas para ver sus webcams, pistas y nevadas al instante.',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 13, color: p.textSecondary),
+            style: TextStyle(fontSize: 12.5, color: p.textSecondary, height: 1.45),
           ),
           const SizedBox(height: 16),
           ElevatedButton(
@@ -836,7 +852,7 @@ class _HomeScreenState extends State<HomeScreen> {
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             ),
             onPressed: () => setState(() => _tabIndex = 1),
-            child: const Text('Explorar todas las estaciones'),
+            child: const Text('Ver todas las estaciones'),
           ),
         ],
       ),
@@ -846,27 +862,22 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildEmptySearch(BuildContext context) {
     final p = context.cota;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 30),
       decoration: BoxDecoration(
         color: p.surface,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: p.border),
       ),
       child: Column(
         children: [
-          Icon(Icons.search_off_rounded, size: 32, color: p.textMuted),
-          const SizedBox(height: 10),
           Text(
-            'Sin resultados para «$_query»',
+            'Sin resultados para "$_query"',
             style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: p.textPrimary),
           ),
-          const SizedBox(height: 12),
-          OutlinedButton(
-            onPressed: () {
-              _searchCtrl.clear();
-              setState(() => _query = '');
-            },
-            child: const Text('Limpiar búsqueda'),
+          const SizedBox(height: 4),
+          Text(
+            'Prueba con otro nombre, cordillera o país.',
+            style: TextStyle(fontSize: 12.5, color: p.textMuted),
           ),
         ],
       ),
@@ -895,7 +906,7 @@ class _HomeScreenState extends State<HomeScreen> {
               shape: BoxShape.circle,
               border: Border.all(color: p.border),
             ),
-            child: Icon(icon, size: 18, color: p.textSecondary),
+            child: Icon(icon, size: 18, color: p.textPrimary),
           ),
         ),
       ),
@@ -913,36 +924,41 @@ class _HomeScreenState extends State<HomeScreen> {
     final p = context.cota;
     return Material(
       color: active ? p.accent : p.surface,
-      borderRadius: BorderRadius.circular(15),
+      borderRadius: BorderRadius.circular(14),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(15),
+        borderRadius: BorderRadius.circular(14),
         child: Container(
-          height: 50,
+          height: 46,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(15),
+            borderRadius: BorderRadius.circular(14),
             border: Border.all(color: active ? p.accent : p.border),
           ),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, size: 19, color: active ? p.accentInk : p.textSecondary),
-              const SizedBox(width: 8),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                  color: active ? p.accentInk : p.textSecondary,
+              Icon(icon, size: 17, color: active ? p.accentInk : p.textSecondary),
+              const SizedBox(width: 7),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: active ? p.accentInk : p.textSecondary,
+                  ),
                 ),
               ),
-              const SizedBox(width: 7),
+              const SizedBox(width: 6),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
                 decoration: BoxDecoration(
                   color: active
                       ? p.accentInk.withValues(alpha: 0.14)
-                      : p.textPrimary.withValues(alpha: 0.08),
+                      : p.surface2,
                   borderRadius: BorderRadius.circular(99),
                 ),
                 child: Text(
@@ -950,8 +966,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   style: monoStyle(
                     context,
                     size: 10.5,
-                    weight: FontWeight.w600,
-                    color: active ? p.accentInk : p.textSecondary,
+                    weight: FontWeight.w700,
+                    color: active ? p.accentInk : p.textMuted,
                   ),
                 ),
               ),
@@ -964,56 +980,55 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildFloatingBanner(AlertRecord rec) {
     final p = context.cota;
-    return GestureDetector(
-      onTap: () {
-        setState(() => _activeBanner = null);
-        _openResortById(rec.resortId);
-      },
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: p.surface2,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: p.borderStrong),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.45),
-              blurRadius: 24,
-              offset: const Offset(0, 10),
-            ),
-          ],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  rec.kind == 'snow_end'
-                      ? 'COTA · RESUMEN NEVADA'
-                      : rec.kind == 'forecast'
-                          ? 'COTA · ALERTA PREVISIÓN'
-                          : 'COTA · INICIO NEVADA',
-                  style: monoStyle(context, size: 9.5, weight: FontWeight.w700, color: p.textSecondary),
-                ),
-                GestureDetector(
-                  onTap: () => setState(() => _activeBanner = null),
-                  child: Icon(Icons.close_rounded, size: 16, color: p.textMuted),
-                ),
-              ],
-            ),
-            const SizedBox(height: 5),
-            Text(
-              rec.title,
-              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: p.textPrimary),
-            ),
-            const SizedBox(height: 3),
-            Text(
-              rec.body,
-              style: TextStyle(fontSize: 12, color: p.textSecondary, height: 1.35),
-            ),
-          ],
+    return Material(
+      color: p.surface,
+      borderRadius: BorderRadius.circular(16),
+      elevation: 10,
+      child: InkWell(
+        onTap: () {
+          setState(() => _activeBanner = null);
+          _openResortById(rec.resortId);
+        },
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          padding: const EdgeInsets.all(13),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: p.borderStrong),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      rec.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: p.textPrimary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  GestureDetector(
+                    onTap: () => setState(() => _activeBanner = null),
+                    child: Icon(Icons.close_rounded, size: 16, color: p.textMuted),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                rec.body,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12, color: p.textSecondary),
+              ),
+            ],
+          ),
         ),
       ),
     );

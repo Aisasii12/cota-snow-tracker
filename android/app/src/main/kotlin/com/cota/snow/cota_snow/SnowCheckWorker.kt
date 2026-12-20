@@ -13,12 +13,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Native Android background worker that periodically checks subscribed resorts
- * via Open-Meteo even when the app is closed, firing real system notifications
- * for snowfall start, snowfall completion, and incoming storm forecasts.
+ * Native Android background worker that checks subscribed resorts every 15 min
+ * via Open-Meteo (temperature, live snowfall rate, snow depth, 48h forecast).
+ * Requires 2 consecutive dry intervals (~30 min without snowfall) before
+ * confirming a snowfall has ended to prevent false alerts during brief lulls.
  */
 class SnowCheckWorker(
     context: Context,
@@ -64,7 +66,7 @@ class SnowCheckWorker(
             "?latitude=${lats.joinToString(",")}" +
             "&longitude=${lons.joinToString(",")}" +
             "&elevation=${elevs.joinToString(",")}" +
-            "&current=temperature_2m,snowfall" +
+            "&current=temperature_2m,snowfall,snow_depth" +
             "&daily=snowfall_sum" +
             "&forecast_days=4&timezone=Europe%2FMadrid"
 
@@ -96,6 +98,9 @@ class SnowCheckWorker(
             JSONObject()
         }
 
+        val nowMs = System.currentTimeMillis()
+        val todayEpochDay = nowMs / 86_400_000L
+
         for (i in 0 until minOf(resorts.size, entries.length())) {
             val resort = resorts[i]
             val id = resort.optString("id")
@@ -107,6 +112,11 @@ class SnowCheckWorker(
 
             val temp = current.optDouble("temperature_2m", 0.0).roundToInt()
             val snowRate = current.optDouble("snowfall", 0.0)
+            val liveDepthCm = if (current.has("snow_depth") && !current.isNull("snow_depth")) {
+                (current.optDouble("snow_depth", 0.0) * 100.0).roundToInt()
+            } else {
+                resort.optInt("depthMax", 60)
+            }
             val isSnowing = snowRate > 0.05
 
             val dailySums = daily?.optJSONArray("snowfall_sum")
@@ -114,36 +124,53 @@ class SnowCheckWorker(
                 (dailySums?.optDouble(2, 0.0) ?: 0.0)).roundToInt()
 
             val prev = stateMap.optJSONObject(id)
-            val wasSnowing = prev?.optBoolean("wasSnowing", false) ?: false
-            val depthBefore = prev?.optInt("depthBefore", resort.optInt("depthMax", 100))
-                ?: resort.optInt("depthMax", 100)
+            var wasSnowing = prev?.optBoolean("wasSnowing", false) ?: false
+            var dryStreak = prev?.optInt("dryStreak", 0) ?: 0
+            var stormAccumCm = prev?.optDouble("stormAccumCm", 0.0) ?: 0.0
+            val lastCheckMs = prev?.optLong("lastCheckMs", nowMs) ?: nowMs
+            var depthBefore = prev?.optInt("depthBefore", liveDepthCm) ?: liveDepthCm
             val pistesBefore = prev?.optInt("pistesBefore", resort.optInt("pistesOpen", 20))
                 ?: resort.optInt("pistesOpen", 20)
             val kmBefore = prev?.optDouble("kmBefore", resort.optDouble("kmOpen", 25.0))
                 ?: resort.optDouble("kmOpen", 25.0)
             val lastForecastAlertDay = prev?.optLong("lastForecastAlertDay", 0L) ?: 0L
-            val todayEpochDay = System.currentTimeMillis() / 86_400_000L
+
+            val elapsedHours = ((nowMs - lastCheckMs).toDouble() / 3_600_000.0).coerceIn(0.15, 2.0)
 
             if (!wasSnowing && isSnowing) {
-                val rateStr = String.format(java.util.Locale.US, "%.1f", maxOf(0.5, snowRate))
+                wasSnowing = true
+                dryStreak = 0
+                stormAccumCm = max(0.5, snowRate * elapsedHours)
+                depthBefore = liveDepthCm
+                val rateStr = String.format(java.util.Locale.US, "%.1f", max(0.5, snowRate))
                 sendNotification(
                     id = id.hashCode() + 101,
                     title = "Empieza a nevar · $name",
                     body = "Nieve activa en $loc ($temp°C · ~$rateStr cm/h). Previsión de +$next48h cm en 48 h.",
                     vibrate = vibrationEnabled
                 )
+            } else if (wasSnowing && isSnowing) {
+                dryStreak = 0
+                stormAccumCm += snowRate * elapsedHours
             } else if (wasSnowing && !isSnowing) {
-                val gainedCm = maxOf(8, resort.optInt("lastNewCm", 14))
-                val depthAfter = depthBefore + gainedCm
-                val pistesGained = maxOf(1, resort.optInt("lastPistesGained", 4))
-                val kmGained = maxOf(1.5, resort.optDouble("lastKmGained", 5.5))
-                val kmStr = String.format(java.util.Locale.US, "%.1f", kmGained)
-                sendNotification(
-                    id = id.hashCode() + 202,
-                    title = "Nevada finalizada · $name (+$gainedCm cm)",
-                    body = "Se han acumulado +$gainedCm cm nuevos. Salto en pistas: $depthBefore cm → $depthAfter cm. Se han abierto +$pistesGained pistas y +$kmStr km esquiables más.",
-                    vibrate = vibrationEnabled
-                )
+                dryStreak += 1
+                if (dryStreak >= 2) {
+                    val depthDiff = liveDepthCm - depthBefore
+                    val gainedCm = max(1, max(depthDiff, stormAccumCm.roundToInt()))
+                    val depthAfter = max(liveDepthCm, depthBefore + gainedCm)
+                    sendNotification(
+                        id = id.hashCode() + 202,
+                        title = "Nevada finalizada · $name (+$gainedCm cm)",
+                        body = "Han pasado 30 min sin precipitación. Acumulados +$gainedCm cm nuevos (espesor: $depthBefore cm → $depthAfter cm). Abre COTA para ver las pistas y km recién abiertos.",
+                        vibrate = vibrationEnabled
+                    )
+                    wasSnowing = false
+                    dryStreak = 0
+                    stormAccumCm = 0.0
+                    depthBefore = liveDepthCm
+                }
+            } else {
+                depthBefore = liveDepthCm
             }
 
             if (forecastAlertsEnabled && next48h >= forecastThresholdCm && lastForecastAlertDay != todayEpochDay) {
@@ -156,8 +183,11 @@ class SnowCheckWorker(
             }
 
             val updated = JSONObject().apply {
-                put("wasSnowing", isSnowing)
-                put("depthBefore", if (isSnowing) depthBefore else resort.optInt("depthMax", depthBefore))
+                put("wasSnowing", wasSnowing)
+                put("dryStreak", dryStreak)
+                put("stormAccumCm", stormAccumCm)
+                put("lastCheckMs", nowMs)
+                put("depthBefore", depthBefore)
                 put("pistesBefore", pistesBefore)
                 put("kmBefore", kmBefore)
                 put(

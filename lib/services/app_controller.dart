@@ -1,17 +1,20 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_config.dart';
 import '../models/resort.dart';
+import 'infonieve_service.dart';
 import 'native_bridge.dart';
 import 'notification_service.dart';
 import 'update_service.dart';
 import 'weather_service.dart';
 
 class AppController extends ChangeNotifier with WidgetsBindingObserver {
-  final WeatherService weatherService = WeatherService();
+  final InfonieveService infonieveService = InfonieveService();
+  late final WeatherService weatherService = WeatherService(infonieveService: infonieveService);
   final NotificationService notificationService = NotificationService();
   final UpdateService updateService = UpdateService();
 
@@ -21,6 +24,8 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   bool isLoaded = false;
   bool isSyncing = false;
   bool isLiveConnected = false;
+  bool isSnowReportsLive = false;
+  int updatedSnowReportsCount = 0;
   DateTime? lastSyncedAt;
 
   List<Resort> resorts = [];
@@ -48,7 +53,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   String? updateDownloadError;
   bool updateBannerDismissed = false;
 
-  ResortSortKey favSortKey = ResortSortKey.snowDensity;
+  ResortSortKey favSortKey = ResortSortKey.snowDepth;
   bool favSortAsc = false;
   ResortSortKey allSortKey = ResortSortKey.country;
   bool allSortAsc = true;
@@ -124,10 +129,10 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       orElse: () => AppThemePreference.dark,
     );
 
-    final favSortStr = p.getString('cota_fav_sort_key') ?? 'snowDensity';
+    final favSortStr = p.getString('cota_fav_sort_key') ?? 'snowDepth';
     favSortKey = ResortSortKey.values.firstWhere(
       (e) => e.name == favSortStr,
-      orElse: () => ResortSortKey.snowDensity,
+      orElse: () => ResortSortKey.snowDepth,
     );
     favSortAsc = p.getBool('cota_fav_sort_asc') ?? false;
 
@@ -169,10 +174,10 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
         kind: 'snow_end',
         resortId: 'baqueira-beret',
         resortName: 'Baqueira Beret',
-        title: 'Nevada finalizada · Baqueira Beret (+35 cm)',
+        title: 'Nevada finalizada · Baqueira Beret (+20 cm)',
         body:
-            'Se han acumulado +35 cm de nieve nueva. Espesor en pistas: 153 cm → 188 cm. Gracias a esta nevada se han abierto +16 pistas y +22.0 km esquiables más.',
-        metrics: ['+35 cm nuevos', '153 → 188 cm', '+16 pistas', '+22.0 km'],
+            'Ejemplo de alerta: al finalizar una nevada verás los cm nuevos acumulados, el salto de espesor en pistas y las pistas y km esquiables abiertos tras el episodio.',
+        metrics: ['+20 cm nuevos', '20 → 40 cm', '+6 pistas', '+12.0 km'],
         timestampMs: now - 1000 * 60 * 60 * 4,
         read: false,
       ),
@@ -181,10 +186,10 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
         kind: 'forecast',
         resortId: 'grandvalira',
         resortName: 'Grandvalira',
-        title: 'Previsión de nevada · Grandvalira (+35 cm en 48 h)',
+        title: 'Previsión de nevada · Grandvalira (+25 cm en 48 h)',
         body:
-            'Se acerca un frente importante a Encamp · Canillo: +35 cm previstos en las próximas 48 h (supera tu umbral de 15 cm).',
-        metrics: ['+35 cm / 48 h', 'Cota 1.300 m', 'Mín -11°C'],
+            'Ejemplo de aviso anticipado: recibirás una notificación cuando la previsión en 48 h supere tu umbral configurado ($forecastThresholdCm cm).',
+        metrics: ['+25 cm / 48 h', 'Cota 1.400 m', 'Mín -9°C'],
         timestampMs: now - 1000 * 60 * 45,
         read: false,
       ),
@@ -266,6 +271,8 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     final res = await weatherService.refreshAll(resorts);
     isSyncing = false;
     isLiveConnected = res.live;
+    isSnowReportsLive = res.snowReportsLive;
+    updatedSnowReportsCount = res.updatedSnowReports;
     lastSyncedAt = res.timestamp;
 
     if (res.live) {
@@ -277,9 +284,12 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     return res.live;
   }
 
+  /// Evaluates real snowfall start/end transitions with dry-streak confirmation
+  /// (requires 2 consecutive checks with snowfall == 0 to avoid false end alerts).
   Future<void> _evaluateAlertTransitions() async {
     if (!notificationsEnabled) return;
-    final todayEpochDay = DateTime.now().millisecondsSinceEpoch ~/ 86400000;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final todayEpochDay = nowMs ~/ 86400000;
 
     for (final resort in resorts) {
       if (!subscribedResorts.contains(resort.id)) continue;
@@ -288,6 +298,9 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       if (prev == null) {
         _snowSnapshots[resort.id] = {
           'wasSnowing': resort.isSnowingNow,
+          'dryStreak': 0,
+          'stormAccumCm': resort.isSnowingNow ? resort.currentSnowRateCmH : 0.0,
+          'lastCheckMs': nowMs,
           'depthBefore': resort.snowDepthMax,
           'pistesBefore': resort.pistesOpen,
           'kmBefore': resort.kmOpen,
@@ -296,33 +309,66 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
         continue;
       }
 
-      final wasSnowing = prev['wasSnowing'] == true;
-      final depthBefore = (prev['depthBefore'] as num?)?.toInt() ?? resort.snowDepthMax;
-      final pistesBefore = (prev['pistesBefore'] as num?)?.toInt() ?? resort.pistesOpen;
-      final kmBefore = (prev['kmBefore'] as num?)?.toDouble() ?? resort.kmOpen;
+      var wasSnowing = prev['wasSnowing'] == true;
+      var dryStreak = (prev['dryStreak'] as num?)?.toInt() ?? 0;
+      var stormAccumCm = (prev['stormAccumCm'] as num?)?.toDouble() ?? 0.0;
+      final lastCheckMs = (prev['lastCheckMs'] as num?)?.toInt() ?? nowMs;
+      var depthBefore = (prev['depthBefore'] as num?)?.toInt() ?? resort.snowDepthMax;
+      var pistesBefore = (prev['pistesBefore'] as num?)?.toInt() ?? resort.pistesOpen;
+      var kmBefore = (prev['kmBefore'] as num?)?.toDouble() ?? resort.kmOpen;
       final lastForecastDay = (prev['lastForecastAlertDay'] as num?)?.toInt() ?? 0;
 
+      final elapsedHours = ((nowMs - lastCheckMs) / 3600000.0).clamp(0.01, 2.0);
+
       if (!wasSnowing && resort.isSnowingNow) {
+        // Storm starts
+        wasSnowing = true;
+        dryStreak = 0;
+        stormAccumCm = math.max(0.5, resort.currentSnowRateCmH * elapsedHours);
+        depthBefore = resort.snowDepthMax;
+        pistesBefore = resort.pistesOpen;
+        kmBefore = resort.kmOpen;
         await _dispatchSnowStart(resort);
+      } else if (wasSnowing && resort.isSnowingNow) {
+        // Storm continues
+        dryStreak = 0;
+        stormAccumCm += resort.currentSnowRateCmH * elapsedHours;
       } else if (wasSnowing && !resort.isSnowingNow) {
-        final gainedCm = (resort.snowDepthMax - depthBefore) > 0
-            ? (resort.snowDepthMax - depthBefore)
-            : resort.lastSnowfall.newSnowCm;
-        final depthAfter = depthBefore + gainedCm;
-        final pistesGained = (resort.pistesOpen - pistesBefore) > 0
-            ? (resort.pistesOpen - pistesBefore)
-            : resort.lastSnowfall.pistesGained;
-        final kmGained = (resort.kmOpen - kmBefore) > 0
-            ? double.parse((resort.kmOpen - kmBefore).toStringAsFixed(1))
-            : resort.lastSnowfall.kmGained;
-        await _dispatchSnowEnd(
-          resort,
-          newCm: gainedCm,
-          depthBefore: depthBefore,
-          depthAfter: depthAfter,
-          pistesGained: pistesGained,
-          kmGained: kmGained,
-        );
+        // Possible pause or end: wait for 2 consecutive dry readings
+        dryStreak += 1;
+        if (dryStreak >= 2) {
+          final depthDiff = resort.snowDepthMax - depthBefore;
+          final gainedCm = math.max(
+            1,
+            math.max(depthDiff, stormAccumCm.round()),
+          );
+          final depthAfter = math.max(resort.snowDepthMax, depthBefore + gainedCm);
+          final pistesGained = math.max(0, resort.pistesOpen - pistesBefore);
+          final kmGained = double.parse(
+            math.max(0.0, resort.kmOpen - kmBefore).toStringAsFixed(1),
+          );
+
+          await _dispatchSnowEnd(
+            resort,
+            newCm: gainedCm,
+            depthBefore: depthBefore,
+            depthAfter: depthAfter,
+            pistesGained: pistesGained,
+            kmGained: kmGained,
+          );
+
+          wasSnowing = false;
+          dryStreak = 0;
+          stormAccumCm = 0.0;
+          depthBefore = resort.snowDepthMax;
+          pistesBefore = resort.pistesOpen;
+          kmBefore = resort.kmOpen;
+        }
+      } else {
+        // Not snowing
+        depthBefore = resort.snowDepthMax;
+        pistesBefore = resort.pistesOpen;
+        kmBefore = resort.kmOpen;
       }
 
       int updatedForecastDay = lastForecastDay;
@@ -334,10 +380,13 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       }
 
       _snowSnapshots[resort.id] = {
-        'wasSnowing': resort.isSnowingNow,
-        'depthBefore': resort.isSnowingNow ? depthBefore : resort.snowDepthMax,
-        'pistesBefore': resort.pistesOpen,
-        'kmBefore': resort.kmOpen,
+        'wasSnowing': wasSnowing,
+        'dryStreak': dryStreak,
+        'stormAccumCm': double.parse(stormAccumCm.toStringAsFixed(2)),
+        'lastCheckMs': nowMs,
+        'depthBefore': depthBefore,
+        'pistesBefore': pistesBefore,
+        'kmBefore': kmBefore,
         'lastForecastAlertDay': updatedForecastDay,
       };
     }
@@ -370,8 +419,8 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _dispatchSnowStart(Resort resort) async {
-    final rate = resort.currentSnowRateCmH > 0 ? resort.currentSnowRateCmH : 2.6;
-    final next48 = resort.forecastNext48hCm > 0 ? resort.forecastNext48hCm : 24;
+    final rate = resort.currentSnowRateCmH > 0 ? resort.currentSnowRateCmH : 2.2;
+    final next48 = resort.forecastNext48hCm > 0 ? resort.forecastNext48hCm : 18;
     final rec = AlertRecord(
       id: 'start-${resort.id}-${DateTime.now().millisecondsSinceEpoch}',
       kind: 'snow_start',
@@ -399,6 +448,9 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     required double kmGained,
   }) async {
     final kmStr = kmGained.toStringAsFixed(1);
+    final openText = (pistesGained > 0 || kmGained > 0)
+        ? 'Se han abierto +$pistesGained pistas y +$kmStr km esquiables más.'
+        : 'Parte oficial pendiente de abrir nuevas pistas tras la nevada.';
     final rec = AlertRecord(
       id: 'end-${resort.id}-${DateTime.now().millisecondsSinceEpoch}',
       kind: 'snow_end',
@@ -406,7 +458,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       resortName: resort.name,
       title: 'Nevada finalizada · ${resort.name} (+$newCm cm)',
       body:
-          'Se han acumulado +$newCm cm nuevos. Salto en pistas: $depthBefore cm → $depthAfter cm. Gracias a esta nevada se han abierto +$pistesGained pistas y +$kmStr km esquiables más.',
+          'Se han acumulado +$newCm cm nuevos. Salto en pistas: $depthBefore cm → $depthAfter cm. $openText',
       metrics: [
         '+$newCm cm nuevos',
         '$depthBefore → $depthAfter cm',
@@ -494,6 +546,9 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       if (r != null) {
         _snowSnapshots[id] = {
           'wasSnowing': r.isSnowingNow,
+          'dryStreak': 0,
+          'stormAccumCm': 0.0,
+          'lastCheckMs': DateTime.now().millisecondsSinceEpoch,
           'depthBefore': r.snowDepthMax,
           'pistesBefore': r.pistesOpen,
           'kmBefore': r.kmOpen,
@@ -697,9 +752,6 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     list.sort((a, b) {
       int cmp = 0;
       switch (key) {
-        case ResortSortKey.snowDensity:
-          cmp = a.snowDensity.compareTo(b.snowDensity);
-          break;
         case ResortSortKey.snowDepth:
           cmp = a.snowDepthMax.compareTo(b.snowDepthMax);
           break;
