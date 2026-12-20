@@ -31,20 +31,24 @@ jobs:
           cache: true
 
       - name: Configure Android Release Keystore (if secrets provided)
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           STORE_PASS: ${{ secrets.ANDROID_STORE_PASSWORD }}
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
-          echo "$KEYSTORE_B64" | base64 --decode > android/app/upload-keystore.jks
-          cat <<EOF > android/key.properties
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 --decode > android/app/upload-keystore.jks
+            cat <<EOF > android/key.properties
           storePassword=$STORE_PASS
           keyPassword=$KEY_PASS
           keyAlias=$KEY_ALIAS
           storeFile=upload-keystore.jks
           EOF
+            echo "Android release keystore configured."
+          else
+            echo "No release keystore secret found; using debug signing."
+          fi
 
       - run: flutter pub get
       - run: flutter analyze
@@ -52,8 +56,10 @@ jobs:
       - run: flutter build apk --release
 
       - name: Rename APK artifact
+        env:
+          INPUT_TAG: ${{ github.event.inputs.release_tag }}
         run: |
-          TAG="${GITHUB_REF_NAME}"
+          TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
           if [[ "$TAG" != v* ]]; then TAG="dev"; fi
           cp build/app/outputs/flutter-apk/app-release.apk "cota-android-${TAG}.apk"
 
@@ -76,8 +82,10 @@ jobs:
       - run: flutter build ios --release --no-codesign
 
       - name: Package unsigned .ipa for SideStore / AltStore / Sideloadly
+        env:
+          INPUT_TAG: ${{ github.event.inputs.release_tag }}
         run: |
-          TAG="${GITHUB_REF_NAME}"
+          TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
           if [[ "$TAG" != v* ]]; then TAG="dev"; fi
           mkdir -p Payload
           cp -r build/ios/iphoneos/Runner.app Payload/Runner.app
@@ -109,7 +117,8 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release-assets/* --clobber
           else
+            NOTES="$(printf 'Nueva versión de **COTA** (España y Andorra).\n\n- **Android:** instala o actualiza directamente desde la app o descarga el archivo `.apk`.\n- **iPhone (iOS):** descarga el archivo `.ipa` e instálalo con SideStore, AltStore o Sideloadly.')"
             gh release create "$TAG" release-assets/* \
               --title "COTA $TAG" \
-              --notes "Nueva versión de COTA (España y Andorra).\n\n- **Android:** instala o actualiza directamente desde la app o descarga el archivo \`.apk\`.\n- **iOS (iPhone):** descarga el archivo \`.ipa\` e instálalo con SideStore, AltStore o Sideloadly."
+              --notes "$NOTES"
           fi
