@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="112" fill="#09090B"/>
+  <rect x="18" y="18" width="476" height="476" rx="96" fill="none" stroke="#27272C" stroke-width="6"/>
+  <path d="M96 344 L218 148 L286 254 L344 176 L416 344 Z" fill="none" stroke="#FAFAFA" stroke-width="18" stroke-linejoin="round"/>
+  <path d="M188 196 L218 148 L248 196 L228 184 L218 202 L206 184 Z" fill="#FAFAFA"/>
+  <circle cx="364" cy="128" r="10" fill="#FAFAFA"/>
+  <circle cx="152" cy="144" r="7" fill="#A1A1AA"/>
+  <circle cx="290" cy="112" r="6" fill="#71717A"/>
+  <text x="256" y="424" text-anchor="middle" font-family="Inter, -apple-system, sans-serif" font-size="58" font-weight="600" letter-spacing="22" fill="#FAFAFA">COTA</text>
+</svg>
