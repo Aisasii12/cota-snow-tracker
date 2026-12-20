@@ -70,19 +70,27 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> init() async {
     WidgetsBinding.instance.addObserver(this);
-    _prefs = await SharedPreferences.getInstance();
-    await notificationService.init();
+    try {
+      _prefs = await SharedPreferences.getInstance();
+    } catch (_) {}
+    try {
+      await notificationService.init();
+    } catch (_) {}
 
     final rawJson = await rootBundle.loadString('assets/data/resorts.json');
     final decoded = jsonDecode(rawJson) as List<dynamic>;
     resorts = decoded.map((e) => Resort.fromJson(e as Map<String, dynamic>)).toList();
 
     _restorePreferences();
-    currentVersion = await NativeBridge.getAppVersion();
+    try {
+      currentVersion = await NativeBridge.getAppVersion();
+    } catch (_) {}
     isLoaded = true;
     notifyListeners();
 
-    await _syncBackgroundWorkerConfig();
+    try {
+      await _syncBackgroundWorkerConfig();
+    } catch (_) {}
     await syncNow(silent: true);
     if (autoCheckUpdates) {
       checkForUpdates(silent: true);

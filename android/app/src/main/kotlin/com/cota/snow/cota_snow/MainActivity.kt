@@ -201,24 +201,28 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun configureBackgroundWorker(enabled: Boolean, intervalMinutes: Long) {
-        val wm = WorkManager.getInstance(applicationContext)
-        val uniqueName = "cota_live_snow_monitor"
-        if (!enabled) {
-            wm.cancelUniqueWork(uniqueName)
-            return
+        try {
+            val wm = WorkManager.getInstance(applicationContext)
+            val uniqueName = "cota_live_snow_monitor"
+            if (!enabled) {
+                wm.cancelUniqueWork(uniqueName)
+                return
+            }
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+
+            val request = PeriodicWorkRequestBuilder<SnowCheckWorker>(intervalMinutes, TimeUnit.MINUTES)
+                .setConstraints(constraints)
+                .build()
+
+            wm.enqueueUniquePeriodicWork(
+                uniqueName,
+                ExistingPeriodicWorkPolicy.UPDATE,
+                request
+            )
+        } catch (_: Exception) {
+            // Never crash UI thread if WorkManager cannot be scheduled on OEM device
         }
-        val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
-            .build()
-
-        val request = PeriodicWorkRequestBuilder<SnowCheckWorker>(intervalMinutes, TimeUnit.MINUTES)
-            .setConstraints(constraints)
-            .build()
-
-        wm.enqueueUniquePeriodicWork(
-            uniqueName,
-            ExistingPeriodicWorkPolicy.UPDATE,
-            request
-        )
     }
 }
