@@ -1,0 +1,40 @@
+// Gradle init script used in CI to resolve Maven Central artifacts through
+// Google's official Maven Central mirror first, preventing HTTP 429 rate-limit
+// errors from repo.maven.apache.org on shared GitHub Actions runners (including
+// Flutter's included `:gradle` build).
+
+def gcsMirrorUri = URI.create("https://maven-central.storage-download.googleapis.com/maven2")
+
+def isMavenCentral = { repo ->
+    if (!(repo instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository)) {
+        return false
+    }
+    def u = repo.url?.toString()
+    return u != null && (
+        u.startsWith("https://repo.maven.apache.org/maven2") ||
+        u.startsWith("https://repo1.maven.org/maven2")
+    )
+}
+
+def rewriteToGcsMirror = { repo ->
+    if (isMavenCentral(repo)) {
+        repo.url = gcsMirrorUri
+    }
+}
+
+gradle.beforeSettings { settings ->
+    settings.pluginManagement.repositories { repos ->
+        repos.maven {
+            name = "GoogleMavenCentralMirror"
+            url = gcsMirrorUri
+        }
+        repos.google()
+        repos.gradlePluginPortal()
+    }
+    settings.dependencyResolutionManagement.repositories.all(rewriteToGcsMirror)
+}
+
+gradle.allprojects { proj ->
+    proj.buildscript.repositories.all(rewriteToGcsMirror)
+    proj.repositories.all(rewriteToGcsMirror)
+}

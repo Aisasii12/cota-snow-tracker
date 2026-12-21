@@ -7,6 +7,7 @@ import '../widgets/history_chart.dart';
 import '../widgets/interactive_webcam.dart';
 import '../widgets/resort_logo.dart';
 import '../widgets/road_status_card.dart';
+import '../widgets/share_report_sheet.dart';
 import '../widgets/ski_map_3d.dart';
 
 class ResortDetailScreen extends StatefulWidget {
@@ -42,6 +43,19 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
   void dispose() {
     _scrollCtrl.dispose();
     super.dispose();
+  }
+
+  void _openShareSheet(Resort resort) {
+    widget.controller.triggerTapFeedback();
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => ShareReportSheet(
+        resort: resort,
+        onTapHaptic: widget.controller.triggerTapFeedback,
+      ),
+    );
   }
 
   String _formatKm(double v) =>
@@ -133,6 +147,14 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
               style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: p.textPrimary),
             ),
             actions: [
+              _headerActionBtn(
+                context,
+                active: false,
+                icon: Icons.ios_share_rounded,
+                tooltip: 'Compartir parte',
+                onTap: () => _openShareSheet(resort),
+              ),
+              const SizedBox(width: 6),
               _headerActionBtn(
                 context,
                 active: isSub,

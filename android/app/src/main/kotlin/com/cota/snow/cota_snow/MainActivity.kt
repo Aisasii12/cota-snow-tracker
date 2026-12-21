@@ -1,13 +1,21 @@
 package com.cota.snow.cota_snow
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -25,8 +33,15 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 class MainActivity : FlutterActivity() {
+    companion object {
+        private const val LOCATION_PERMISSION_REQUEST_CODE = 4201
+    }
+
     private val channelName = "com.cota.snow/native"
     private var methodChannel: MethodChannel? = null
+    private var locationManager: LocationManager? = null
+    private var locationListener: LocationListener? = null
+    private var pendingLocationResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -50,10 +65,30 @@ class MainActivity : FlutterActivity() {
                 "getAppVersion" -> {
                     try {
                         val pInfo = packageManager.getPackageInfo(packageName, 0)
-                        result.success(pInfo.versionName ?: "1.0.0")
+                        result.success(pInfo.versionName ?: "1.2.0")
                     } catch (_: Exception) {
-                        result.success("1.0.0")
+                        result.success("1.2.0")
                     }
+                }
+                "getStorageDir" -> {
+                    result.success(filesDir.absolutePath)
+                }
+                "shareImage" -> {
+                    val bytes = call.argument<ByteArray>("bytes")
+                    val fileName = call.argument<String>("fileName") ?: "cota-parte.png"
+                    val caption = call.argument<String>("caption") ?: ""
+                    if (bytes == null || bytes.isEmpty()) {
+                        result.error("INVALID_IMAGE", "Imagen vacía", null)
+                        return@setMethodCallHandler
+                    }
+                    shareImage(bytes, fileName, caption, result)
+                }
+                "startLocationUpdates" -> {
+                    startLocationUpdates(result)
+                }
+                "stopLocationUpdates" -> {
+                    stopLocationUpdates()
+                    result.success(true)
                 }
                 "downloadAndInstallApk" -> {
                     val urlStr = call.argument<String>("url")
@@ -68,6 +103,167 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+    }
+
+    override fun onDestroy() {
+        stopLocationUpdates()
+        super.onDestroy()
+    }
+
+    private fun shareImage(
+        bytes: ByteArray,
+        fileName: String,
+        caption: String,
+        result: MethodChannel.Result
+    ) {
+        try {
+            val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            val sharesDir = File(cacheDir, "shares").apply { mkdirs() }
+            val outFile = File(sharesDir, safeName)
+            FileOutputStream(outFile).use { it.write(bytes) }
+
+            val uri = FileProvider.getUriForFile(
+                applicationContext,
+                "${applicationContext.packageName}.fileprovider",
+                outFile
+            )
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "image/png"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                if (caption.isNotBlank()) {
+                    putExtra(Intent.EXTRA_TEXT, caption)
+                }
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(shareIntent, "Compartir parte · COTA")
+            startActivity(chooser)
+            result.success(true)
+        } catch (e: Exception) {
+            result.error("SHARE_ERROR", e.message ?: "No se pudo compartir la imagen", null)
+        }
+    }
+
+    private fun hasLocationPermission(): Boolean {
+        val fine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
+        val coarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION)
+        return fine == PackageManager.PERMISSION_GRANTED || coarse == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun startLocationUpdates(result: MethodChannel.Result) {
+        if (!hasLocationPermission()) {
+            pendingLocationResult = result
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                ),
+                LOCATION_PERMISSION_REQUEST_CODE
+            )
+            return
+        }
+        beginNativeLocationListening(result)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == LOCATION_PERMISSION_REQUEST_CODE) {
+            val pending = pendingLocationResult
+            pendingLocationResult = null
+            val granted = grantResults.any { it == PackageManager.PERMISSION_GRANTED }
+            if (granted) {
+                beginNativeLocationListening(pending)
+            } else {
+                pending?.success(false)
+                methodChannel?.invokeMethod("onLocationError", "PERMISSION_DENIED")
+            }
+        }
+    }
+
+    @Suppress("MissingPermission")
+    private fun beginNativeLocationListening(result: MethodChannel.Result?) {
+        try {
+            stopLocationUpdates()
+            val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            if (lm == null) {
+                result?.success(false)
+                methodChannel?.invokeMethod("onLocationError", "UNAVAILABLE")
+                return
+            }
+            locationManager = lm
+            val mainHandler = Handler(Looper.getMainLooper())
+            val listener = object : LocationListener {
+                override fun onLocationChanged(location: Location) {
+                    emitLocation(mainHandler, location)
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+                override fun onProviderEnabled(provider: String) {}
+                override fun onProviderDisabled(provider: String) {}
+            }
+            locationListener = listener
+
+            val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+            var startedAny = false
+            var bestLast: Location? = null
+            for (provider in providers) {
+                try {
+                    if (lm.isProviderEnabled(provider)) {
+                        lm.requestLocationUpdates(provider, 3000L, 5f, listener, Looper.getMainLooper())
+                        startedAny = true
+                    }
+                    val last = lm.getLastKnownLocation(provider)
+                    if (last != null && (bestLast == null || last.time > bestLast.time)) {
+                        bestLast = last
+                    }
+                } catch (_: Exception) {
+                }
+            }
+
+            if (bestLast != null) {
+                emitLocation(mainHandler, bestLast)
+            }
+
+            if (!startedAny && bestLast == null) {
+                result?.success(false)
+                methodChannel?.invokeMethod("onLocationError", "GPS_DISABLED")
+                return
+            }
+            result?.success(true)
+        } catch (_: Exception) {
+            result?.success(false)
+            methodChannel?.invokeMethod("onLocationError", "ERROR")
+        }
+    }
+
+    private fun emitLocation(handler: Handler, loc: Location) {
+        val payload = mapOf(
+            "lat" to loc.latitude,
+            "lon" to loc.longitude,
+            "altitude" to if (loc.hasAltitude()) loc.altitude else null,
+            "accuracy" to if (loc.hasAccuracy()) loc.accuracy.toDouble() else 25.0,
+            "speedKmh" to if (loc.hasSpeed()) (loc.speed * 3.6).toDouble() else 0.0
+        )
+        handler.post {
+            methodChannel?.invokeMethod("onLocationUpdate", payload)
+        }
+    }
+
+    private fun stopLocationUpdates() {
+        try {
+            val lm = locationManager
+            val listener = locationListener
+            if (lm != null && listener != null) {
+                lm.removeUpdates(listener)
+            }
+        } catch (_: Exception) {
+        }
+        locationListener = null
     }
 
     private fun downloadAndInstallApk(

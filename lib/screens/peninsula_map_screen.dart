@@ -305,7 +305,7 @@ class _PeninsulaMapScreenState extends State<PeninsulaMapScreen> {
                             transformationController: _transform,
                             minScale: 1.0,
                             maxScale: _maxMapScale,
-                            boundaryMargin: const EdgeInsets.all(240),
+                            boundaryMargin: const EdgeInsets.all(24),
                             child: SizedBox(
                               width: mapSize.width,
                               height: mapSize.height,
