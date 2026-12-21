@@ -25,6 +25,131 @@ class TempInfo {
       );
 }
 
+class HourlyElevationPoint {
+  final String timeIso;
+  final int hour;
+  final int tempC;
+  final int feelsLikeC;
+  final double snowfallCm;
+  final int windKmh;
+  final int windGustsKmh;
+  final int cloudCoverPct;
+  final double visibilityKm;
+  final double uvIndex;
+  final int weatherCode;
+  final int? freezingLevelM;
+
+  const HourlyElevationPoint({
+    required this.timeIso,
+    required this.hour,
+    required this.tempC,
+    required this.feelsLikeC,
+    required this.snowfallCm,
+    required this.windKmh,
+    required this.windGustsKmh,
+    required this.cloudCoverPct,
+    required this.visibilityKm,
+    required this.uvIndex,
+    required this.weatherCode,
+    this.freezingLevelM,
+  });
+}
+
+class ElevationBandWeather {
+  final String band; // 'base' | 'mid' | 'summit'
+  final String label; // 'Base' | 'Media' | 'Cima'
+  final int elevationM;
+  final int tempC;
+  final int feelsLikeC;
+  final int windKmh;
+  final int windGustsKmh;
+  final int cloudCoverPct;
+  final double visibilityKm;
+  final double uvIndex;
+  final int snowlineM;
+  final int? freezingLevelM;
+  final int weatherCode;
+  final double currentSnowfallCmH;
+  final bool isLive;
+  final List<HourlyElevationPoint> hourly;
+
+  const ElevationBandWeather({
+    required this.band,
+    required this.label,
+    required this.elevationM,
+    required this.tempC,
+    required this.feelsLikeC,
+    required this.windKmh,
+    required this.windGustsKmh,
+    required this.cloudCoverPct,
+    required this.visibilityKm,
+    required this.uvIndex,
+    required this.snowlineM,
+    this.freezingLevelM,
+    this.weatherCode = 3,
+    this.currentSnowfallCmH = 0.0,
+    this.isLive = false,
+    this.hourly = const [],
+  });
+
+  /// Risk of lift closures / wind holds based on sustained wind and peak gusts.
+  String get windRiskLevel {
+    if (windGustsKmh >= 65 || windKmh >= 45) return 'high';
+    if (windGustsKmh >= 45 || windKmh >= 30) return 'moderate';
+    return 'low';
+  }
+
+  String get windRiskLabel {
+    switch (windRiskLevel) {
+      case 'high':
+        return 'Riesgo cierre remontes';
+      case 'moderate':
+        return 'Rachas moderadas';
+      default:
+        return 'Viento favorable';
+    }
+  }
+
+  /// Visibility / cloudiness summary for skiing conditions.
+  String get visibilityLabel {
+    if (visibilityKm < 0.8 || weatherCode == 45 || weatherCode == 48) {
+      return 'Niebla densa';
+    }
+    if (visibilityKm < 2.5) return 'Visibilidad baja';
+    if (cloudCoverPct >= 85) return 'Muy nublado';
+    if (cloudCoverPct >= 45) return 'Parcial';
+    return 'Despejado';
+  }
+
+  bool get hasFogWarning =>
+      visibilityKm < 2.0 || weatherCode == 45 || weatherCode == 48;
+
+  String get uvRiskLabel {
+    if (uvIndex >= 8.0) return 'Muy alto';
+    if (uvIndex >= 6.0) return 'Alto';
+    if (uvIndex >= 3.0) return 'Moderado';
+    return 'Bajo';
+  }
+
+  int get peakGustsNext12h {
+    int peak = windGustsKmh;
+    final limit = hourly.length < 12 ? hourly.length : 12;
+    for (int i = 0; i < limit; i++) {
+      if (hourly[i].windGustsKmh > peak) peak = hourly[i].windGustsKmh;
+    }
+    return peak;
+  }
+
+  double get peakUvNext12h {
+    double peak = uvIndex;
+    final limit = hourly.length < 12 ? hourly.length : 12;
+    for (int i = 0; i < limit; i++) {
+      if (hourly[i].uvIndex > peak) peak = hourly[i].uvIndex;
+    }
+    return peak;
+  }
+}
+
 class LastSnowfall {
   final int daysAgo;
   final int peakHour;
@@ -415,6 +540,7 @@ class Resort {
   final List<RoadAccess> roads;
   final Map3dData map3d;
   List<HistoryPoint> history30d;
+  Map<String, ElevationBandWeather> elevationWeather;
 
   Resort({
     required this.id,
@@ -456,7 +582,75 @@ class Resort {
     required this.roads,
     required this.map3d,
     required this.history30d,
-  });
+    Map<String, ElevationBandWeather>? elevationWeather,
+  }) : elevationWeather = elevationWeather ?? {};
+
+  bool get hasLiveElevationWeather =>
+      elevationWeather.length == 3 &&
+      elevationWeather.values.any((b) => b.isLive);
+
+  /// Returns live 3-elevation Open-Meteo data for [band] ('base' | 'mid' | 'summit'),
+  /// or a physically consistent lapse-rate estimate (-0.65 °C / 100 m) before live detail loads.
+  ElevationBandWeather elevationBandOrEstimate(String band) {
+    final live = elevationWeather[band];
+    if (live != null) return live;
+
+    final int elev;
+    final String label;
+    final double windFactor;
+    final String resolvedBand;
+    switch (band) {
+      case 'base':
+        resolvedBand = 'base';
+        elev = elevationMin;
+        label = 'Base';
+        windFactor = 0.80;
+        break;
+      case 'summit':
+        resolvedBand = 'summit';
+        elev = elevationMax;
+        label = 'Cima';
+        windFactor = 1.30;
+        break;
+      case 'mid':
+      default:
+        resolvedBand = 'mid';
+        elev = elevationMid;
+        label = 'Media';
+        windFactor = 1.0;
+        break;
+    }
+
+    final deltaElevM = elev - elevationMid;
+    final tempDelta = (-0.65 * (deltaElevM / 100.0)).round();
+    final t = temp.current + tempDelta;
+    final wind = (temp.windKmh * windFactor).round().clamp(0, 140);
+    final gusts = (wind * 1.45).round().clamp(wind, 180);
+    final windChillExtra = wind >= 25 ? -((wind - 15) ~/ 10) : 0;
+    final feels = temp.feelsLike + tempDelta + windChillExtra;
+    final clouds = isSnowingNow ? 92 : 35;
+    final visKm = isSnowingNow ? 1.8 : 14.0;
+    final freezingEst = (temp.snowline + 250).clamp(600, 3800);
+
+    return ElevationBandWeather(
+      band: resolvedBand,
+      label: label,
+      elevationM: elev,
+      tempC: t,
+      feelsLikeC: feels,
+      windKmh: wind,
+      windGustsKmh: gusts,
+      cloudCoverPct: clouds,
+      visibilityKm: visKm,
+      uvIndex: isSnowingNow ? 1.5 : (resolvedBand == 'summit' ? 4.5 : 3.5),
+      snowlineM: temp.snowline,
+      freezingLevelM: freezingEst,
+      weatherCode: isSnowingNow ? 73 : 2,
+      currentSnowfallCmH: isSnowingNow ? currentSnowRateCmH : 0.0,
+      isLive: false,
+      hourly: const [],
+    );
+  }
 
   static const Map<String, String> _infonieveSlugs = {
     'grandvalira': 'grandvalira',

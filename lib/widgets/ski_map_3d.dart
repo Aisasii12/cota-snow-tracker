@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import '../models/resort.dart';
+import '../services/gps_track_matcher.dart';
 import '../services/native_bridge.dart';
 import '../services/offline_map_cache_service.dart';
 import '../services/osm_map_service.dart';
@@ -44,6 +44,10 @@ class _SkiMap3DState extends State<SkiMap3D> {
   // Live GPS state
   bool _gpsEnabled = false;
   GpsPosition? _userPos;
+  GpsTrackMatch? _gpsMatch;
+  double? _smoothedAltitudeM;
+  double? _altitudeDeltaM;
+  String? _lastSentGpsFeatureKey;
   String? _gpsError;
   bool _recenterNextFix = false;
   StreamSubscription<GpsPosition>? _gpsSub;
@@ -107,6 +111,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
             _pushResortToWebView();
             if (_gpsEnabled && _userPos != null) {
               _pushGpsToWebView(_userPos!, recenter: false);
+              _pushActiveGpsFeatureToWebView(_gpsMatch, force: true);
             }
           },
         ),
@@ -122,15 +127,30 @@ class _SkiMap3DState extends State<SkiMap3D> {
     final plan = OfflineMapCacheService.planTilesForResort(widget.resort, data);
     final info = await OfflineMapCacheService.instance.getCacheInfo(widget.resort.id);
     if (!mounted) return;
+    GpsTrackMatch? recomputedMatch;
+    if (_gpsEnabled && _userPos != null) {
+      recomputedMatch = GpsTrackMatcher.match(
+        lat: _userPos!.lat,
+        lon: _userPos!.lon,
+        resort: widget.resort,
+        osmData: data,
+        altitudeDeltaM: _altitudeDeltaM,
+      );
+    }
     setState(() {
       _osmData = data;
       _offlinePlan = plan;
       _offlineInfo = info;
       _selectedPiste = null;
       _selectedPoi = null;
+      _gpsMatch = recomputedMatch;
+      _lastSentGpsFeatureKey = null;
     });
     if (_webReady) {
       _pushResortToWebView();
+      if (_gpsEnabled) {
+        _pushActiveGpsFeatureToWebView(recomputedMatch, force: true);
+      }
     }
   }
 
@@ -147,6 +167,10 @@ class _SkiMap3DState extends State<SkiMap3D> {
         setState(() {
           _gpsEnabled = false;
           _userPos = null;
+          _gpsMatch = null;
+          _smoothedAltitudeM = null;
+          _altitudeDeltaM = null;
+          _lastSentGpsFeatureKey = null;
           _gpsError = null;
         });
       }
@@ -156,6 +180,10 @@ class _SkiMap3DState extends State<SkiMap3D> {
     setState(() {
       _gpsEnabled = true;
       _gpsError = null;
+      _gpsMatch = null;
+      _smoothedAltitudeM = null;
+      _altitudeDeltaM = null;
+      _lastSentGpsFeatureKey = null;
       _recenterNextFix = true;
     });
 
@@ -165,11 +193,34 @@ class _SkiMap3DState extends State<SkiMap3D> {
       if (!mounted) return;
       final recenter = _recenterNextFix;
       _recenterNextFix = false;
+
+      if (pos.altitudeM != null) {
+        if (_smoothedAltitudeM == null) {
+          _smoothedAltitudeM = pos.altitudeM;
+          _altitudeDeltaM = 0.0;
+        } else {
+          final rawDelta = pos.altitudeM! - _smoothedAltitudeM!;
+          _altitudeDeltaM = ((_altitudeDeltaM ?? 0.0) * 0.45) + (rawDelta * 0.55);
+          _smoothedAltitudeM = (_smoothedAltitudeM! * 0.65) + (pos.altitudeM! * 0.35);
+        }
+      }
+
+      final match = GpsTrackMatcher.match(
+        lat: pos.lat,
+        lon: pos.lon,
+        resort: widget.resort,
+        osmData: _osmData,
+        previousMatch: _gpsMatch,
+        altitudeDeltaM: _altitudeDeltaM,
+      );
+
       setState(() {
         _userPos = pos;
+        _gpsMatch = match;
         _gpsError = null;
       });
       _pushGpsToWebView(pos, recenter: recenter);
+      _pushActiveGpsFeatureToWebView(match);
     });
     _gpsErrSub = NativeBridge.locationErrorStream.listen((code) {
       if (!mounted) return;
@@ -205,50 +256,78 @@ class _SkiMap3DState extends State<SkiMap3D> {
     );
   }
 
-  double _haversineKm(double lat1, double lon1, double lat2, double lon2) {
-    const r = 6371.0;
-    final dLat = (lat2 - lat1) * math.pi / 180.0;
-    final dLon = (lon2 - lon1) * math.pi / 180.0;
-    final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
-        math.cos(lat1 * math.pi / 180.0) *
-            math.cos(lat2 * math.pi / 180.0) *
-            math.sin(dLon / 2) *
-            math.sin(dLon / 2);
-    return r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+  void _pushActiveGpsFeatureToWebView(GpsTrackMatch? match, {bool force = false}) {
+    final ctrl = _webCtrl;
+    if (ctrl == null || !_webReady) return;
+    final kind = match?.activeFeatureKind;
+    final id = match?.activeFeatureId;
+    final key = (kind != null && id != null) ? '$kind:$id' : null;
+    if (!force && key == _lastSentGpsFeatureKey) return;
+    _lastSentGpsFeatureKey = key;
+    final kindArg = kind != null ? jsonEncode(kind) : 'null';
+    final idArg = id != null ? jsonEncode(id) : 'null';
+    ctrl.runJavaScript(
+      'window.setActiveGpsFeature && window.setActiveGpsFeature($kindArg, $idArg);',
+    );
   }
 
-  OsmPiste? _findNearestPiste(double lat, double lon) {
-    final pistes = _osmData?.pistes;
-    if (pistes == null || pistes.isEmpty) return null;
-    OsmPiste? best;
-    double bestDistKm = 0.14; // Within 140m of a real OSM ski piste
-    for (final piste in pistes) {
-      for (final c in piste.coords) {
-        final d = _haversineKm(lat, lon, c[1], c[0]);
-        if (d < bestDistKm) {
-          bestDistKm = d;
-          best = piste;
-        }
-      }
-    }
-    return best;
+  String _formatAltitudeM(double? altM) {
+    if (altM == null) return '';
+    return '${altM.round()} m';
   }
 
-  String _gpsBannerText() {
-    if (_gpsError != null) return _gpsError!;
+  (String primary, String? secondary) _gpsBannerLines() {
+    if (_gpsError != null) return (_gpsError!, null);
     final pos = _userPos;
-    if (pos == null) return 'Buscando señal GPS…';
-    final distKm = _haversineKm(pos.lat, pos.lon, widget.resort.lat, widget.resort.lon);
-    final altStr = pos.altitudeM != null ? 'Cota ${pos.altitudeM!.round()} m' : null;
-    if (distKm <= 14.0) {
-      final nearest = _findNearestPiste(pos.lat, pos.lon);
-      if (nearest != null) {
-        return altStr != null ? '$altStr · ${nearest.name}' : 'En pista · ${nearest.name}';
-      }
-      return altStr != null ? 'En la estación · $altStr' : 'GPS activo en estación';
+    if (pos == null) return ('Buscando señal GPS…', null);
+
+    final match = _gpsMatch ??
+        GpsTrackMatcher.match(
+          lat: pos.lat,
+          lon: pos.lon,
+          resort: widget.resort,
+          osmData: _osmData,
+          altitudeDeltaM: _altitudeDeltaM,
+        );
+    final altText = pos.altitudeM != null ? 'Cota ${_formatAltitudeM(pos.altitudeM)}' : null;
+
+    switch (match.kind) {
+      case GpsMatchKind.piste:
+        final piste = match.piste!;
+        final closedSuffix = piste.open ? '' : ' (cerrada)';
+        final title = '${piste.name}$closedSuffix';
+        return (
+          altText != null ? '$title · $altText' : 'En pista · $title',
+          null,
+        );
+      case GpsMatchKind.lift:
+        final liftName = GpsTrackMatcher.formatLiftName(match.lift!);
+        return (
+          altText != null ? '$liftName · $altText' : 'En remonte · $liftName',
+          null,
+        );
+      case GpsMatchKind.resortArea:
+        if (!match.hasVectorTracks) {
+          final rangeLabel =
+              'Base ${widget.resort.elevationMin}–Cima ${widget.resort.elevationMax} m';
+          final topLine = altText != null
+              ? 'En estación · $altText ($rangeLabel)'
+              : 'En estación · $rangeLabel';
+          return (topLine, 'Sin pistas vectoriales OSM para este dominio');
+        }
+        return (
+          altText != null ? 'En la estación · $altText' : 'GPS activo en estación',
+          null,
+        );
+      case GpsMatchKind.outside:
+        final distKm = match.distanceToResortKm;
+        final distLabel =
+            distKm >= 100 ? '${distKm.round()} km' : '${distKm.toStringAsFixed(1)} km';
+        return (
+          altText != null ? 'A $distLabel · $altText' : 'A $distLabel de la estación',
+          null,
+        );
     }
-    final distLabel = distKm >= 100 ? '${distKm.round()} km' : '${distKm.toStringAsFixed(1)} km';
-    return altStr != null ? 'A $distLabel · $altStr' : 'A $distLabel de la estación';
   }
 
   Future<void> _downloadOfflineMap() async {
@@ -636,58 +715,15 @@ class _SkiMap3DState extends State<SkiMap3D> {
                 ],
               ),
             ),
-            // Live GPS altitude & nearest piste pill when GPS is active (or shows GPS error briefly)
+            // Live GPS altitude & detected piste/lift pill (placed above legend bar for full width & zero button overlap)
             if (_gpsEnabled || _gpsError != null)
               Positioned(
-                top: 44,
+                bottom: 38,
                 left: 10,
                 right: 10,
                 child: Align(
                   alignment: Alignment.centerLeft,
-                  child: GestureDetector(
-                    onTap: () {
-                      if (_userPos != null) {
-                        widget.onTapHaptic?.call();
-                        _pushGpsToWebView(_userPos!, recenter: true);
-                      } else if (_gpsError != null) {
-                        setState(() => _gpsError = null);
-                      }
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4.5),
-                      decoration: BoxDecoration(
-                        color: p.bg.withValues(alpha: 0.90),
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                          color: _gpsError != null ? p.borderStrong : const Color(0xFF3B82F6),
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 7,
-                            height: 7,
-                            decoration: BoxDecoration(
-                              color: _gpsError != null
-                                  ? p.textMuted
-                                  : const Color(0xFF3B82F6),
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Flexible(
-                            child: Text(
-                              _gpsBannerText(),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: monoStyle(context, size: 9.5, weight: FontWeight.w600),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
+                  child: _buildGpsPill(p),
                 ),
               ),
             // Bottom legend bar
@@ -865,6 +901,105 @@ class _SkiMap3DState extends State<SkiMap3D> {
             ),
           ],
         ],
+      ),
+    );
+  }
+
+  Widget _buildGpsPill(CotaPalette p) {
+    final (primary, secondary) = _gpsBannerLines();
+    final match = _gpsMatch;
+    final hasError = _gpsError != null;
+
+    Widget leadingIcon;
+    if (hasError) {
+      leadingIcon = Container(
+        width: 7,
+        height: 7,
+        decoration: BoxDecoration(color: p.textMuted, shape: BoxShape.circle),
+      );
+    } else if (match?.kind == GpsMatchKind.piste && match?.piste != null) {
+      final piste = match!.piste!;
+      final diffCol = difficultyColor(piste.difficulty, p.isDark);
+      leadingIcon = Container(
+        width: 9,
+        height: 9,
+        decoration: BoxDecoration(
+          color: piste.open ? diffCol : Colors.transparent,
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: piste.open
+                ? (piste.difficulty == 'black' ? const Color(0xFF3B82F6) : Colors.white)
+                : diffCol,
+            width: 1.5,
+          ),
+        ),
+      );
+    } else if (match?.kind == GpsMatchKind.lift) {
+      leadingIcon = const Icon(
+        Icons.cable_rounded,
+        size: 13,
+        color: Color(0xFF3B82F6),
+      );
+    } else {
+      leadingIcon = Container(
+        width: 7,
+        height: 7,
+        decoration: const BoxDecoration(
+          color: Color(0xFF3B82F6),
+          shape: BoxShape.circle,
+        ),
+      );
+    }
+
+    return GestureDetector(
+      onTap: () {
+        if (_userPos != null) {
+          widget.onTapHaptic?.call();
+          _pushGpsToWebView(_userPos!, recenter: true);
+        } else if (_gpsError != null) {
+          setState(() => _gpsError = null);
+        }
+      },
+      child: Container(
+        padding: EdgeInsets.symmetric(
+          horizontal: 9,
+          vertical: secondary != null ? 5 : 4.5,
+        ),
+        decoration: BoxDecoration(
+          color: p.bg.withValues(alpha: 0.92),
+          borderRadius: BorderRadius.circular(secondary != null ? 10 : 999),
+          border: Border.all(
+            color: hasError ? p.borderStrong : const Color(0xFF3B82F6),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            leadingIcon,
+            const SizedBox(width: 6),
+            Flexible(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    primary,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: monoStyle(context, size: 9.5, weight: FontWeight.w600),
+                  ),
+                  if (secondary != null)
+                    Text(
+                      secondary,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: monoStyle(context, size: 8.5, color: p.textSecondary),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
