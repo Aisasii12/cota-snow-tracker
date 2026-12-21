@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<link rel="stylesheet" href="maplibre-gl.css" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body, #map { width: 100%; height: 100%; overflow: hidden; background: #09090b; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  .maplibregl-ctrl-attrib { font-size: 8px !important; opacity: 0.55; background: rgba(9,9,11,0.55) !important; color: #d4d4d8 !important; padding: 1px 5px !important; }
+  .maplibregl-ctrl-attrib a { color: #d4d4d8 !important; }
+  .poi-marker {
+    width: 24px; height: 24px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 9px; font-weight: 800; letter-spacing: -0.3px;
+    background: #09090b; color: #fafafa;
+    border: 1.8px solid rgba(255,255,255,0.88);
+    box-shadow: 0 2px 8px rgba(0,0,0,0.55);
+    cursor: pointer; user-select: none;
+    transition: transform 0.14s ease, background 0.14s ease;
+  }
+  .poi-marker.light { background: #ffffff; color: #09090b; border-color: #18181b; }
+  .poi-marker.selected { transform: scale(1.28); background: #ffffff; color: #09090b; border-color: #09090b; z-index: 20; }
+  #loading {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 8px;
+    background: rgba(9,9,11,0.78); color: #fafafa; font-size: 12px;
+    pointer-events: none; transition: opacity 0.25s ease; z-index: 30;
+  }
+  #loading.hidden { opacity: 0; }
+  .spinner {
+    width: 22px; height: 22px; border: 2px solid rgba(255,255,255,0.22);
+    border-top-color: #fff; border-radius: 50%; animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="loading"><div class="spinner"></div><span>Cargando montaña 3D real…</span></div>
+<script src="maplibre-gl.js"></script>
+<script>
+(function() {
+  let map = null;
+  let currentData = null;
+  let currentMode = 'satellite'; // 'satellite' | 'topo'
+  let openFilter = 'all';        // 'all' | 'open' | 'closed'
+  let showLifts = true;
+  let visiblePois = new Set(['wc', 'cafe', 'rental', 'school', 'parking', 'medical']);
+  let poiMarkers = [];
+  let selectedPisteId = null;
+  let selectedPoiId = null;
+  let isDarkTheme = true;
+
+  const POI_CODE = { wc: 'WC', cafe: 'CF', rental: 'AL', school: 'ES', parking: 'P', medical: '+' };
+
+  function notifyFlutter(payload) {
+    try {
+      if (window.CotaMapBridge && window.CotaMapBridge.postMessage) {
+        window.CotaMapBridge.postMessage(JSON.stringify(payload));
+      }
+    } catch (_) {}
+  }
+
+  function buildStyle(mode) {
+    const isSat = mode === 'satellite';
+    const sources = {
+      'terrarium-dem': {
+        type: 'raster-dem',
+        tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
+        tileSize: 256,
+        encoding: 'terrarium',
+        maxzoom: 15
+      },
+      'terrarium-hs': {
+        type: 'raster-dem',
+        tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
+        tileSize: 256,
+        encoding: 'terrarium',
+        maxzoom: 15
+      },
+      'satellite': {
+        type: 'raster',
+        tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
+        tileSize: 256,
+        maxzoom: 17,
+        attribution: '© Esri · Terrarium DEM · OSM'
+      },
+      'topo': {
+        type: 'raster',
+        tiles: ['https://a.tile.opentopomap.org/{z}/{x}/{y}.png'],
+        tileSize: 256,
+        maxzoom: 16,
+        attribution: '© OpenTopoMap · Terrarium DEM · OSM'
+      },
+      'opensnowmap': {
+        type: 'raster',
+        tiles: ['https://tiles.opensnowmap.org/pistes/{z}/{x}/{y}.png'],
+        tileSize: 256,
+        maxzoom: 17
+      },
+      'pistes': { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
+      'lifts': { type: 'geojson', data: { type: 'FeatureCollection', features: [] } }
+    };
+
+    const layers = [
+      { id: 'bg', type: 'background', paint: { 'background-color': isSat ? '#0d1117' : '#d8dee9' } },
+      {
+        id: 'basemap',
+        type: 'raster',
+        source: isSat ? 'satellite' : 'topo',
+        paint: {
+          'raster-saturation': isSat ? -0.12 : -0.35,
+          'raster-contrast': isSat ? 0.08 : 0.06
+        }
+      },
+      {
+        id: 'hillshade',
+        type: 'hillshade',
+        source: 'terrarium-hs',
+        paint: {
+          'hillshade-exaggeration': isSat ? 0.42 : 0.55,
+          'hillshade-shadow-color': '#09090b',
+          'hillshade-highlight-color': '#ffffff',
+          'hillshade-illumination-direction': 315
+        }
+      },
+      {
+        id: 'opensnow-bg',
+        type: 'raster',
+        source: 'opensnowmap',
+        paint: { 'raster-opacity': 0.35 }
+      },
+      // Closed pistes (dashed muted lines)
+      {
+        id: 'pistes-closed',
+        type: 'line',
+        source: 'pistes',
+        filter: ['==', ['get', 'open'], false],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': '#a1a1aa',
+          'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1.8, 15, 3.0],
+          'line-dasharray': [2.2, 2.0],
+          'line-opacity': 0.8
+        }
+      },
+      // Open pistes dark/white contrast halo so every difficulty pops crisply over snow or rock
+      {
+        id: 'pistes-open-casing',
+        type: 'line',
+        source: 'pistes',
+        filter: ['==', ['get', 'open'], true],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': ['match', ['get', 'd'], 'black', '#ffffff', 'rgba(9,9,11,0.78)'],
+          'line-width': ['interpolate', ['linear'], ['zoom'], 12, 4.4, 15, 6.8],
+          'line-opacity': 0.92
+        }
+      },
+      // Open pistes main colored track
+      {
+        id: 'pistes-open',
+        type: 'line',
+        source: 'pistes',
+        filter: ['==', ['get', 'open'], true],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': [
+            'match', ['get', 'd'],
+            'green', '#22c55e',
+            'blue', '#3b82f6',
+            'red', '#ef4444',
+            'black', '#111114',
+            '#3b82f6'
+          ],
+          'line-width': ['interpolate', ['linear'], ['zoom'], 12, 2.5, 15, 4.2]
+        }
+      },
+      // Selected piste glow
+      {
+        id: 'pistes-selected',
+        type: 'line',
+        source: 'pistes',
+        filter: ['==', ['get', 'id'], '__none__'],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': '#ffffff',
+          'line-width': ['interpolate', ['linear'], ['zoom'], 12, 6.5, 15, 9.5],
+          'line-opacity': 0.9
+        }
+      },
+      // Wide invisible hit target for easy finger tapping on pistes
+      {
+        id: 'pistes-hit',
+        type: 'line',
+        source: 'pistes',
+        paint: { 'line-color': 'rgba(0,0,0,0)', 'line-width': 20 }
+      },
+      // Ski lifts
+      {
+        id: 'lifts-casing',
+        type: 'line',
+        source: 'lifts',
+        layout: { 'line-cap': 'round' },
+        paint: { 'line-color': 'rgba(0,0,0,0.65)', 'line-width': 3.2 }
+      },
+      {
+        id: 'lifts-line',
+        type: 'line',
+        source: 'lifts',
+        layout: { 'line-cap': 'round' },
+        paint: {
+          'line-color': '#fafafa',
+          'line-width': 1.5,
+          'line-dasharray': [4, 3]
+        }
+      }
+    ];
+
+    return {
+      version: 8,
+      sources,
+      layers,
+      terrain: { source: 'terrarium-dem', exaggeration: 1.42 },
+      sky: {
+        'sky-color': isSat ? '#1c2430' : '#cfd8e3',
+        'horizon-color': isSat ? '#334155' : '#e2e8f0',
+        'fog-color': isSat ? '#1e293b' : '#e2e8f0',
+        'sky-horizon-blend': 0.55
+      }
+    };
+  }
+
+  function applyGeoJsonData() {
+    if (!map || !currentData) return;
+    const pSrc = map.getSource('pistes');
+    const lSrc = map.getSource('lifts');
+    if (!pSrc || !lSrc) return;
+
+    const filteredPistes = (currentData.pistes || []).filter(p => {
+      if (openFilter === 'open') return p.open === true;
+      if (openFilter === 'closed') return p.open === false;
+      return true;
+    });
+
+    pSrc.setData({
+      type: 'FeatureCollection',
+      features: filteredPistes.map(p => ({
+        type: 'Feature',
+        properties: { id: p.id, n: p.n, d: p.d, l: p.l, open: !!p.open },
+        geometry: { type: 'LineString', coordinates: p.c }
+      }))
+    });
+
+    lSrc.setData({
+      type: 'FeatureCollection',
+      features: showLifts ? (currentData.lifts || []).map(l => ({
+        type: 'Feature',
+        properties: { id: l.id, n: l.n, t: l.t },
+        geometry: { type: 'LineString', coordinates: l.c }
+      })) : []
+    });
+
+    if (map.getLayer('pistes-selected')) {
+      map.setFilter('pistes-selected', ['==', ['get', 'id'], selectedPisteId || '__none__']);
+    }
+    if (map.getLayer('opensnow-bg')) {
+      const hasOsm = (currentData.pistes || []).length > 0;
+      map.setPaintProperty('opensnow-bg', 'raster-opacity', hasOsm ? 0.18 : 0.72);
+    }
+
+    rebuildPoiMarkers();
+  }
+
+  function rebuildPoiMarkers() {
+    for (const m of poiMarkers) m.remove();
+    poiMarkers = [];
+    if (!map || !currentData) return;
+
+    for (const poi of (currentData.pois || [])) {
+      if (!visiblePois.has(poi.t)) continue;
+      const el = document.createElement('div');
+      el.className = 'poi-marker' + (!isDarkTheme ? ' light' : '') + (selectedPoiId === poi.id ? ' selected' : '');
+      el.textContent = POI_CODE[poi.t] || '•';
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        selectedPoiId = poi.id;
+        selectedPisteId = null;
+        if (map.getLayer('pistes-selected')) {
+          map.setFilter('pistes-selected', ['==', ['get', 'id'], '__none__']);
+        }
+        rebuildPoiMarkers();
+        notifyFlutter({ type: 'poi', poi });
+      });
+      const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
+        .setLngLat([poi.x, poi.y])
+        .addTo(map);
+      poiMarkers.push(marker);
+    }
+  }
+
+  function fitToResort(animate) {
+    if (!map || !currentData) return;
+    const pts = [];
+    for (const p of (currentData.pistes || [])) {
+      for (const c of p.c) pts.push(c);
+    }
+    if (pts.length >= 4) {
+      let minX = 180, maxX = -180, minY = 90, maxY = -90;
+      for (const [x, y] of pts) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+      map.fitBounds([[minX, minY], [maxX, maxY]], {
+        padding: { top: 44, bottom: 44, left: 28, right: 28 },
+        pitch: 60,
+        bearing: -20,
+        maxZoom: 14.2,
+        duration: animate ? 600 : 0
+      });
+    } else {
+      map.easeTo({
+        center: [currentData.lon, currentData.lat],
+        zoom: 13.4,
+        pitch: 60,
+        bearing: -20,
+        duration: animate ? 600 : 0
+      });
+    }
+  }
+
+  function wireInteractions() {
+    map.on('click', 'pistes-hit', (e) => {
+      if (!e.features || !e.features.length) return;
+      const props = e.features[0].properties;
+      selectedPisteId = props.id;
+      selectedPoiId = null;
+      map.setFilter('pistes-selected', ['==', ['get', 'id'], selectedPisteId]);
+      rebuildPoiMarkers();
+      notifyFlutter({
+        type: 'piste',
+        piste: {
+          id: props.id,
+          n: props.n,
+          d: props.d,
+          l: Number(props.l) || 0.5,
+          open: props.open === true || props.open === 'true'
+        }
+      });
+    });
+
+    map.on('click', (e) => {
+      const feats = map.queryRenderedFeatures(e.point, { layers: ['pistes-hit'] });
+      if (!feats || !feats.length) {
+        selectedPisteId = null;
+        selectedPoiId = null;
+        if (map.getLayer('pistes-selected')) {
+          map.setFilter('pistes-selected', ['==', ['get', 'id'], '__none__']);
+        }
+        rebuildPoiMarkers();
+        notifyFlutter({ type: 'clear' });
+      }
+    });
+  }
+
+  window.initResort3D = function(jsonStr) {
+    currentData = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr;
+    isDarkTheme = currentData.isDark !== false;
+    openFilter = currentData.openFilter || 'all';
+    showLifts = currentData.showLifts !== false;
+    visiblePois = new Set(currentData.visiblePois || ['wc','cafe','rental','school','parking','medical']);
+    currentMode = currentData.mode || 'satellite';
+
+    if (!map) {
+      map = new maplibregl.Map({
+        container: 'map',
+        style: buildStyle(currentMode),
+        center: [currentData.lon, currentData.lat],
+        zoom: 13.2,
+        pitch: 60,
+        bearing: -20,
+        maxPitch: 78,
+        minZoom: 10.5,
+        maxZoom: 17.5,
+        antialias: true,
+        attributionControl: { compact: true }
+      });
+
+      map.on('load', () => {
+        applyGeoJsonData();
+        fitToResort(false);
+        wireInteractions();
+        const el = document.getElementById('loading');
+        if (el) el.classList.add('hidden');
+        notifyFlutter({ type: 'ready' });
+      });
+    } else {
+      applyGeoJsonData();
+      fitToResort(true);
+    }
+  };
+
+  window.updateFilters = function(jsonStr) {
+    const cfg = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr;
+    if (cfg.openFilter !== undefined) openFilter = cfg.openFilter;
+    if (cfg.showLifts !== undefined) showLifts = cfg.showLifts;
+    if (cfg.visiblePois !== undefined) visiblePois = new Set(cfg.visiblePois);
+    if (cfg.selectedPisteId !== undefined) selectedPisteId = cfg.selectedPisteId;
+    if (cfg.selectedPoiId !== undefined) selectedPoiId = cfg.selectedPoiId;
+    applyGeoJsonData();
+  };
+
+  window.focusPiste = function(pisteId) {
+    if (!map || !currentData) return;
+    const p = (currentData.pistes || []).find(x => x.id === pisteId);
+    if (!p || !p.c || !p.c.length) return;
+    selectedPisteId = pisteId;
+    selectedPoiId = null;
+    if (map.getLayer('pistes-selected')) {
+      map.setFilter('pistes-selected', ['==', ['get', 'id'], pisteId]);
+    }
+    rebuildPoiMarkers();
+    const mid = p.c[Math.floor(p.c.length / 2)];
+    map.easeTo({ center: mid, zoom: Math.max(map.getZoom(), 14.3), pitch: 62, duration: 500 });
+  };
+
+  window.setMapStyleMode = function(mode) {
+    if (!map || mode === currentMode) return;
+    currentMode = mode;
+    const center = map.getCenter();
+    const zoom = map.getZoom();
+    const pitch = map.getPitch();
+    const bearing = map.getBearing();
+    map.setStyle(buildStyle(currentMode));
+    map.once('style.load', () => {
+      map.jumpTo({ center, zoom, pitch, bearing });
+      applyGeoJsonData();
+    });
+  };
+
+  window.stepZoom = function(delta) {
+    if (!map) return;
+    map.easeTo({ zoom: map.getZoom() + delta, duration: 240 });
+  };
+
+  window.rotateBy = function(deg) {
+    if (!map) return;
+    map.easeTo({ bearing: map.getBearing() + deg, duration: 380 });
+  };
+
+  window.toggleTilt = function() {
+    if (!map) return;
+    const targetPitch = map.getPitch() > 25 ? 0 : 62;
+    map.easeTo({ pitch: targetPitch, duration: 420 });
+  };
+
+  window.resetCamera = function() {
+    fitToResort(true);
+  };
+})();
+</script>
+</body>
+</html>

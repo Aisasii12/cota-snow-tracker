@@ -32,6 +32,42 @@ class OfficialSnowReport {
   });
 }
 
+class DetailedSnowReport {
+  final int? snowDepthMin;
+  final int? snowDepthMax;
+  final String? snowQuality;
+  final int? avalancheLevel;
+  final String? avalancheText;
+  final List<int>? green;
+  final List<int>? blue;
+  final List<int>? red;
+  final List<int>? black;
+  final int? pistesOpen;
+  final int? pistesTotal;
+  final double? kmOpen;
+  final double? kmTotal;
+  final int? liftsOpen;
+  final int? liftsTotal;
+
+  const DetailedSnowReport({
+    this.snowDepthMin,
+    this.snowDepthMax,
+    this.snowQuality,
+    this.avalancheLevel,
+    this.avalancheText,
+    this.green,
+    this.blue,
+    this.red,
+    this.black,
+    this.pistesOpen,
+    this.pistesTotal,
+    this.kmOpen,
+    this.kmTotal,
+    this.liftsOpen,
+    this.liftsTotal,
+  });
+}
+
 class HistoricalWebcamResult {
   final String imageUrl;
   final DateTime? actualTimestamp;
@@ -53,6 +89,7 @@ class InfonieveService {
   };
 
   final Map<String, ({DateTime fetchedAt, List<LiveWebcam> cams})> _webcamCache = {};
+  final Map<String, ({DateTime fetchedAt, DetailedSnowReport report})> _detailCache = {};
   final Map<String, HistoricalWebcamResult?> _historyCache = {};
 
   static String decodeHtml(String input) {
@@ -231,6 +268,122 @@ class InfonieveService {
       return results;
     } catch (_) {
       return {};
+    }
+  }
+
+  /// Fetches exact per-color piste breakdown (Verdes/Azules/Rojas/Negras), exact min/max depth,
+  /// and avalanche danger directly from the resort's live Infonieve snow report page.
+  Future<DetailedSnowReport?> fetchResortDetailReport(
+    Resort resort, {
+    bool forceRefresh = false,
+  }) async {
+    final slug = resort.infonieveSlug;
+    final cached = _detailCache[slug];
+    if (!forceRefresh &&
+        cached != null &&
+        DateTime.now().difference(cached.fetchedAt) < const Duration(minutes: 5)) {
+      return cached.report;
+    }
+
+    final uri = Uri.parse('https://www.infonieve.es/estacion-esqui/$slug/parte-de-nieve/');
+    try {
+      final resp = await http
+          .get(uri, headers: defaultHeaders)
+          .timeout(const Duration(seconds: 9));
+      if (resp.statusCode != 200) return null;
+      final html = resp.body;
+
+      int? parseSingleInt(String pattern) {
+        final m = RegExp(pattern, dotAll: true, caseSensitive: false).firstMatch(html);
+        if (m == null) return null;
+        return int.tryParse(m.group(1)!.trim());
+      }
+
+      List<int>? parseCirclePair(String cssClass) {
+        final m = RegExp(
+          'dato_circulo_$cssClass[^>]*>.*?dato_circulo_dato[^>]*>([^<]+)<.*?dato_circulo_leyenda[^>]*>/([^<]+)<',
+          dotAll: true,
+        ).firstMatch(html);
+        if (m == null) return null;
+        final rawOpen = m.group(1)!.trim();
+        final rawTot = m.group(2)!.trim();
+        final open = rawOpen == '-' ? 0 : (int.tryParse(rawOpen) ?? 0);
+        final tot = int.tryParse(rawTot) ?? 0;
+        return [open, tot];
+      }
+
+      final depthMin = parseSingleInt(
+        r'Espesor M[íi]nimo.*?box_est_partedet_dato[^>]*>.*?<b[^>]*>(\d+)</b>',
+      );
+      final depthMax = parseSingleInt(
+        r'Espesor M[áa]ximo.*?box_est_partedet_dato[^>]*>.*?<b[^>]*>(\d+)</b>',
+      );
+
+      String? quality;
+      final qm = RegExp(
+        r'box_est_partedet_nieve[^>]*>.*?<b[^>]*>([^<]+)</b>',
+        dotAll: true,
+      ).firstMatch(html);
+      if (qm != null) {
+        final q = decodeHtml(qm.group(1)!);
+        if (q.isNotEmpty && q != '-') quality = q;
+      }
+
+      int? avalancheLevel;
+      String? avalancheText;
+      final avM = RegExp(
+        r'box_est_partedet_aludestxt[^>]*>.*?<b[^>]*>(\d)</b>.*?fuentemini[^>]*>([^<]+)<',
+        dotAll: true,
+      ).firstMatch(html);
+      if (avM != null) {
+        avalancheLevel = int.tryParse(avM.group(1)!);
+        avalancheText = decodeHtml(avM.group(2)!);
+      }
+
+      final green = parseCirclePair('verdes');
+      final blue = parseCirclePair('azules');
+      final red = parseCirclePair('rojas');
+      final black = parseCirclePair('negras');
+
+      (double, double)? parseGeneralMetric(String title) {
+        final m = RegExp(
+          '<strong>$title</strong>.*?dato_circulo_dato[^>]*>([^<]+)<.*?dato_circulo_leyenda[^>]*>/([^<]+)<',
+          dotAll: true,
+        ).firstMatch(html);
+        if (m == null) return null;
+        final aStr = m.group(1)!.trim().replaceAll(',', '.');
+        final bStr = m.group(2)!.trim().replaceAll(',', '.');
+        final a = aStr == '-' ? 0.0 : (double.tryParse(aStr) ?? 0.0);
+        final b = double.tryParse(bStr) ?? 0.0;
+        return (a, b);
+      }
+
+      final lifts = parseGeneralMetric('Remontes');
+      final pistes = parseGeneralMetric('Pistas');
+      final kms = parseGeneralMetric('Kilómetros');
+
+      final report = DetailedSnowReport(
+        snowDepthMin: depthMin,
+        snowDepthMax: depthMax,
+        snowQuality: quality,
+        avalancheLevel: avalancheLevel,
+        avalancheText: avalancheText,
+        green: green,
+        blue: blue,
+        red: red,
+        black: black,
+        liftsOpen: lifts?.$1.round(),
+        liftsTotal: lifts != null && lifts.$2 > 0 ? lifts.$2.round() : null,
+        pistesOpen: pistes?.$1.round(),
+        pistesTotal: pistes != null && pistes.$2 > 0 ? pistes.$2.round() : null,
+        kmOpen: kms?.$1,
+        kmTotal: kms != null && kms.$2 > 0 ? kms.$2 : null,
+      );
+
+      _detailCache[slug] = (fetchedAt: DateTime.now(), report: report);
+      return report;
+    } catch (_) {
+      return null;
     }
   }
 

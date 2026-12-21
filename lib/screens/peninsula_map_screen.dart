@@ -27,13 +27,12 @@ class _PeninsulaMapScreenState extends State<PeninsulaMapScreen> {
   Resort? _selected;
   double _currentScale = 1.0;
 
-  // Real geographic bounding box for Spain + Andorra + Portugal + Balearic Islands
   static const double _minLon = -9.9;
   static const double _maxLon = 4.6;
   static const double _minLat = 35.4;
   static const double _maxLat = 44.3;
-  // cos(40 deg) = 0.766044 -> preserves true geographic aspect ratio (no horizontal squishing!)
   static const double _cosMidLat = 0.766;
+  static const double _maxMapScale = 18.0;
 
   @override
   void initState() {
@@ -43,7 +42,7 @@ class _PeninsulaMapScreenState extends State<PeninsulaMapScreen> {
 
   void _onTransformChanged() {
     final s = _transform.value.getMaxScaleOnAxis();
-    if ((s - _currentScale).abs() > 0.15) {
+    if ((s - _currentScale).abs() > 0.04) {
       setState(() => _currentScale = s);
     }
   }
@@ -55,10 +54,9 @@ class _PeninsulaMapScreenState extends State<PeninsulaMapScreen> {
     super.dispose();
   }
 
-  /// True aspect-preserving equirectangular projection centered in [size].
   Offset _project(double lat, double lon, Size size) {
-    const geoW = (_maxLon - _minLon) * _cosMidLat; // ~11.11 deg-equiv
-    const geoH = _maxLat - _minLat; // 8.9 deg
+    const geoW = (_maxLon - _minLon) * _cosMidLat;
+    const geoH = _maxLat - _minLat;
     const pad = 16.0;
     final availW = math.max(1.0, size.width - pad * 2);
     final availH = math.max(1.0, size.height - pad * 2);
@@ -92,17 +90,107 @@ class _PeninsulaMapScreenState extends State<PeninsulaMapScreen> {
 
   void _zoomToRegion(Size canvasSize, double lat, double lon, double scale) {
     widget.controller.triggerTapFeedback();
+    final clamped = scale.clamp(1.0, _maxMapScale);
     final center = _project(lat, lon, canvasSize);
-    final dx = canvasSize.width / 2 - center.dx * scale;
-    final dy = canvasSize.height / 2 - center.dy * scale;
+    final dx = canvasSize.width / 2 - center.dx * clamped;
+    final dy = canvasSize.height / 2 - center.dy * clamped;
     _transform.value = Matrix4.identity()
       ..setTranslationRaw(dx, dy, 0)
-      ..scaleByDouble(scale, scale, 1.0, 1.0);
+      ..scaleByDouble(clamped, clamped, 1.0, 1.0);
+  }
+
+  void _stepZoom(Size canvasSize, double factor) {
+    widget.controller.triggerTapFeedback();
+    final cur = _transform.value;
+    final oldScale = cur.getMaxScaleOnAxis();
+    final newScale = (oldScale * factor).clamp(1.0, _maxMapScale);
+    if ((newScale - oldScale).abs() < 0.01) return;
+
+    final tx = cur.storage[12];
+    final ty = cur.storage[13];
+    // Preserve current screen center point in map space
+    final mapCenterX = (canvasSize.width / 2 - tx) / oldScale;
+    final mapCenterY = (canvasSize.height / 2 - ty) / oldScale;
+    final newTx = canvasSize.width / 2 - mapCenterX * newScale;
+    final newTy = canvasSize.height / 2 - mapCenterY * newScale;
+
+    _transform.value = Matrix4.identity()
+      ..setTranslationRaw(newTx, newTy, 0)
+      ..scaleByDouble(newScale, newScale, 1.0, 1.0);
   }
 
   void _resetZoom() {
     widget.controller.triggerTapFeedback();
     _transform.value = Matrix4.identity();
+  }
+
+  String _shortLabel(Resort r) {
+    return r.name
+        .replaceAll('Aramón ', '')
+        .replaceAll('Espacio Nórdico ', '')
+        .replaceAll('Puerto de ', '')
+        .replaceAll('Sierra de Béjar · ', '');
+  }
+
+  /// Greedy 2D screen-space collision avoidance so marker name labels NEVER overlap.
+  Set<String> _computeNonOverlappingLabels(List<Resort> resorts, Size mapSize) {
+    final visible = <String>{};
+    if (_currentScale < 2.2 && _selected == null) return visible;
+
+    final prioritized = List<Resort>.from(resorts)
+      ..sort((a, b) {
+        if (_selected?.id == a.id) return -1;
+        if (_selected?.id == b.id) return 1;
+        final aFav = widget.controller.isFavorite(a.id) ? 1 : 0;
+        final bFav = widget.controller.isFavorite(b.id) ? 1 : 0;
+        if (aFav != bFav) return bFav.compareTo(aFav);
+        final aSn = a.isSnowingNow ? 1 : 0;
+        final bSn = b.isSnowingNow ? 1 : 0;
+        if (aSn != bSn) return bSn.compareTo(aSn);
+        return b.kmTotal.compareTo(a.kmTotal);
+      });
+
+    // Reserve screen-pixel boxes for all visible pin badges first (with small margin)
+    final occupied = <Rect>[];
+    for (final r in prioritized) {
+      final pos = _project(r.lat, r.lon, mapSize) * _currentScale;
+      occupied.add(Rect.fromCenter(center: pos, width: 34, height: 18));
+    }
+
+    for (final r in prioritized) {
+      final isSel = _selected?.id == r.id;
+      if (!isSel && _currentScale < 2.2) continue;
+
+      final pos = _project(r.lat, r.lon, mapSize) * _currentScale;
+      final text = _shortLabel(r);
+      final labelW = (text.length * 5.6 + 14.0).clamp(38.0, 140.0);
+      const labelH = 15.0;
+      // Label placed neatly below the pin badge
+      final rect = Rect.fromCenter(
+        center: Offset(pos.dx, pos.dy + 19.0),
+        width: labelW + 4.0,
+        height: labelH + 3.0,
+      );
+
+      if (isSel) {
+        visible.add(r.id);
+        occupied.add(rect);
+        continue;
+      }
+
+      bool collides = false;
+      for (final other in occupied) {
+        if (rect.overlaps(other)) {
+          collides = true;
+          break;
+        }
+      }
+      if (!collides) {
+        visible.add(r.id);
+        occupied.add(rect);
+      }
+    }
+    return visible;
   }
 
   String _metricLegendLabel() {
@@ -136,8 +224,8 @@ class _PeninsulaMapScreenState extends State<PeninsulaMapScreen> {
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: p.textPrimary),
                 ),
                 Text(
-                  '${visibleResorts.length} estaciones · $snowingCount nevando ahora',
-                  style: monoStyle(context, size: 10.5, color: p.textMuted),
+                  '${visibleResorts.length} estaciones · $snowingCount nevando · Zoom ${_currentScale.toStringAsFixed(1)}×',
+                  style: monoStyle(context, size: 10, color: p.textMuted),
                 ),
               ],
             ),
@@ -151,7 +239,6 @@ class _PeninsulaMapScreenState extends State<PeninsulaMapScreen> {
           ),
           body: Column(
             children: [
-              // Filter chips row
               SizedBox(
                 height: 42,
                 child: ListView(
@@ -166,7 +253,6 @@ class _PeninsulaMapScreenState extends State<PeninsulaMapScreen> {
                   ],
                 ),
               ),
-              // Crystal-clear Legend strip explaining what every pin and symbol means
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
@@ -202,6 +288,15 @@ class _PeninsulaMapScreenState extends State<PeninsulaMapScreen> {
                 child: LayoutBuilder(
                   builder: (context, constraints) {
                     final mapSize = Size(constraints.maxWidth, constraints.maxHeight);
+                    final labelIds = _computeNonOverlappingLabels(visibleResorts, mapSize);
+                    // Draw selected pin last so it's always on top
+                    final orderedPins = List<Resort>.from(visibleResorts)
+                      ..sort((a, b) {
+                        if (_selected?.id == a.id) return 1;
+                        if (_selected?.id == b.id) return -1;
+                        return 0;
+                      });
+
                     return Stack(
                       children: [
                         Container(
@@ -209,8 +304,8 @@ class _PeninsulaMapScreenState extends State<PeninsulaMapScreen> {
                           child: InteractiveViewer(
                             transformationController: _transform,
                             minScale: 1.0,
-                            maxScale: 6.5,
-                            boundaryMargin: const EdgeInsets.all(100),
+                            maxScale: _maxMapScale,
+                            boundaryMargin: const EdgeInsets.all(240),
                             child: SizedBox(
                               width: mapSize.width,
                               height: mapSize.height,
@@ -222,15 +317,22 @@ class _PeninsulaMapScreenState extends State<PeninsulaMapScreen> {
                                     painter: _IberiaMapPainter(
                                       palette: p,
                                       project: (lat, lon) => _project(lat, lon, mapSize),
+                                      zoomScale: _currentScale,
                                     ),
                                   ),
-                                  for (final r in visibleResorts) _buildPin(r, mapSize, p),
+                                  for (final r in orderedPins)
+                                    _buildPin(
+                                      r,
+                                      mapSize,
+                                      p,
+                                      showName: labelIds.contains(r.id),
+                                    ),
                                 ],
                               ),
                             ),
                           ),
                         ),
-                        // Quick region zoom strip at top of map
+                        // Quick region zoom strip
                         Positioned(
                           top: 10,
                           left: 10,
@@ -242,26 +344,51 @@ class _PeninsulaMapScreenState extends State<PeninsulaMapScreen> {
                               children: [
                                 _zoneZoomBtn('Península', _resetZoom),
                                 _zoneZoomBtn(
-                                  'Pirineos y Andorra',
-                                  () => _zoomToRegion(mapSize, 42.55, 0.75, 3.0),
+                                  'Pirineo Catalán',
+                                  () => _zoomToRegion(mapSize, 42.45, 1.55, 6.2),
+                                ),
+                                _zoneZoomBtn(
+                                  'Andorra',
+                                  () => _zoomToRegion(mapSize, 42.56, 1.58, 10.5),
+                                ),
+                                _zoneZoomBtn(
+                                  'Pirineo Aragonés',
+                                  () => _zoomToRegion(mapSize, 42.70, -0.15, 6.5),
                                 ),
                                 _zoneZoomBtn(
                                   'Cantábrica',
-                                  () => _zoomToRegion(mapSize, 43.05, -5.20, 3.2),
+                                  () => _zoomToRegion(mapSize, 43.05, -5.20, 4.8),
                                 ),
                                 _zoneZoomBtn(
                                   'Sist. Central',
-                                  () => _zoomToRegion(mapSize, 40.82, -4.15, 3.4),
+                                  () => _zoomToRegion(mapSize, 40.82, -4.15, 5.2),
                                 ),
                                 _zoneZoomBtn(
                                   'Sierra Nevada',
-                                  () => _zoomToRegion(mapSize, 37.10, -3.35, 3.8),
+                                  () => _zoomToRegion(mapSize, 37.10, -3.35, 6.0),
                                 ),
                               ],
                             ),
                           ),
                         ),
-                        // Bottom hint pill when nothing is selected
+                        // Tactile +/- zoom controls
+                        Positioned(
+                          right: 12,
+                          top: 52,
+                          child: Column(
+                            children: [
+                              _zoomIconBtn(
+                                Icons.add_rounded,
+                                () => _stepZoom(mapSize, 1.65),
+                              ),
+                              const SizedBox(height: 6),
+                              _zoomIconBtn(
+                                Icons.remove_rounded,
+                                () => _stepZoom(mapSize, 1 / 1.65),
+                              ),
+                            ],
+                          ),
+                        ),
                         if (_selected == null)
                           Positioned(
                             left: 14,
@@ -276,7 +403,7 @@ class _PeninsulaMapScreenState extends State<PeninsulaMapScreen> {
                                   border: Border.all(color: p.borderStrong),
                                 ),
                                 child: Text(
-                                  'Pellizca para hacer zoom y ver nombres · Toca cualquier estación',
+                                  'Haz zoom hasta 18× para separar estaciones y ver todos los nombres',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(fontSize: 10.5, color: p.textSecondary),
@@ -300,6 +427,27 @@ class _PeninsulaMapScreenState extends State<PeninsulaMapScreen> {
           ),
         );
       },
+    );
+  }
+
+  Widget _zoomIconBtn(IconData icon, VoidCallback onTap) {
+    final p = context.cota;
+    return Material(
+      color: p.surface.withValues(alpha: 0.92),
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: p.borderStrong),
+          ),
+          child: Icon(icon, size: 18, color: p.textPrimary),
+        ),
+      ),
     );
   }
 
@@ -397,7 +545,7 @@ class _PeninsulaMapScreenState extends State<PeninsulaMapScreen> {
     );
   }
 
-  Widget _buildPin(Resort r, Size mapSize, CotaPalette p) {
+  Widget _buildPin(Resort r, Size mapSize, CotaPalette p, {required bool showName}) {
     final pos = _project(r.lat, r.lon, mapSize);
     final isSelected = _selected?.id == r.id;
     final isFav = widget.controller.isFavorite(r.id);
@@ -416,94 +564,98 @@ class _PeninsulaMapScreenState extends State<PeninsulaMapScreen> {
     }
 
     final bool bright = isSelected || r.isSnowingNow || isFav;
-    final bool showName = _currentScale >= 2.1 || isSelected;
-    // Shrink visual pin smoothly when zoomed in so nearby resorts don't overlap!
-    final invScale = (1.0 / math.pow(_currentScale, 0.55)).clamp(0.45, 1.0);
+    // Exact inverse scale keeps pins and labels crisp & constant-sized on screen as you zoom up to 18x!
+    final invScale = (1.0 / _currentScale).clamp(0.055, 1.0);
 
     return Positioned(
-      left: pos.dx - 16 * invScale,
-      top: pos.dy - 10 * invScale,
-      child: Transform.scale(
-        scale: invScale,
-        alignment: Alignment.topLeft,
-        child: GestureDetector(
-          onTap: () {
-            widget.controller.triggerTapFeedback();
-            setState(() => _selected = r);
-          },
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                padding: EdgeInsets.symmetric(
-                  horizontal: isSelected ? 7 : 5,
-                  vertical: isSelected ? 3.5 : 2,
-                ),
-                decoration: BoxDecoration(
-                  color: bright ? p.accent : p.surface,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                    color: isSelected ? p.accent : (bright ? p.accent : p.borderStrong),
-                    width: isSelected ? 1.8 : 1,
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: p.isDark ? 0.55 : 0.2),
-                      blurRadius: isSelected ? 8 : 3,
-                    ),
-                  ],
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (r.isSnowingNow)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 2.5),
-                        child: Icon(
-                          Icons.ac_unit_rounded,
-                          size: 8.5,
-                          color: bright ? p.accentInk : p.textPrimary,
-                        ),
-                      )
-                    else if (isFav)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 2),
-                        child: Icon(
-                          Icons.star_rounded,
-                          size: 8.5,
-                          color: bright ? p.accentInk : p.textPrimary,
-                        ),
-                      ),
-                    Text(
-                      tag,
-                      style: monoStyle(
-                        context,
-                        size: isSelected ? 9.5 : 8,
-                        weight: FontWeight.w700,
-                        color: bright ? p.accentInk : p.textPrimary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (showName)
+      left: pos.dx,
+      top: pos.dy,
+      child: FractionalTranslation(
+        translation: const Offset(-0.5, -0.5),
+        child: Transform.scale(
+          scale: invScale,
+          alignment: Alignment.center,
+          child: GestureDetector(
+            onTap: () {
+              widget.controller.triggerTapFeedback();
+              setState(() => _selected = r);
+            },
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
                 Container(
-                  margin: const EdgeInsets.only(top: 2),
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                  decoration: BoxDecoration(
-                    color: p.bg.withValues(alpha: 0.86),
-                    borderRadius: BorderRadius.circular(4),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: isSelected ? 8 : 6,
+                    vertical: isSelected ? 4 : 2.5,
                   ),
-                  child: Text(
-                    r.name.replaceAll('Aramón ', ''),
-                    style: TextStyle(
-                      fontSize: 8.5,
-                      fontWeight: FontWeight.w600,
-                      color: p.textPrimary,
+                  decoration: BoxDecoration(
+                    color: bright ? p.accent : p.surface,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: isSelected ? p.accent : (bright ? p.accent : p.borderStrong),
+                      width: isSelected ? 2 : 1.1,
                     ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: p.isDark ? 0.55 : 0.22),
+                        blurRadius: isSelected ? 8 : 3,
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (r.isSnowingNow)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 3),
+                          child: Icon(
+                            Icons.ac_unit_rounded,
+                            size: 9.5,
+                            color: bright ? p.accentInk : p.textPrimary,
+                          ),
+                        )
+                      else if (isFav)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 2.5),
+                          child: Icon(
+                            Icons.star_rounded,
+                            size: 9.5,
+                            color: bright ? p.accentInk : p.textPrimary,
+                          ),
+                        ),
+                      Text(
+                        tag,
+                        style: monoStyle(
+                          context,
+                          size: isSelected ? 10.5 : 9,
+                          weight: FontWeight.w700,
+                          color: bright ? p.accentInk : p.textPrimary,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-            ],
+                if (showName)
+                  Container(
+                    margin: const EdgeInsets.only(top: 3),
+                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                    decoration: BoxDecoration(
+                      color: p.bg.withValues(alpha: 0.90),
+                      borderRadius: BorderRadius.circular(5),
+                      border: Border.all(color: p.border, width: 0.7),
+                    ),
+                    child: Text(
+                      _shortLabel(r),
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
+                        color: p.textPrimary,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -632,10 +784,14 @@ class _PeninsulaMapScreenState extends State<PeninsulaMapScreen> {
 class _IberiaMapPainter extends CustomPainter {
   final CotaPalette palette;
   final Offset Function(double lat, double lon) project;
+  final double zoomScale;
 
-  _IberiaMapPainter({required this.palette, required this.project});
+  _IberiaMapPainter({
+    required this.palette,
+    required this.project,
+    required this.zoomScale,
+  });
 
-  // Detailed Iberian Peninsula coastline
   static const List<List<double>> _spainOutline = [
     [43.48, -8.38], [43.78, -7.88], [43.56, -7.05], [43.55, -6.10],
     [43.65, -5.85], [43.54, -5.66], [43.46, -4.75], [43.47, -3.80],
@@ -652,7 +808,6 @@ class _IberiaMapPainter extends CustomPainter {
     [43.36, -8.40], [43.48, -8.38],
   ];
 
-  // Portugal polygon (dimmed so Spain & Andorra stand out unmistakably)
   static const List<List<double>> _portugalOutline = [
     [41.86, -8.87], [41.98, -7.15], [41.58, -6.19], [41.03, -6.82],
     [40.24, -6.88], [39.66, -7.52], [39.02, -7.02], [38.18, -7.12],
@@ -661,7 +816,6 @@ class _IberiaMapPainter extends CustomPainter {
     [41.86, -8.87],
   ];
 
-  // Balearic Islands (Mallorca, Menorca, Ibiza)
   static const List<List<double>> _mallorca = [
     [39.92, 3.12], [39.72, 3.46], [39.30, 3.12], [39.50, 2.48],
     [39.78, 2.68], [39.92, 3.12],
@@ -675,7 +829,6 @@ class _IberiaMapPainter extends CustomPainter {
     [39.10, 1.54],
   ];
 
-  // Andorra highlight polygon
   static const List<List<double>> _andorra = [
     [42.65, 1.44], [42.64, 1.74], [42.44, 1.72], [42.43, 1.44],
     [42.65, 1.44],
@@ -712,10 +865,10 @@ class _IberiaMapPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // Subtle lat/lon graticule
+    final inv = (1.0 / zoomScale).clamp(0.08, 1.0);
     final gridPaint = Paint()
       ..color = palette.border.withValues(alpha: 0.6)
-      ..strokeWidth = 0.5;
+      ..strokeWidth = 0.5 * inv;
     for (double lon = -8; lon <= 4; lon += 2) {
       canvas.drawLine(project(44.3, lon), project(35.4, lon), gridPaint);
     }
@@ -723,30 +876,26 @@ class _IberiaMapPainter extends CustomPainter {
       canvas.drawLine(project(lat, -9.9), project(lat, 4.6), gridPaint);
     }
 
-    // Portugal (muted neighbor land)
     final ptPath = _poly(_portugalOutline);
     canvas.drawPath(
       ptPath,
       Paint()
-        ..color = palette.isDark
-            ? const Color(0xFF0E0E12)
-            : const Color(0xFFDFE3EC),
+        ..color = palette.isDark ? const Color(0xFF0E0E12) : const Color(0xFFDFE3EC),
     );
     canvas.drawPath(
       ptPath,
       Paint()
         ..color = palette.border
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.9,
+        ..strokeWidth = 0.9 * inv,
     );
 
-    // Spain mainland + Balearic Islands
     final esFill = Paint()
       ..color = palette.isDark ? const Color(0xFF17171C) : const Color(0xFFFFFFFF);
     final esStroke = Paint()
       ..color = palette.borderStrong
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.25;
+      ..strokeWidth = 1.25 * inv;
 
     for (final land in [_spainOutline, _mallorca, _menorca, _ibiza]) {
       final path = _poly(land);
@@ -754,7 +903,6 @@ class _IberiaMapPainter extends CustomPainter {
       canvas.drawPath(path, esStroke);
     }
 
-    // Andorra subtle highlight
     final andPath = _poly(_andorra);
     canvas.drawPath(andPath, Paint()..color = palette.accent.withValues(alpha: 0.22));
     canvas.drawPath(
@@ -762,14 +910,13 @@ class _IberiaMapPainter extends CustomPainter {
       Paint()
         ..color = palette.accent.withValues(alpha: 0.7)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.1,
+        ..strokeWidth = 1.1 * inv,
     );
 
-    // Mountain range relief strokes
     final rangePaint = Paint()
-      ..color = palette.textMuted.withValues(alpha: palette.isDark ? 0.24 : 0.22)
+      ..color = palette.textMuted.withValues(alpha: palette.isDark ? 0.22 : 0.20)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 4.5
+      ..strokeWidth = 4.0 * inv
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
 
@@ -786,31 +933,29 @@ class _IberiaMapPainter extends CustomPainter {
       canvas.drawPath(rp, rangePaint);
     }
 
-    // Reference cities (small muted dot + tiny label so users orient instantly)
     for (final (name, lat, lon) in _cities) {
       final pt = project(lat, lon);
-      canvas.drawCircle(pt, 2.1, Paint()..color = palette.textMuted.withValues(alpha: 0.65));
+      canvas.drawCircle(pt, 2.0 * inv, Paint()..color = palette.textMuted.withValues(alpha: 0.65));
       _drawLabel(
         canvas,
         name,
-        Offset(pt.dx, pt.dy + 8.5),
-        size: 7.5,
+        Offset(pt.dx, pt.dy + 8.0 * inv),
+        size: 7.5 * inv,
         alpha: 0.58,
-        letterSpacing: 0.2,
+        letterSpacing: 0.2 * inv,
       );
     }
 
-    // Sea & Country orientation labels
-    _drawLabel(canvas, 'MAR CANTÁBRICO', project(43.92, -4.3), size: 7.0, alpha: 0.45);
-    _drawLabel(canvas, 'MAR MEDITERRÁNEO', project(38.1, 2.3), size: 7.0, alpha: 0.45);
-    _drawLabel(canvas, 'PORTUGAL', project(39.4, -8.3), size: 7.0, alpha: 0.42);
-
-    // Cordillera labels positioned clearly away from dense pin clusters
-    _drawLabel(canvas, 'PIRINEOS · ANDORRA', project(43.25, 0.9), size: 7.5, alpha: 0.80);
-    _drawLabel(canvas, 'CANTÁBRICA', project(42.55, -5.5), size: 7.2, alpha: 0.72);
-    _drawLabel(canvas, 'SIST. CENTRAL', project(40.02, -4.6), size: 7.2, alpha: 0.72);
-    _drawLabel(canvas, 'SIST. IBÉRICO', project(41.45, -1.6), size: 7.2, alpha: 0.72);
-    _drawLabel(canvas, 'SIERRA NEVADA', project(36.50, -3.2), size: 7.2, alpha: 0.78);
+    if (zoomScale < 3.5) {
+      _drawLabel(canvas, 'MAR CANTÁBRICO', project(43.92, -4.3), size: 7.0 * inv, alpha: 0.45);
+      _drawLabel(canvas, 'MAR MEDITERRÁNEO', project(38.1, 2.3), size: 7.0 * inv, alpha: 0.45);
+      _drawLabel(canvas, 'PORTUGAL', project(39.4, -8.3), size: 7.0 * inv, alpha: 0.42);
+      _drawLabel(canvas, 'PIRINEOS · ANDORRA', project(43.25, 0.9), size: 7.5 * inv, alpha: 0.78);
+      _drawLabel(canvas, 'CANTÁBRICA', project(42.55, -5.5), size: 7.2 * inv, alpha: 0.72);
+      _drawLabel(canvas, 'SIST. CENTRAL', project(40.02, -4.6), size: 7.2 * inv, alpha: 0.72);
+      _drawLabel(canvas, 'SIST. IBÉRICO', project(41.45, -1.6), size: 7.2 * inv, alpha: 0.72);
+      _drawLabel(canvas, 'SIERRA NEVADA', project(36.50, -3.2), size: 7.2 * inv, alpha: 0.78);
+    }
   }
 
   void _drawLabel(
@@ -838,5 +983,6 @@ class _IberiaMapPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _IberiaMapPainter oldDelegate) => oldDelegate.palette != palette;
+  bool shouldRepaint(covariant _IberiaMapPainter oldDelegate) =>
+      oldDelegate.palette != palette || (oldDelegate.zoomScale - zoomScale).abs() > 0.04;
 }

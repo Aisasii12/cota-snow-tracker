@@ -107,20 +107,24 @@ class _HistoryChartState extends State<HistoryChart> {
                       style: monoStyle(context, size: 10.5, color: p.textMuted),
                     ),
                     const SizedBox(height: 2),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.baseline,
-                      textBaseline: TextBaseline.alphabetic,
-                      children: [
-                        Text(
-                          _formatVal(_valueFor(activePt)),
-                          style: monoStyle(context, size: 24, weight: FontWeight.w700),
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          _unit(),
-                          style: monoStyle(context, size: 12, color: p.textSecondary),
-                        ),
-                      ],
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        children: [
+                          Text(
+                            _formatVal(_valueFor(activePt)),
+                            style: monoStyle(context, size: 24, weight: FontWeight.w700),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            _unit(),
+                            style: monoStyle(context, size: 12, color: p.textSecondary),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
@@ -187,7 +191,7 @@ class _HistoryChartState extends State<HistoryChart> {
             children: [
               Expanded(
                 child: Text(
-                  'Espesor: ${activePt.snowDepthCm} cm · Km: ${activePt.kmOpen} · Pistas: ${activePt.pistesOpen}',
+                  'Espesor: ${activePt.snowDepthCm} cm · Km: ${activePt.kmOpen == activePt.kmOpen.roundToDouble() ? activePt.kmOpen.toInt() : activePt.kmOpen.toStringAsFixed(1)} · Pistas: ${activePt.pistesOpen}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: monoStyle(context, size: 10, color: p.textSecondary),
@@ -195,7 +199,7 @@ class _HistoryChartState extends State<HistoryChart> {
               ),
               const SizedBox(width: 8),
               Text(
-                'Desliza',
+                widget.resort.hasRealHistory30d ? 'Real 30d' : 'Desliza',
                 style: TextStyle(fontSize: 10, color: p.textMuted),
               ),
             ],

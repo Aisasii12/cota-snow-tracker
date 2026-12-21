@@ -38,12 +38,58 @@ class InteractiveWebcamState extends State<InteractiveWebcam> {
   Timer? _historyDebounce;
   int _refreshNonce = 0;
 
+  /// Returns exact Spain/Andorra daylight hours (minHour, maxHour) where the mountain
+  /// is clearly visible on outdoor webcams (no dark nighttime hours!).
+  static (int, int) daylightRangeForDate(DateTime date) {
+    switch (date.month) {
+      case 12:
+      case 1:
+        return (9, 17);
+      case 11:
+      case 2:
+        return (9, 18);
+      case 3:
+      case 10:
+        return (8, 18);
+      case 4:
+      case 9:
+        return (8, 19);
+      default:
+        return (7, 20);
+    }
+  }
+
+  bool get _isCurrentlyNight {
+    final now = DateTime.now();
+    final (minH, maxH) = daylightRangeForDate(now);
+    return now.hour < minH || now.hour > maxH;
+  }
+
+  (DateTime, int) _latestDaylightSlot() {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final (minH, maxH) = daylightRangeForDate(today);
+    if (now.hour < minH) {
+      // Before sunrise today -> latest clear daylight capture from yesterday
+      final yday = today.subtract(const Duration(days: 1));
+      final (_, yMaxH) = daylightRangeForDate(yday);
+      return (yday, yMaxH);
+    }
+    if (now.hour > maxH) {
+      return (today, maxH);
+    }
+    return (today, now.hour.clamp(minH, maxH));
+  }
+
   @override
   void initState() {
     super.initState();
-    final now = DateTime.now();
-    _selectedDate = DateTime(now.year, now.month, now.day);
-    _selectedHour = now.hour;
+    final (d, h) = _latestDaylightSlot();
+    _selectedDate = d;
+    _selectedHour = h;
+    // If opened during pitch-dark night hours, automatically start on the latest daylight
+    // archive frame so the user immediately sees the snowy mountain instead of a black image.
+    _isLive = !_isCurrentlyNight;
     _loadWebcams();
   }
 
@@ -52,7 +98,10 @@ class InteractiveWebcamState extends State<InteractiveWebcam> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.resort.id != widget.resort.id) {
       _camIndex = 0;
-      _isLive = true;
+      final (d, h) = _latestDaylightSlot();
+      _selectedDate = d;
+      _selectedHour = h;
+      _isLive = !_isCurrentlyNight;
       _historicalUrl = null;
       _historyNotFound = false;
       _loadWebcams();
@@ -98,24 +147,65 @@ class InteractiveWebcamState extends State<InteractiveWebcam> {
   LiveWebcam? get _currentCam =>
       _liveCams.isNotEmpty ? _liveCams[_camIndex % _liveCams.length] : null;
 
+  /// Jumps directly to a real daylight archive frame for [date] and [hour].
+  /// Used by the "Ver en webcam" button on the Última Nevada card.
   void jumpToDateTime(DateTime date, int hour, [int minute = 0]) {
     widget.onTapHaptic?.call();
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    var targetDate = DateTime(date.year, date.month, date.day);
+    var (minH, maxH) = daylightRangeForDate(targetDate);
+    var targetHour = hour.clamp(minH, maxH);
+
+    // Never request a future hour that hasn't happened yet today
+    if (!targetDate.isBefore(today)) {
+      if (now.hour < minH) {
+        targetDate = today.subtract(const Duration(days: 1));
+        final (_, yMax) = daylightRangeForDate(targetDate);
+        targetHour = yMax;
+      } else if (targetHour > now.hour) {
+        targetHour = now.hour.clamp(minH, maxH);
+      }
+    }
+
+    _historyDebounce?.cancel();
     setState(() {
       _isLive = false;
-      _selectedDate = DateTime(date.year, date.month, date.day);
-      _selectedHour = hour.clamp(0, 23);
+      _selectedDate = targetDate;
+      _selectedHour = targetHour;
+      _historicalUrl = null;
+      _historyNotFound = false;
     });
-    _fetchHistoryNow();
+    if (_liveCams.isNotEmpty) {
+      _fetchHistoryNow();
+    } else if (!_loadingCams) {
+      _loadWebcams(forceRefresh: true);
+    }
   }
 
   void _setLiveNow() {
     widget.onTapHaptic?.call();
-    final now = DateTime.now();
     _historyDebounce?.cancel();
+    if (_isCurrentlyNight) {
+      // Snap to latest visible daylight hour so the user always sees a lit mountain photo
+      final (d, h) = _latestDaylightSlot();
+      setState(() {
+        _isLive = false;
+        _selectedDate = d;
+        _selectedHour = h;
+        _historicalUrl = null;
+        _historyNotFound = false;
+      });
+      _fetchHistoryNow();
+      return;
+    }
+
+    final now = DateTime.now();
+    final (minH, maxH) = daylightRangeForDate(now);
     setState(() {
       _isLive = true;
       _selectedDate = DateTime(now.year, now.month, now.day);
-      _selectedHour = now.hour;
+      _selectedHour = now.hour.clamp(minH, maxH);
       _historicalUrl = null;
       _historicalActualTs = null;
       _historyNotFound = false;
@@ -153,7 +243,7 @@ class InteractiveWebcamState extends State<InteractiveWebcam> {
 
   void _scheduleHistoryFetch() {
     _historyDebounce?.cancel();
-    _historyDebounce = Timer(const Duration(milliseconds: 260), _fetchHistoryNow);
+    _historyDebounce = Timer(const Duration(milliseconds: 240), _fetchHistoryNow);
   }
 
   Future<void> _fetchHistoryNow() async {
@@ -167,11 +257,26 @@ class InteractiveWebcamState extends State<InteractiveWebcam> {
     final reqDate = _selectedDate;
     final reqHour = _selectedHour;
 
-    final res = await widget.infonieveService.fetchHistoricalPhoto(
+    // Try requested daylight hour; if missing, probe adjacent daylight hours (+/-1h) automatically
+    HistoricalWebcamResult? res = await widget.infonieveService.fetchHistoricalPhoto(
       camId: reqCamId,
       date: reqDate,
       hour: reqHour,
     );
+    if (res == null) {
+      final (minH, maxH) = daylightRangeForDate(reqDate);
+      for (final delta in [-1, 1, -2, 2]) {
+        final h = reqHour + delta;
+        if (h < minH || h > maxH) continue;
+        res = await widget.infonieveService.fetchHistoricalPhoto(
+          camId: reqCamId,
+          date: reqDate,
+          hour: h,
+        );
+        if (res != null) break;
+      }
+    }
+
     if (!mounted) return;
     if (_isLive || _currentCam?.id != reqCamId || _selectedDate != reqDate || _selectedHour != reqHour) {
       return;
@@ -200,24 +305,91 @@ class InteractiveWebcamState extends State<InteractiveWebcam> {
     );
     if (picked != null) {
       widget.onTapHaptic?.call();
+      final (minH, maxH) = daylightRangeForDate(picked);
       setState(() {
         _isLive = false;
         _selectedDate = DateTime(picked.year, picked.month, picked.day);
+        _selectedHour = _selectedHour.clamp(minH, maxH);
       });
       _fetchHistoryNow();
     }
   }
 
-  Future<void> _pickTime() async {
-    final picked = await showTimePicker(
+  /// Opens a clean daylight-only hour picker sheet (zero dark night hours!).
+  Future<void> _pickDaylightHour() async {
+    final p = context.cota;
+    final (minH, maxH) = daylightRangeForDate(_selectedDate);
+    final now = DateTime.now();
+    final isToday = _selectedDate.year == now.year &&
+        _selectedDate.month == now.month &&
+        _selectedDate.day == now.day;
+    final effectiveMax = isToday ? now.hour.clamp(minH, maxH) : maxH;
+    final hours = [for (int h = minH; h <= effectiveMax; h++) h];
+    if (hours.isEmpty) return;
+
+    final chosen = await showModalBottomSheet<int>(
       context: context,
-      initialTime: TimeOfDay(hour: _selectedHour, minute: 0),
+      backgroundColor: p.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Horas con luz solar · ${_formatDateShort(_selectedDate)}',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: p.textPrimary),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Solo se muestran horas con visibilidad en pistas ($minH:00 – $effectiveMax:00).',
+                style: TextStyle(fontSize: 12, color: p.textSecondary),
+              ),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: hours.map((h) {
+                  final active = h == _selectedHour;
+                  return GestureDetector(
+                    onTap: () => Navigator.of(ctx).pop(h),
+                    child: Container(
+                      width: 68,
+                      height: 38,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: active ? p.accent : p.bg,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: active ? p.accent : p.borderStrong),
+                      ),
+                      child: Text(
+                        '${_pad2(h)}:00',
+                        style: monoStyle(
+                          ctx,
+                          size: 12.5,
+                          weight: FontWeight.w700,
+                          color: active ? p.accentInk : p.textPrimary,
+                        ),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
-    if (picked != null) {
+
+    if (chosen != null) {
       widget.onTapHaptic?.call();
       setState(() {
         _isLive = false;
-        _selectedHour = picked.hour;
+        _selectedHour = chosen;
       });
       _fetchHistoryNow();
     }
@@ -292,14 +464,20 @@ class InteractiveWebcamState extends State<InteractiveWebcam> {
   Widget build(BuildContext context) {
     final p = context.cota;
     final cam = _currentCam;
+    final (minDayH, maxDayH) = daylightRangeForDate(_selectedDate);
+    final clampedHour = _selectedHour.clamp(minDayH, maxDayH);
+
     final activeUrl = _isLive ? cam?.liveUrl : _historicalUrl;
-    final displayTs = _isLive ? cam?.capturedAt : (_historicalActualTs ?? DateTime(
-      _selectedDate.year,
-      _selectedDate.month,
-      _selectedDate.day,
-      _selectedHour,
-    ));
-    final timeLabel = '${_pad2(_selectedHour)}:00';
+    final displayTs = _isLive
+        ? cam?.capturedAt
+        : (_historicalActualTs ??
+            DateTime(
+              _selectedDate.year,
+              _selectedDate.month,
+              _selectedDate.day,
+              clampedHour,
+            ));
+    final timeLabel = '${_pad2(clampedHour)}:00';
 
     return Container(
       decoration: BoxDecoration(
@@ -352,17 +530,17 @@ class InteractiveWebcamState extends State<InteractiveWebcam> {
                     else if (!_isLive && _loadingHistory)
                       _statusPlaceholder(
                         icon: null,
-                        title: 'Buscando archivo ${_formatDateShort(_selectedDate)} · $timeLabel',
+                        title: 'Cargando foto con luz · ${_formatDateShort(_selectedDate)} $timeLabel',
                         subtitle: cam?.name ?? '',
                         showSpinner: true,
                       )
                     else if (!_isLive && (_historyNotFound || activeUrl == null))
                       _statusPlaceholder(
-                        icon: Icons.history_toggle_off_rounded,
-                        title: 'Sin captura guardada a las $timeLabel',
-                        subtitle: 'El archivo conserva capturas diurnas por hora. Prueba otra hora o vuelve a directo.',
-                        actionLabel: 'Ver en directo',
-                        onAction: _setLiveNow,
+                        icon: Icons.wb_sunny_outlined,
+                        title: 'Sin archivo disponible el ${_formatDateShort(_selectedDate)}',
+                        subtitle: 'Esta cámara no guardó archivo para ese día. Prueba otra cámara o fecha.',
+                        actionLabel: 'Ver directo',
+                        onAction: () => setState(() => _isLive = true),
                       )
                     else if (activeUrl != null)
                       Image.network(
@@ -398,7 +576,6 @@ class InteractiveWebcamState extends State<InteractiveWebcam> {
                           onAction: () => _isLive ? _loadWebcams(forceRefresh: true) : _fetchHistoryNow(),
                         ),
                       ),
-                    // Top status bar
                     if (_liveCams.isNotEmpty)
                       Positioned(
                         top: 10,
@@ -421,23 +598,21 @@ class InteractiveWebcamState extends State<InteractiveWebcam> {
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  if (_isLive)
-                                    Container(
-                                      width: 6,
-                                      height: 6,
-                                      margin: const EdgeInsets.only(right: 6),
-                                      decoration: const BoxDecoration(
-                                        color: Colors.white,
-                                        shape: BoxShape.circle,
-                                      ),
-                                    ),
+                                  Icon(
+                                    _isLive ? Icons.sensors_rounded : Icons.wb_sunny_outlined,
+                                    size: 11,
+                                    color: Colors.white,
+                                  ),
+                                  const SizedBox(width: 5),
                                   Text(
-                                    _isLive ? 'REAL · DIRECTO' : 'ARCHIVO REAL',
+                                    _isLive
+                                        ? 'REAL · DIRECTO'
+                                        : (_isCurrentlyNight ? 'ÚLTIMA LUZ DIURNA' : 'ARCHIVO CON LUZ'),
                                     style: const TextStyle(
                                       fontFamily: 'monospace',
                                       fontSize: 9.5,
                                       fontWeight: FontWeight.w700,
-                                      letterSpacing: 0.6,
+                                      letterSpacing: 0.5,
                                       color: Colors.white,
                                     ),
                                   ),
@@ -481,7 +656,6 @@ class InteractiveWebcamState extends State<InteractiveWebcam> {
                           ],
                         ),
                       ),
-                    // Prev / Next arrows
                     if (_liveCams.length > 1) ...[
                       Positioned(
                         left: 10,
@@ -500,7 +674,6 @@ class InteractiveWebcamState extends State<InteractiveWebcam> {
                         ),
                       ),
                     ],
-                    // Bottom camera metadata gradient
                     if (cam != null)
                       Positioned(
                         left: 0,
@@ -619,10 +792,10 @@ class InteractiveWebcamState extends State<InteractiveWebcam> {
                       const SizedBox(width: 7),
                       Expanded(
                         child: _pickerBox(
-                          label: 'HORA',
+                          label: 'HORA (CON LUZ)',
                           value: timeLabel,
-                          icon: Icons.schedule_rounded,
-                          onTap: _pickTime,
+                          icon: Icons.wb_sunny_outlined,
+                          onTap: _pickDaylightHour,
                         ),
                       ),
                       const SizedBox(width: 7),
@@ -640,13 +813,13 @@ class InteractiveWebcamState extends State<InteractiveWebcam> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
-                                Icons.sensors_rounded,
+                                _isCurrentlyNight ? Icons.wb_sunny_rounded : Icons.sensors_rounded,
                                 size: 14,
                                 color: _isLive ? p.accentInk : p.textPrimary,
                               ),
                               const SizedBox(width: 4),
                               Text(
-                                'Ahora',
+                                _isCurrentlyNight ? 'Últ. luz' : 'Ahora',
                                 style: TextStyle(
                                   fontSize: 11.5,
                                   fontWeight: FontWeight.w600,
@@ -662,7 +835,7 @@ class InteractiveWebcamState extends State<InteractiveWebcam> {
                   const SizedBox(height: 4),
                   Row(
                     children: [
-                      Text('00h', style: monoStyle(context, size: 10, color: p.textMuted)),
+                      Text('${_pad2(minDayH)}h', style: monoStyle(context, size: 10, color: p.textMuted)),
                       Expanded(
                         child: SliderTheme(
                           data: SliderTheme.of(context).copyWith(
@@ -674,10 +847,10 @@ class InteractiveWebcamState extends State<InteractiveWebcam> {
                             overlayColor: p.accent.withValues(alpha: 0.14),
                           ),
                           child: Slider(
-                            min: 0,
-                            max: 23,
-                            divisions: 23,
-                            value: _selectedHour.toDouble(),
+                            min: minDayH.toDouble(),
+                            max: maxDayH.toDouble(),
+                            divisions: (maxDayH - minDayH).clamp(1, 14),
+                            value: clampedHour.toDouble(),
                             onChanged: (v) {
                               setState(() {
                                 _isLive = false;
@@ -688,7 +861,7 @@ class InteractiveWebcamState extends State<InteractiveWebcam> {
                           ),
                         ),
                       ),
-                      Text('23h', style: monoStyle(context, size: 10, color: p.textMuted)),
+                      Text('${_pad2(maxDayH)}h', style: monoStyle(context, size: 10, color: p.textMuted)),
                     ],
                   ),
                   Divider(height: 10, color: p.border),
@@ -698,7 +871,7 @@ class InteractiveWebcamState extends State<InteractiveWebcam> {
                     Expanded(
                       child: Text(
                         _liveCams.isNotEmpty
-                            ? 'Cámaras reales vía Infonieve (${_liveCams.length} disp.)'
+                            ? 'Solo horas con luz ($minDayH:00–$maxDayH:00) · ${_liveCams.length} cámaras'
                             : 'Consulta webcams en el portal de la estación',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -742,52 +915,58 @@ class InteractiveWebcamState extends State<InteractiveWebcam> {
     String? actionLabel,
     VoidCallback? onAction,
   }) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          if (showSpinner)
-            const SizedBox(
-              width: 24,
-              height: 24,
-              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-            )
-          else if (icon != null)
-            Icon(icon, size: 28, color: const Color(0xFF71717A)),
-          const SizedBox(height: 10),
-          Text(
-            title,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: Color(0xFFFAFAFA),
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            subtitle,
-            textAlign: TextAlign.center,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 11, color: Color(0xFFA1A1AA), height: 1.35),
-          ),
-          if (actionLabel != null && onAction != null) ...[
-            const SizedBox(height: 10),
-            OutlinedButton(
-              style: OutlinedButton.styleFrom(
-                foregroundColor: Colors.white,
-                side: BorderSide(color: Colors.white.withValues(alpha: 0.35)),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                minimumSize: const Size(0, 32),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(99)),
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (showSpinner)
+              const SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+              )
+            else if (icon != null)
+              Icon(icon, size: 24, color: const Color(0xFF71717A)),
+            const SizedBox(height: 6),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFFFAFAFA),
               ),
-              onPressed: onAction,
-              child: Text(actionLabel, style: const TextStyle(fontSize: 11.5)),
             ),
+            const SizedBox(height: 3),
+            Text(
+              subtitle,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 10.5, color: Color(0xFFA1A1AA), height: 1.3),
+            ),
+            if (actionLabel != null && onAction != null) ...[
+              const SizedBox(height: 8),
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.white,
+                  side: BorderSide(color: Colors.white.withValues(alpha: 0.35)),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                  minimumSize: const Size(0, 28),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(99)),
+                ),
+                onPressed: onAction,
+                child: Text(actionLabel, style: const TextStyle(fontSize: 11)),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -829,7 +1008,7 @@ class InteractiveWebcamState extends State<InteractiveWebcam> {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Text(label, style: monoStyle(context, size: 8.5, color: p.textMuted)),
+            Text(label, style: monoStyle(context, size: 8, color: p.textMuted)),
             const SizedBox(height: 1),
             Row(
               children: [

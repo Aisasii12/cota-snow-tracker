@@ -1,7 +1,7 @@
 name: cota_snow
 description: COTA — Tracker minimalista de nevadas, mapas 3D de pistas, carreteras y webcams para estaciones de esquí de España y Andorra.
 publish_to: 'none'
-version: 1.1.0+3
+version: 1.2.0+4
 
 environment:
   sdk: ^3.10.0
@@ -15,6 +15,7 @@ dependencies:
   flutter_svg: ^2.0.10+1
   flutter_local_notifications: ^18.0.1
   url_launcher: ^6.3.1
+  webview_flutter: ^4.10.0
 
 dev_dependencies:
   flutter_test:
@@ -25,5 +26,8 @@ flutter:
   uses-material-design: true
   assets:
     - assets/data/resorts.json
+    - assets/data/osm_resorts.json.gz
     - assets/logos/
+    - assets/logos_png/
     - assets/icons/
+    - assets/map3d/

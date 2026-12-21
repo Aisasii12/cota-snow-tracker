@@ -59,6 +59,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   bool allSortAsc = true;
 
   final Map<String, Map<String, dynamic>> _snowSnapshots = {};
+  final Map<String, Map<String, Map<String, dynamic>>> _dailyHistoryLog = {};
 
   ThemeMode get themeMode {
     switch (themePreference) {
@@ -164,6 +165,22 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
         });
       } catch (_) {}
     }
+
+    final savedHistLog = p.getString('cota_daily_history_log');
+    if (savedHistLog != null) {
+      try {
+        final map = jsonDecode(savedHistLog) as Map<String, dynamic>;
+        map.forEach((resortId, days) {
+          if (days is Map<String, dynamic>) {
+            final cleanDays = <String, Map<String, dynamic>>{};
+            days.forEach((iso, entry) {
+              if (entry is Map<String, dynamic>) cleanDays[iso] = entry;
+            });
+            _dailyHistoryLog[resortId] = cleanDays;
+          }
+        });
+      } catch (_) {}
+    }
   }
 
   List<AlertRecord> _seedAlerts() {
@@ -217,6 +234,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     await p.setBool('cota_all_sort_asc', allSortAsc);
     await p.setString('cota_alerts_inbox', jsonEncode(alerts.map((a) => a.toJson()).toList()));
     await p.setString('cota_bg_snow_states', jsonEncode(_snowSnapshots));
+    await p.setString('cota_daily_history_log', jsonEncode(_dailyHistoryLog));
 
     final watchedList = resorts
         .where((r) => subscribedResorts.contains(r.id))
@@ -268,7 +286,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     isSyncing = true;
     if (!silent) notifyListeners();
 
-    final res = await weatherService.refreshAll(resorts);
+    final res = await weatherService.refreshAll(resorts, allDailyLogs: _dailyHistoryLog);
     isSyncing = false;
     isLiveConnected = res.live;
     isSnowReportsLive = res.snowReportsLive;
@@ -276,12 +294,50 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     lastSyncedAt = res.timestamp;
 
     if (res.live) {
+      _recordTodaySnapshots();
       await _evaluateAlertTransitions();
     }
 
     await _persist();
     notifyListeners();
     return res.live;
+  }
+
+  void _recordTodaySnapshots() {
+    final now = DateTime.now();
+    final iso =
+        '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    for (final r in resorts) {
+      if (!r.hasLiveSnowReport) continue;
+      final map = _dailyHistoryLog.putIfAbsent(r.id, () => {});
+      map[iso] = {
+        'depth': r.snowDepthMax,
+        'km': r.kmOpen,
+        'pistes': r.pistesOpen,
+      };
+      // Retain at most 35 days per resort
+      if (map.length > 35) {
+        final keys = map.keys.toList()..sort();
+        while (map.length > 35) {
+          map.remove(keys.removeAt(0));
+        }
+      }
+    }
+  }
+
+  /// Fetches live per-color pistes breakdown (Verdes/Azules/Rojas/Negras), avalanche danger,
+  /// and real 30-day Open-Meteo snow_depth history when opening a resort detail screen.
+  Future<void> refreshResortDetail(String resortId, {bool forceRefresh = false}) async {
+    final resort = resortById(resortId);
+    if (resort == null) return;
+    await weatherService.refreshResortDetails(
+      resort,
+      dailyLog: _dailyHistoryLog[resort.id],
+      forceRefresh: forceRefresh,
+    );
+    _recordTodaySnapshots();
+    await _persist();
+    notifyListeners();
   }
 
   /// Evaluates real snowfall start/end transitions with dry-streak confirmation

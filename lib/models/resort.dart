@@ -391,6 +391,10 @@ class Resort {
   String? reportDateLabel;
   bool hasLiveSnowReport;
   bool hasLiveWeather;
+  bool hasRealBreakdown;
+  bool hasRealHistory30d;
+  int? avalancheLevel;
+  String? avalancheText;
 
   bool isSnowingNow;
   double currentSnowRateCmH;
@@ -401,7 +405,7 @@ class Resort {
   double kmOpen;
   int pistesTotal;
   int pistesOpen;
-  final PistesBreakdown pistesBreakdown;
+  PistesBreakdown pistesBreakdown;
   int liftsOpen;
   int liftsTotal;
   TempInfo temp;
@@ -410,7 +414,7 @@ class Resort {
   final List<WebcamInfo> webcams;
   final List<RoadAccess> roads;
   final Map3dData map3d;
-  final List<HistoryPoint> history30d;
+  List<HistoryPoint> history30d;
 
   Resort({
     required this.id,
@@ -429,6 +433,10 @@ class Resort {
     this.reportDateLabel,
     this.hasLiveSnowReport = false,
     this.hasLiveWeather = false,
+    this.hasRealBreakdown = false,
+    this.hasRealHistory30d = false,
+    this.avalancheLevel,
+    this.avalancheText,
     required this.isSnowingNow,
     required this.currentSnowRateCmH,
     required this.snowDepthMin,

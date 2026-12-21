@@ -28,6 +28,21 @@ class ResortDetailScreen extends StatefulWidget {
 class _ResortDetailScreenState extends State<ResortDetailScreen> {
   final GlobalKey<InteractiveWebcamState> _webcamKey = GlobalKey<InteractiveWebcamState>();
   final GlobalKey _webcamSectionKey = GlobalKey();
+  final ScrollController _scrollCtrl = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    // Fetch live exact per-color pistes breakdown (Verdes/Azules/Rojas/Negras),
+    // avalanche danger, and real 30-day Open-Meteo snow depth history for this resort.
+    widget.controller.refreshResortDetail(widget.resortId);
+  }
+
+  @override
+  void dispose() {
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
 
   String _formatKm(double v) =>
       v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(1);
@@ -142,10 +157,17 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
           body: RefreshIndicator(
             color: p.accent,
             backgroundColor: p.surface,
-            onRefresh: () => widget.controller.syncNow(),
-            child: ListView(
+            onRefresh: () async {
+              await widget.controller.syncNow();
+              await widget.controller.refreshResortDetail(resort.id, forceRefresh: true);
+            },
+            child: SingleChildScrollView(
+              controller: _scrollCtrl,
+              physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 36),
-              children: [
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -425,7 +447,7 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                 _sectionHeader(
                   context,
                   'MAPA 3D · PISTAS Y SERVICIOS',
-                  '${resort.map3d.pistes.length} pistas · ${resort.map3d.pois.length} POI',
+                  'Satélite · Relieve',
                 ),
                 SkiMap3D(
                   resort: resort,
@@ -593,12 +615,13 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                             ),
                             onPressed: () {
                               final d = DateTime.now().subtract(Duration(days: ls.daysAgo));
-                              _webcamKey.currentState?.jumpToDateTime(d, ls.peakHour);
+                              _webcamKey.currentState?.jumpToDateTime(d, 13);
                               final ctx = _webcamSectionKey.currentContext;
                               if (ctx != null) {
                                 Scrollable.ensureVisible(
                                   ctx,
-                                  duration: const Duration(milliseconds: 350),
+                                  alignment: 0.05,
+                                  duration: const Duration(milliseconds: 420),
                                   curve: Curves.easeOutCubic,
                                 );
                               }
@@ -680,14 +703,15 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                       const SizedBox(height: 4),
                       Text(
                         resort.hasLiveSnowReport
-                            ? 'Parte oficial: Infonieve (${resort.reportDateLabel ?? 'hoy'}) · Meteo: Open-Meteo'
-                            : 'Meteo y nieve: Open-Meteo (ECMWF/ICON) · Parte oficial sin cobertura para esta estación',
+                            ? 'Parte oficial: Infonieve (${resort.reportDateLabel ?? 'hoy'}) · Desglose colores: ${resort.hasRealBreakdown ? 'oficial' : 'sincronizado'} · Meteo y gráfica 30d: Open-Meteo'
+                            : 'Meteo y nieve 30d: Open-Meteo (ECMWF/ICON) · Parte oficial sin cobertura para esta estación',
                         style: TextStyle(fontSize: 11, color: p.textSecondary, height: 1.35),
                       ),
                     ],
                   ),
                 ),
               ],
+            ),
             ),
           ),
         );
@@ -747,6 +771,7 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
       child: Row(
         children: [
           Expanded(
+            flex: 3,
             child: Text(
               title,
               maxLines: 1,
@@ -760,7 +785,16 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
             ),
           ),
           const SizedBox(width: 8),
-          Text(meta, style: monoStyle(context, size: 10, color: p.textMuted)),
+          Flexible(
+            flex: 2,
+            child: Text(
+              meta,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.right,
+              style: monoStyle(context, size: 10, color: p.textMuted),
+            ),
+          ),
         ],
       ),
     );
