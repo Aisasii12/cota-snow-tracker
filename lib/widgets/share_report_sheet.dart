@@ -697,7 +697,14 @@ class _ShareReportSheetState extends State<ShareReportSheet> {
                           Expanded(child: _miniColorCount(const Color(0xFF22C55E), r.pistesBreakdown.green, mono)),
                           Expanded(child: _miniColorCount(const Color(0xFF3B82F6), r.pistesBreakdown.blue, mono)),
                           Expanded(child: _miniColorCount(const Color(0xFFEF4444), r.pistesBreakdown.red, mono)),
-                          Expanded(child: _miniColorCount(palette.textPrimary, r.pistesBreakdown.black, mono)),
+                          Expanded(
+                            child: _miniColorCount(
+                              const Color(0xFF09090B),
+                              r.pistesBreakdown.black,
+                              mono,
+                              borderColor: palette.isDark ? Colors.white.withValues(alpha: 0.78) : null,
+                            ),
+                          ),
                         ],
                       ),
                       if (previewDays.isNotEmpty) ...[
@@ -836,17 +843,22 @@ class _ShareReportSheetState extends State<ShareReportSheet> {
   Widget _miniColorCount(
     Color dot,
     List<int> counts,
-    TextStyle Function(double size, {FontWeight w, Color? c, double? ls}) mono,
-  ) {
+    TextStyle Function(double size, {FontWeight w, Color? c, double? ls}) mono, {
+    Color? borderColor,
+  }) {
     return FittedBox(
       fit: BoxFit.scaleDown,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            width: 7,
-            height: 7,
-            decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              color: dot,
+              shape: BoxShape.circle,
+              border: borderColor != null ? Border.all(color: borderColor, width: 1.2) : null,
+            ),
           ),
           const SizedBox(width: 4),
           Text('${counts[0]}/${counts[1]}', style: mono(9.5, w: FontWeight.w700)),

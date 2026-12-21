@@ -87,7 +87,18 @@ class UpdateService {
     }
 
     try {
-      final resp = await http.get(uri, headers: headers).timeout(const Duration(seconds: 10));
+      var resp = await http.get(uri, headers: headers).timeout(const Duration(seconds: 10));
+
+      // If a stale or invalid token was saved on a public repo, retry anonymously
+      if ((resp.statusCode == 401 || resp.statusCode == 403) &&
+          headers.containsKey('Authorization')) {
+        final publicHeaders = Map<String, String>.from(headers)..remove('Authorization');
+        final retryResp =
+            await http.get(uri, headers: publicHeaders).timeout(const Duration(seconds: 10));
+        if (retryResp.statusCode == 200) {
+          resp = retryResp;
+        }
+      }
 
       if (resp.statusCode == 404 || resp.statusCode == 401 || resp.statusCode == 403) {
         if (githubToken.trim().isEmpty) {

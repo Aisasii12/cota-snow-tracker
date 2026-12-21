@@ -40,6 +40,9 @@ class SnowCheckWorker(
         val forecastAlertsEnabled = prefs.getBoolean("flutter.cota_forecast_alerts_enabled", true)
         val forecastThresholdCm = prefs.getLong("flutter.cota_forecast_threshold_cm", 15L).toInt()
 
+        // Periodically check GitHub Releases for a newer COTA app version even if no resorts are subscribed
+        checkForAppUpdate(prefs, vibrationEnabled)
+
         val watchedJson = prefs.getString("flutter.cota_bg_watched_resorts", null) ?: return Result.success()
         val watchedArray = try {
             JSONArray(watchedJson)
@@ -202,14 +205,133 @@ class SnowCheckWorker(
         return Result.success()
     }
 
-    private fun sendNotification(id: Int, title: String, body: String, vibrate: Boolean) {
+    private fun checkForAppUpdate(
+        prefs: android.content.SharedPreferences,
+        vibrationEnabled: Boolean
+    ) {
+        try {
+            val autoCheck = prefs.getBoolean("flutter.cota_auto_check_updates", true)
+            if (!autoCheck) return
+
+            val nowMs = System.currentTimeMillis()
+            val lastCheckMs = prefs.getLong("flutter.cota_last_bg_update_check_ms", 0L)
+            val fourHoursMs = 4L * 3_600_000L
+            if (nowMs - lastCheckMs < fourHoursMs) return
+
+            prefs.edit().putLong("flutter.cota_last_bg_update_check_ms", nowMs).apply()
+
+            val repo = prefs.getString("flutter.cota_github_repo", "Aisasii12/cota-snow-tracker")
+                ?.trim()
+                ?.ifEmpty { "Aisasii12/cota-snow-tracker" }
+                ?: "Aisasii12/cota-snow-tracker"
+            val token = prefs.getString("flutter.cota_github_token", "")?.trim() ?: ""
+
+            val installedVersion = try {
+                applicationContext.packageManager
+                    .getPackageInfo(applicationContext.packageName, 0)
+                    .versionName ?: "1.0.0"
+            } catch (_: Exception) {
+                "1.0.0"
+            }
+
+            val url = URL("https://api.github.com/repos/$repo/releases/latest")
+            fun fetchRelease(useToken: Boolean): Pair<Int, String?> {
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    requestMethod = "GET"
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "COTA-Snow-App/$installedVersion")
+                    if (useToken && token.isNotEmpty()) {
+                        setRequestProperty("Authorization", "Bearer $token")
+                    }
+                }
+                return try {
+                    val code = conn.responseCode
+                    val body = if (code == 200) {
+                        conn.inputStream.bufferedReader().use { it.readText() }
+                    } else null
+                    Pair(code, body)
+                } finally {
+                    conn.disconnect()
+                }
+            }
+
+            var (code, body) = fetchRelease(useToken = token.isNotEmpty())
+            if ((code == 401 || code == 403) && token.isNotEmpty()) {
+                val retry = fetchRelease(useToken = false)
+                code = retry.first
+                body = retry.second
+            }
+            if (code != 200 || body.isNullOrBlank()) return
+
+            val json = JSONObject(body)
+            val tagName = json.optString("tag_name", "").trim()
+            if (tagName.isEmpty()) return
+
+            val latestVersion = normalizeVersion(tagName)
+            if (!isNewerVersion(latestVersion, installedVersion)) return
+
+            val lastNotified = prefs.getString("flutter.cota_last_notified_update_tag", "") ?: ""
+            if (lastNotified == tagName) return
+
+            prefs.edit().putString("flutter.cota_last_notified_update_tag", tagName).apply()
+            sendNotification(
+                id = 904200,
+                title = "Nueva actualización de COTA · v$latestVersion",
+                body = "Ya está disponible COTA v$latestVersion. Abre la app para descargar e instalar.",
+                vibrate = vibrationEnabled,
+                isUpdate = true
+            )
+        } catch (_: Exception) {
+            // Never fail snow monitoring if GitHub is unreachable
+        }
+    }
+
+    private fun normalizeVersion(raw: String): String {
+        return raw.trim()
+            .removePrefix("v")
+            .removePrefix("V")
+            .substringBefore("+")
+            .substringBefore("-")
+    }
+
+    private fun isNewerVersion(latestRaw: String, currentRaw: String): Boolean {
+        val lParts = normalizeVersion(latestRaw).split(".").map { it.toIntOrNull() ?: 0 }
+        val cParts = normalizeVersion(currentRaw).split(".").map { it.toIntOrNull() ?: 0 }
+        val len = max(lParts.size, cParts.size)
+        for (i in 0 until len) {
+            val lv = if (i < lParts.size) lParts[i] else 0
+            val cv = if (i < cParts.size) cParts[i] else 0
+            if (lv > cv) return true
+            if (lv < cv) return false
+        }
+        return false
+    }
+
+    private fun sendNotification(
+        id: Int,
+        title: String,
+        body: String,
+        vibrate: Boolean,
+        isUpdate: Boolean = false
+    ) {
         val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val channelId = if (vibrate) "cota_snow_alerts_vibrate" else "cota_snow_alerts_silent"
+        val channelId = if (isUpdate) {
+            if (vibrate) "cota_app_updates_vibrate" else "cota_app_updates_silent"
+        } else {
+            if (vibrate) "cota_snow_alerts_vibrate" else "cota_snow_alerts_silent"
+        }
+        val channelName = if (isUpdate) {
+            if (vibrate) "Actualizaciones de la app (con vibración)" else "Actualizaciones de la app (sin vibración)"
+        } else {
+            if (vibrate) "Alertas de nevada (con vibración)" else "Alertas de nevada (sin vibración)"
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 channelId,
-                if (vibrate) "Alertas de nevada (con vibración)" else "Alertas de nevada (sin vibración)",
+                channelName,
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 enableVibration(vibrate)
@@ -231,7 +353,8 @@ class SnowCheckWorker(
         val pendingIntent = PendingIntent.getActivity(applicationContext, id, launchIntent, piFlags)
 
         val builder = NotificationCompat.Builder(applicationContext, channelId)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_cota)
+            .setColor(0xFF09090B.toInt())
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))

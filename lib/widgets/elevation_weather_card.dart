@@ -78,10 +78,43 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
     return Icons.cloud_outlined;
   }
 
-  String _formatVisibility(double km) {
-    if (km >= 10.0) return '>10 km';
-    if (km < 1.0) return '${(km * 1000).round()} m';
-    return '${km.toStringAsFixed(1)} km';
+  static String visibilityCategory(double km, int weatherCode) {
+    if (km < 0.8 || weatherCode == 45 || weatherCode == 48) return 'Muy baja';
+    if (km < 2.5) return 'Reducida';
+    if (km < 5.0) return 'Moderada';
+    if (km < 10.0) return 'Buena';
+    return 'Excelente';
+  }
+
+  static String skyConditionLabel(int cloudCoverPct, double visKm, int weatherCode) {
+    if (visKm < 0.8 || weatherCode == 45 || weatherCode == 48) return 'Niebla densa';
+    if (visKm < 2.5) return 'Bruma o niebla';
+    if (cloudCoverPct >= 85) return 'Muy nublado';
+    if (cloudCoverPct >= 55) return 'Nublado';
+    if (cloudCoverPct >= 25) return 'Poco nublado';
+    return 'Despejado';
+  }
+
+  static String hourlyConditionTitle(HourlyElevationPoint pt) {
+    if (pt.snowfallCm >= 1.5 || pt.weatherCode == 75 || pt.weatherCode == 86) {
+      return 'Nevada intensa';
+    }
+    if (pt.snowfallCm >= 0.3 ||
+        pt.weatherCode == 71 ||
+        pt.weatherCode == 73 ||
+        pt.weatherCode == 77 ||
+        pt.weatherCode == 85) {
+      return 'Nieve';
+    }
+    if (pt.visibilityKm < 0.8 || pt.weatherCode == 45 || pt.weatherCode == 48) {
+      return 'Niebla densa';
+    }
+    if ((pt.weatherCode >= 51 && pt.weatherCode <= 67) ||
+        (pt.weatherCode >= 80 && pt.weatherCode <= 82)) {
+      return 'Lluvia o aguanieve';
+    }
+    if (pt.weatherCode >= 95) return 'Tormenta';
+    return skyConditionLabel(pt.cloudCoverPct, pt.visibilityKm, pt.weatherCode);
   }
 
   String _formatHourLabel(HourlyElevationPoint pt, int idx) {
@@ -97,6 +130,8 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
     final hasHighWind = band.windRiskLevel == 'high';
     final hasModWind = band.windRiskLevel == 'moderate';
     final hasFog = band.hasFogWarning;
+    final visText = visibilityCategory(band.visibilityKm, band.weatherCode);
+    final skyText = skyConditionLabel(band.cloudCoverPct, band.visibilityKm, band.weatherCode);
 
     final selectedHour = (_selectedHourIdx != null &&
             _selectedHourIdx! >= 0 &&
@@ -166,17 +201,17 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 12,
+                        fontSize: 12.5,
                         fontWeight: FontWeight.w600,
                         color: p.textPrimary,
                       ),
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Sensación ${band.feelsLikeC}° · ${band.visibilityLabel}',
+                      'Sensación ${band.feelsLikeC}° · $skyText',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11, color: p.textMuted),
+                      style: TextStyle(fontSize: 11.5, color: p.textMuted),
                     ),
                   ],
                 ),
@@ -218,21 +253,23 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
                   _advisoryChip(
                     context,
                     icon: Icons.foggy,
-                    text: '${band.visibilityLabel} · Vis. ${_formatVisibility(band.visibilityKm)}',
+                    text: band.visibilityKm < 0.8 || band.weatherCode == 45 || band.weatherCode == 48
+                        ? 'Niebla densa · Visibilidad muy baja'
+                        : 'Visibilidad reducida',
                     strong: band.visibilityKm < 0.8,
                   ),
               ],
             ),
           ],
           const SizedBox(height: 11),
-          // 2x2 live mountain weather metrics grid
+          // 2x2 simplified live mountain weather metrics grid
           Row(
             children: [
               Expanded(
                 child: _metricTile(
                   context,
                   icon: Icons.air_rounded,
-                  label: 'VIENTO / RACHAS',
+                  label: 'VIENTO',
                   value: '${band.windKmh} km/h',
                   sub: 'Rachas ${band.windGustsKmh} km/h',
                   emphasize: hasHighWind,
@@ -243,9 +280,9 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
                 child: _metricTile(
                   context,
                   icon: hasFog ? Icons.foggy : Icons.visibility_outlined,
-                  label: 'NUBES / VISIBILIDAD',
-                  value: _formatVisibility(band.visibilityKm),
-                  sub: '${band.cloudCoverPct}% nubes · ${band.visibilityLabel}',
+                  label: 'VISIBILIDAD',
+                  value: visText,
+                  sub: skyText,
                   emphasize: hasFog,
                 ),
               ),
@@ -259,10 +296,7 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
                   context,
                   icon: Icons.wb_sunny_outlined,
                   label: 'ÍNDICE UV',
-                  value: 'UV ${band.uvIndex.toStringAsFixed(band.uvIndex >= 10 ? 0 : 1)}',
-                  sub: band.peakUvNext12h > band.uvIndex + 0.5
-                      ? '${band.uvRiskLabel} · máx ${band.peakUvNext12h.toStringAsFixed(0)}'
-                      : band.uvRiskLabel,
+                  value: '${band.uvIndex.round()}',
                   emphasize: band.uvIndex >= 6.0,
                 ),
               ),
@@ -271,9 +305,8 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
                 child: _metricTile(
                   context,
                   icon: Icons.height_rounded,
-                  label: 'COTA NIEVE / ISO 0°',
+                  label: 'COTA DE NIEVE',
                   value: '${band.snowlineM} m',
-                  sub: 'Iso 0° ${band.freezingLevelM ?? (band.snowlineM + 250)} m',
                   emphasize: false,
                 ),
               ),
@@ -287,7 +320,7 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
             children: [
               Expanded(
                 child: Text(
-                  'POR HORAS · ${band.label.toUpperCase()} (${band.elevationM} m)',
+                  'PREVISIÓN POR HORAS',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: monoStyle(
@@ -328,13 +361,13 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
               ),
             ),
             if (selectedHour != null) ...[
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               _selectedHourSummary(context, selectedHour),
             ],
           ] else ...[
             const SizedBox(height: 6),
             Text(
-              'Actualizando previsión horaria por cotas con rachas, niebla y UV…',
+              'Actualizando previsión por horas…',
               style: TextStyle(fontSize: 11, color: p.textMuted),
             ),
           ],
@@ -434,7 +467,7 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
     required IconData icon,
     required String label,
     required String value,
-    required String sub,
+    String? sub,
     required bool emphasize,
   }) {
     final p = context.cota;
@@ -473,15 +506,17 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
             value,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: monoStyle(context, size: 14, weight: FontWeight.w700),
+            style: monoStyle(context, size: 14.5, weight: FontWeight.w700),
           ),
-          const SizedBox(height: 2),
-          Text(
-            sub,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 10, color: p.textSecondary),
-          ),
+          if (sub != null) ...[
+            const SizedBox(height: 2),
+            Text(
+              sub,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 10.5, color: p.textSecondary),
+            ),
+          ],
         ],
       ),
     );
@@ -494,11 +529,6 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
     final hasSnow = pt.snowfallCm >= 0.1;
     final highGust = pt.windGustsKmh >= 65;
     final modGust = pt.windGustsKmh >= 45;
-    final lowVis = pt.visibilityKm < 2.0;
-
-    final bottomMeta = lowVis
-        ? 'Niebla'
-        : (pt.uvIndex >= 1.0 ? 'UV ${pt.uvIndex.round()}' : '${pt.cloudCoverPct}%');
 
     return GestureDetector(
       onTap: () {
@@ -509,7 +539,7 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
       },
       child: Container(
         width: 58,
-        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 7),
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 8),
         decoration: BoxDecoration(
           color: isSelected ? p.accent : (isNow ? p.surface2 : p.bg),
           borderRadius: BorderRadius.circular(11),
@@ -526,32 +556,32 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
                 _formatHourLabel(pt, idx),
                 style: monoStyle(
                   context,
-                  size: 9.5,
+                  size: 10,
                   weight: isNow || isSelected ? FontWeight.w700 : FontWeight.w500,
                   color: isSelected ? p.accentInk : p.textSecondary,
                 ),
               ),
             ),
-            const SizedBox(height: 5),
+            const SizedBox(height: 6),
             Icon(
               _wmoIcon(pt.weatherCode, pt.snowfallCm, pt.visibilityKm),
-              size: 15,
+              size: 16,
               color: isSelected ? p.accentInk : p.textPrimary,
             ),
-            const SizedBox(height: 5),
+            const SizedBox(height: 6),
             FittedBox(
               fit: BoxFit.scaleDown,
               child: Text(
                 '${pt.tempC}°',
                 style: monoStyle(
                   context,
-                  size: 12.5,
+                  size: 13,
                   weight: FontWeight.w700,
                   color: isSelected ? p.accentInk : p.textPrimary,
                 ),
               ),
             ),
-            const SizedBox(height: 3),
+            const SizedBox(height: 4),
             FittedBox(
               fit: BoxFit.scaleDown,
               child: Text(
@@ -568,20 +598,6 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
                 ),
               ),
             ),
-            const SizedBox(height: 2),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                bottomMeta,
-                style: monoStyle(
-                  context,
-                  size: 8,
-                  color: isSelected
-                      ? p.accentInk.withValues(alpha: 0.85)
-                      : (lowVis ? p.textPrimary : p.textMuted),
-                ),
-              ),
-            ),
           ],
         ),
       ),
@@ -591,20 +607,154 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
   Widget _selectedHourSummary(BuildContext context, HourlyElevationPoint pt) {
     final p = context.cota;
     final hh = '${pt.hour.toString().padLeft(2, '0')}:00';
-    final snowPart = pt.snowfallCm >= 0.1 ? ' · Nieve +${pt.snowfallCm.toStringAsFixed(1)} cm' : '';
-    final freezePart = pt.freezingLevelM != null ? ' · Iso 0° ${pt.freezingLevelM} m' : '';
+    final condTitle = hourlyConditionTitle(pt);
+    final visText = visibilityCategory(pt.visibilityKm, pt.weatherCode);
+    final skyText = skyConditionLabel(pt.cloudCoverPct, pt.visibilityKm, pt.weatherCode);
+    final hasSnow = pt.snowfallCm >= 0.1;
+
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: p.bg,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: p.borderStrong),
       ),
-      child: Text(
-        '$hh · ${pt.tempC}° (sens. ${pt.feelsLikeC}°) · Viento ${pt.windKmh} / rachas ${pt.windGustsKmh} km/h · Nubes ${pt.cloudCoverPct}% · Vis. ${_formatVisibility(pt.visibilityKm)} · UV ${pt.uvIndex.toStringAsFixed(1)}$snowPart$freezePart',
-        style: monoStyle(context, size: 9.5, color: p.textSecondary),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                _wmoIcon(pt.weatherCode, pt.snowfallCm, pt.visibilityKm),
+                size: 18,
+                color: p.textPrimary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '$hh · $condTitle',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: p.textPrimary,
+                  ),
+                ),
+              ),
+              GestureDetector(
+                onTap: () => setState(() => _selectedHourIdx = null),
+                child: Padding(
+                  padding: const EdgeInsets.all(2),
+                  child: Icon(Icons.close_rounded, size: 17, color: p.textMuted),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Divider(height: 1, color: p.border),
+          const SizedBox(height: 10),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _hourDetailItem(
+                  context,
+                  label: 'Temperatura',
+                  value: '${pt.tempC}°',
+                  sub: 'Sensación ${pt.feelsLikeC}°',
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _hourDetailItem(
+                  context,
+                  label: 'Viento',
+                  value: '${pt.windKmh} km/h',
+                  sub: 'Rachas de ${pt.windGustsKmh} km/h',
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _hourDetailItem(
+                  context,
+                  label: 'Visibilidad',
+                  value: visText,
+                  sub: skyText,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: hasSnow
+                    ? _hourDetailItem(
+                        context,
+                        label: 'Nieve prevista',
+                        value: '+${pt.snowfallCm.toStringAsFixed(1)} cm',
+                        sub: 'Índice UV ${pt.uvIndex.round()}',
+                      )
+                    : _hourDetailItem(
+                        context,
+                        label: 'Índice UV',
+                        value: '${pt.uvIndex.round()}',
+                      ),
+              ),
+            ],
+          ),
+        ],
       ),
+    );
+  }
+
+  Widget _hourDetailItem(
+    BuildContext context, {
+    required String label,
+    required String value,
+    String? sub,
+  }) {
+    final p = context.cota;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w500,
+            color: p.textMuted,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w700,
+            color: p.textPrimary,
+          ),
+        ),
+        if (sub != null) ...[
+          const SizedBox(height: 1),
+          Text(
+            sub,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12,
+              color: p.textSecondary,
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

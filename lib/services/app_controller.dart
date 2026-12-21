@@ -52,6 +52,9 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   double updateDownloadProgress = 0.0;
   String? updateDownloadError;
   bool updateBannerDismissed = false;
+  DateTime? _lastUpdateCheckAt;
+  String _lastNotifiedUpdateTag = '';
+  String _lastBannerUpdateTag = '';
 
   ResortSortKey favSortKey = ResortSortKey.snowDepth;
   bool favSortAsc = false;
@@ -97,10 +100,10 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     try {
       await _syncBackgroundWorkerConfig();
     } catch (_) {}
-    await syncNow(silent: true);
     if (autoCheckUpdates) {
-      checkForUpdates(silent: true);
+      unawaited(checkForUpdates(silent: true));
     }
+    await syncNow(silent: true);
     _restartLiveTimer();
   }
 
@@ -123,6 +126,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     autoCheckUpdates = p.getBool('cota_auto_check_updates') ?? true;
     githubRepo = p.getString('cota_github_repo') ?? AppConfig.defaultGithubRepo;
     githubToken = p.getString('cota_github_token') ?? '';
+    _lastNotifiedUpdateTag = p.getString('cota_last_notified_update_tag') ?? '';
 
     final themeStr = p.getString('cota_theme_pref') ?? 'dark';
     themePreference = AppThemePreference.values.firstWhere(
@@ -259,7 +263,9 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _syncBackgroundWorkerConfig() async {
     await _persist();
     await NativeBridge.scheduleBackgroundSync(
-      enabled: backgroundSyncEnabled && notificationsEnabled && subscribedResorts.isNotEmpty,
+      enabled: backgroundSyncEnabled &&
+          notificationsEnabled &&
+          (subscribedResorts.isNotEmpty || autoCheckUpdates),
       intervalMinutes: 15,
     );
   }
@@ -275,6 +281,14 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       syncNow(silent: true);
+      if (autoCheckUpdates) {
+        final now = DateTime.now();
+        final stale = _lastUpdateCheckAt == null ||
+            now.difference(_lastUpdateCheckAt!) >= const Duration(minutes: 15);
+        if (stale && !isCheckingUpdate) {
+          unawaited(checkForUpdates(silent: true));
+        }
+      }
       _restartLiveTimer();
     } else if (state == AppLifecycleState.paused) {
       _liveTimer?.cancel();
@@ -678,7 +692,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> setAutoCheckUpdates(bool value) async {
     autoCheckUpdates = value;
     triggerTapFeedback();
-    await _persist();
+    await _syncBackgroundWorkerConfig();
     notifyListeners();
   }
 
@@ -686,7 +700,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     githubRepo = repo.trim().isEmpty ? AppConfig.defaultGithubRepo : repo.trim();
     githubToken = token.trim();
     triggerTapFeedback();
-    await _persist();
+    await _syncBackgroundWorkerConfig();
     notifyListeners();
   }
 
@@ -704,11 +718,34 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       repoSlug: githubRepo,
       githubToken: githubToken,
     );
+    _lastUpdateCheckAt = DateTime.now();
+    await _prefs?.setInt('cota_last_bg_update_check_ms', _lastUpdateCheckAt!.millisecondsSinceEpoch);
+
     currentVersion = res.currentVersion;
     updateResult = res;
     isCheckingUpdate = false;
-    if (res.status == UpdateStatus.updateAvailable) {
-      updateBannerDismissed = false;
+
+    final rel = res.release;
+    if (res.status == UpdateStatus.updateAvailable && rel != null) {
+      if (!silent || rel.tagName != _lastBannerUpdateTag) {
+        updateBannerDismissed = false;
+        _lastBannerUpdateTag = rel.tagName;
+      }
+      try {
+        await _prefs?.reload();
+      } catch (_) {}
+      final storedTag = _prefs?.getString('cota_last_notified_update_tag');
+      if (storedTag != null && storedTag.isNotEmpty) {
+        _lastNotifiedUpdateTag = storedTag;
+      }
+      if (notificationsEnabled && rel.tagName.isNotEmpty && rel.tagName != _lastNotifiedUpdateTag) {
+        _lastNotifiedUpdateTag = rel.tagName;
+        await _prefs?.setString('cota_last_notified_update_tag', _lastNotifiedUpdateTag);
+        await notificationService.deliverAppUpdate(
+          release: rel,
+          vibrate: vibrationEnabled,
+        );
+      }
     }
     notifyListeners();
     return res;

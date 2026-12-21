@@ -7,8 +7,7 @@
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
   html, body, #map { width: 100%; height: 100%; overflow: hidden; background: #09090b; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-  .maplibregl-ctrl-attrib { font-size: 8px !important; opacity: 0.55; background: rgba(9,9,11,0.55) !important; color: #d4d4d8 !important; padding: 1px 5px !important; }
-  .maplibregl-ctrl-attrib a { color: #d4d4d8 !important; }
+  .maplibregl-ctrl-attrib { display: none !important; }
   .poi-marker {
     width: 24px; height: 24px; border-radius: 50%;
     display: flex; align-items: center; justify-content: center;
@@ -71,6 +70,7 @@
   let selectedPisteId = null;
   let selectedPoiId = null;
   let isDarkTheme = true;
+  let is3DMode = true;
   let resortBounds = null;
   let lockedMaxBoundsCache = null;
   let computedFitZoom = 13.4;
@@ -191,8 +191,45 @@
     };
   }
 
+  function buildPistesGeoJson() {
+    if (!currentData) return { type: 'FeatureCollection', features: [] };
+    const filteredPistes = (currentData.pistes || []).filter(p => {
+      if (activeGpsKind === 'piste' && activeGpsId && p.id === activeGpsId) return true;
+      if (openFilter === 'open') return p.open === true;
+      if (openFilter === 'closed') return p.open === false;
+      return true;
+    });
+    return {
+      type: 'FeatureCollection',
+      features: filteredPistes.map(p => ({
+        type: 'Feature',
+        properties: { id: p.id, n: p.n, d: p.d, l: p.l, open: !!p.open },
+        geometry: { type: 'LineString', coordinates: p.c }
+      }))
+    };
+  }
+
+  function buildLiftsGeoJson() {
+    if (!currentData) return { type: 'FeatureCollection', features: [] };
+    const visibleLifts = showLifts
+      ? (currentData.lifts || [])
+      : (currentData.lifts || []).filter(l => activeGpsKind === 'lift' && activeGpsId && l.id === activeGpsId);
+    return {
+      type: 'FeatureCollection',
+      features: visibleLifts.map(l => ({
+        type: 'Feature',
+        properties: { id: l.id, n: l.n, t: l.t },
+        geometry: { type: 'LineString', coordinates: l.c }
+      }))
+    };
+  }
+
   function buildStyle(mode) {
     const isSat = mode === 'satellite';
+    const hasOsm = !!(currentData && (currentData.pistes || []).length > 0);
+    const activePisteFilterId = (activeGpsKind === 'piste' && activeGpsId) ? activeGpsId : '__none__';
+    const activeLiftFilterId = (activeGpsKind === 'lift' && activeGpsId) ? activeGpsId : '__none__';
+
     const demUrl = tileProxyBase
       ? tileProxyBase + '/tiles/dem/{z}/{x}/{y}'
       : 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
@@ -225,15 +262,13 @@
         type: 'raster',
         tiles: [satUrl],
         tileSize: 256,
-        maxzoom: 17,
-        attribution: '© Esri · Terrarium DEM · OSM'
+        maxzoom: 17
       },
       'topo': {
         type: 'raster',
         tiles: [topoUrl],
         tileSize: 256,
-        maxzoom: 16,
-        attribution: '© OpenTopoMap · Terrarium DEM · OSM'
+        maxzoom: 16
       },
       'opensnowmap': {
         type: 'raster',
@@ -241,9 +276,9 @@
         tileSize: 256,
         maxzoom: 17
       },
-      'resort-mask': { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
-      'pistes': { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
-      'lifts': { type: 'geojson', data: { type: 'FeatureCollection', features: [] } }
+      'resort-mask': { type: 'geojson', data: buildOutsideMaskGeoJson(resortBounds) },
+      'pistes': { type: 'geojson', data: buildPistesGeoJson() },
+      'lifts': { type: 'geojson', data: buildLiftsGeoJson() }
     };
 
     const layers = [
@@ -272,7 +307,7 @@
         id: 'opensnow-bg',
         type: 'raster',
         source: 'opensnowmap',
-        paint: { 'raster-opacity': 0.35 }
+        paint: { 'raster-opacity': hasOsm ? 0.18 : 0.72 }
       },
       // Subtle translucent mask dimming terrain outside the ski resort perimeter
       {
@@ -301,12 +336,25 @@
         id: 'pistes-gps-active',
         type: 'line',
         source: 'pistes',
-        filter: ['==', ['get', 'id'], '__none__'],
+        filter: ['==', ['get', 'id'], activePisteFilterId],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
           'line-color': '#3b82f6',
           'line-width': ['interpolate', ['linear'], ['zoom'], 12, 9.5, 15, 13.5],
           'line-opacity': 0.86
+        }
+      },
+      // Selected piste outer glow (below colored track so true difficulty color stays visible)
+      {
+        id: 'pistes-selected',
+        type: 'line',
+        source: 'pistes',
+        filter: ['==', ['get', 'id'], selectedPisteId || '__none__'],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': '#ffffff',
+          'line-width': ['interpolate', ['linear'], ['zoom'], 12, 8.0, 15, 11.5],
+          'line-opacity': 0.92
         }
       },
       // Closed pistes (dashed muted lines)
@@ -323,25 +371,25 @@
           'line-opacity': 0.8
         }
       },
-      // Open pistes dark/white contrast halo so every difficulty pops crisply over snow or rock
+      // Open green/blue/red pistes dark contrast halo
       {
         id: 'pistes-open-casing',
         type: 'line',
         source: 'pistes',
-        filter: ['==', ['get', 'open'], true],
+        filter: ['all', ['==', ['get', 'open'], true], ['!=', ['get', 'd'], 'black']],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': ['match', ['get', 'd'], 'black', '#ffffff', 'rgba(9,9,11,0.78)'],
+          'line-color': 'rgba(9,9,11,0.78)',
           'line-width': ['interpolate', ['linear'], ['zoom'], 12, 4.4, 15, 6.8],
           'line-opacity': 0.92
         }
       },
-      // Open pistes main colored track
+      // Open green/blue/red pistes main colored track
       {
         id: 'pistes-open',
         type: 'line',
         source: 'pistes',
-        filter: ['==', ['get', 'open'], true],
+        filter: ['all', ['==', ['get', 'open'], true], ['!=', ['get', 'd'], 'black']],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
           'line-color': [
@@ -349,23 +397,34 @@
             'green', '#22c55e',
             'blue', '#3b82f6',
             'red', '#ef4444',
-            'black', '#111114',
             '#3b82f6'
           ],
-          'line-width': ['interpolate', ['linear'], ['zoom'], 12, 2.5, 15, 4.2]
+          'line-width': ['interpolate', ['linear'], ['zoom'], 12, 2.6, 15, 4.4]
         }
       },
-      // Selected piste glow
+      // Open black pistes crisp white outline so deep black pops on both snow and dark rock/trees
       {
-        id: 'pistes-selected',
+        id: 'pistes-open-black-casing',
         type: 'line',
         source: 'pistes',
-        filter: ['==', ['get', 'id'], '__none__'],
+        filter: ['all', ['==', ['get', 'open'], true], ['==', ['get', 'd'], 'black']],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': '#ffffff',
-          'line-width': ['interpolate', ['linear'], ['zoom'], 12, 6.5, 15, 9.5],
-          'line-opacity': 0.9
+          'line-color': 'rgba(255,255,255,0.95)',
+          'line-width': ['interpolate', ['linear'], ['zoom'], 12, 5.4, 15, 7.8],
+          'line-opacity': 0.96
+        }
+      },
+      // Open black pistes bold pure-black core
+      {
+        id: 'pistes-open-black',
+        type: 'line',
+        source: 'pistes',
+        filter: ['all', ['==', ['get', 'open'], true], ['==', ['get', 'd'], 'black']],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': '#09090b',
+          'line-width': ['interpolate', ['linear'], ['zoom'], 12, 3.4, 15, 5.4]
         }
       },
       // Wide invisible hit target for easy finger tapping on pistes
@@ -380,7 +439,7 @@
         id: 'lifts-gps-active',
         type: 'line',
         source: 'lifts',
-        filter: ['==', ['get', 'id'], '__none__'],
+        filter: ['==', ['get', 'id'], activeLiftFilterId],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
           'line-color': '#3b82f6',
@@ -409,11 +468,10 @@
       }
     ];
 
-    return {
+    const style = {
       version: 8,
       sources,
       layers,
-      terrain: { source: 'terrarium-dem', exaggeration: 1.42 },
       sky: {
         'sky-color': isSat ? '#1c2430' : '#cfd8e3',
         'horizon-color': isSat ? '#334155' : '#e2e8f0',
@@ -421,6 +479,10 @@
         'sky-horizon-blend': 0.55
       }
     };
+    if (is3DMode) {
+      style.terrain = { source: 'terrarium-dem', exaggeration: 1.42 };
+    }
+    return style;
   }
 
   function applyGeoJsonData() {
@@ -434,34 +496,8 @@
       mSrc.setData(buildOutsideMaskGeoJson(resortBounds));
     }
 
-    const filteredPistes = (currentData.pistes || []).filter(p => {
-      if (activeGpsKind === 'piste' && activeGpsId && p.id === activeGpsId) return true;
-      if (openFilter === 'open') return p.open === true;
-      if (openFilter === 'closed') return p.open === false;
-      return true;
-    });
-
-    pSrc.setData({
-      type: 'FeatureCollection',
-      features: filteredPistes.map(p => ({
-        type: 'Feature',
-        properties: { id: p.id, n: p.n, d: p.d, l: p.l, open: !!p.open },
-        geometry: { type: 'LineString', coordinates: p.c }
-      }))
-    });
-
-    const visibleLifts = showLifts
-      ? (currentData.lifts || [])
-      : (currentData.lifts || []).filter(l => activeGpsKind === 'lift' && activeGpsId && l.id === activeGpsId);
-
-    lSrc.setData({
-      type: 'FeatureCollection',
-      features: visibleLifts.map(l => ({
-        type: 'Feature',
-        properties: { id: l.id, n: l.n, t: l.t },
-        geometry: { type: 'LineString', coordinates: l.c }
-      }))
-    });
+    pSrc.setData(buildPistesGeoJson());
+    lSrc.setData(buildLiftsGeoJson());
 
     if (map.getLayer('pistes-selected')) {
       map.setFilter('pistes-selected', ['==', ['get', 'id'], selectedPisteId || '__none__']);
@@ -571,7 +607,7 @@
       map.easeTo({
         center: [b.cx, b.cy],
         zoom: fitZoom,
-        pitch: 58,
+        pitch: is3DMode ? 58 : 0,
         bearing: -20,
         duration: animate ? 550 : 0
       });
@@ -651,6 +687,7 @@
     activeGpsKind = null;
     activeGpsId = null;
     isDarkTheme = currentData.isDark !== false;
+    is3DMode = currentData.is3D !== false;
     openFilter = currentData.openFilter || 'all';
     showLifts = currentData.showLifts !== false;
     visiblePois = new Set(currentData.visiblePois || ['wc','cafe','rental','school','parking','medical']);
@@ -669,7 +706,7 @@
         style: buildStyle(currentMode),
         center: [b.cx, b.cy],
         zoom: 13.2,
-        pitch: 58,
+        pitch: is3DMode ? 58 : 0,
         bearing: -20,
         maxPitch: 74,
         minZoom: 9.5,
@@ -680,7 +717,7 @@
           [b.maxX + initPadLon, b.maxY + initPadLat]
         ],
         antialias: true,
-        attributionControl: { compact: true }
+        attributionControl: false
       });
 
       const finishInitialLoad = () => {
@@ -730,7 +767,7 @@
     map.easeTo({
       center: mid,
       zoom: Math.max(map.getZoom(), Math.max(computedFitZoom + 0.8, 14.3)),
-      pitch: 60,
+      pitch: is3DMode ? 60 : 0,
       duration: 500
     });
   };
@@ -743,7 +780,7 @@
       map.easeTo({
         center: [lon, lat],
         zoom: Math.max(map.getZoom(), Math.max(computedFitZoom + 1.0, 14.8)),
-        pitch: 56,
+        pitch: is3DMode ? 56 : 0,
         duration: 500
       });
     }
@@ -785,50 +822,44 @@
     }
   };
 
-  window.reloadTiles = function() {
+  function reloadStylePreservingOverlays() {
     if (!map) return;
     const center = map.getCenter();
     const zoom = map.getZoom();
     const pitch = map.getPitch();
     const bearing = map.getBearing();
-    map.setStyle(buildStyle(currentMode));
+    // diff: false ensures raster tiles refresh from newly cached offline files AND
+    // reliably fires style.load while pistes/lifts/mask are already embedded in buildStyle().
+    map.setStyle(buildStyle(currentMode), { diff: false });
     map.once('style.load', () => {
       map.jumpTo({ center, zoom, pitch, bearing });
       applyGeoJsonData();
       renderUserMarker();
     });
+  }
+
+  window.reloadTiles = function() {
+    reloadStylePreservingOverlays();
   };
 
   window.setMapStyleMode = function(mode) {
     if (!map || mode === currentMode) return;
     currentMode = mode;
-    const center = map.getCenter();
-    const zoom = map.getZoom();
-    const pitch = map.getPitch();
-    const bearing = map.getBearing();
-    map.setStyle(buildStyle(currentMode));
-    map.once('style.load', () => {
-      map.jumpTo({ center, zoom, pitch, bearing });
-      applyGeoJsonData();
-      renderUserMarker();
-    });
+    reloadStylePreservingOverlays();
   };
 
-  window.stepZoom = function(delta) {
+  window.set3DMode = function(enabled) {
     if (!map) return;
-    const target = Math.max(map.getMinZoom(), Math.min(map.getMaxZoom(), map.getZoom() + delta));
-    map.easeTo({ zoom: target, duration: 240 });
-  };
-
-  window.rotateBy = function(deg) {
-    if (!map) return;
-    map.easeTo({ bearing: map.getBearing() + deg, duration: 380 });
+    is3DMode = !!enabled;
+    try {
+      map.setTerrain(is3DMode ? { source: 'terrarium-dem', exaggeration: 1.42 } : null);
+    } catch (_) {}
+    map.easeTo({ pitch: is3DMode ? 58 : 0, duration: 420 });
   };
 
   window.toggleTilt = function() {
     if (!map) return;
-    const targetPitch = map.getPitch() > 25 ? 0 : 60;
-    map.easeTo({ pitch: targetPitch, duration: 420 });
+    window.set3DMode(!(map.getPitch() > 25));
   };
 
   window.resetCamera = function() {

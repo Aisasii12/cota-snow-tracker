@@ -32,7 +32,8 @@ class ResortCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.cota;
     final roadWarn = resort.worstRoadStatus != 'open';
-    final isClosed = resort.status.toLowerCase() == 'cerrada';
+    final statusLower = resort.status.toLowerCase();
+    final isOpen = statusLower != 'cerrada' && statusLower != 'closed';
 
     return Material(
       color: p.surface,
@@ -87,25 +88,6 @@ class ResortCard extends StatelessWidget {
                               ),
                             ),
                           ),
-                        ] else if (isClosed) ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                            decoration: BoxDecoration(
-                              color: p.surface2,
-                              borderRadius: BorderRadius.circular(999),
-                              border: Border.all(color: p.border),
-                            ),
-                            child: Text(
-                              'CERRADA',
-                              style: monoStyle(
-                                context,
-                                size: 8,
-                                weight: FontWeight.w600,
-                                color: p.textMuted,
-                              ),
-                            ),
-                          ),
                         ],
                       ],
                     ),
@@ -119,9 +101,48 @@ class ResortCard extends StatelessWidget {
                     const SizedBox(height: 6),
                     Wrap(
                       spacing: 8,
-                      runSpacing: 3,
+                      runSpacing: 4,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: isOpen
+                                ? const Color(0xFF22C55E).withValues(alpha: p.isDark ? 0.16 : 0.12)
+                                : p.surface2,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: isOpen
+                                  ? const Color(0xFF22C55E).withValues(alpha: 0.55)
+                                  : p.borderStrong,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 5.5,
+                                height: 5.5,
+                                decoration: BoxDecoration(
+                                  color: isOpen ? const Color(0xFF22C55E) : const Color(0xFFEF4444),
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                isOpen ? 'ABIERTA' : 'CERRADA',
+                                style: monoStyle(
+                                  context,
+                                  size: 8.5,
+                                  weight: FontWeight.w700,
+                                  color: isOpen
+                                      ? (p.isDark ? const Color(0xFF4ADE80) : const Color(0xFF15803D))
+                                      : p.textMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                         _metric(
                           context,
                           '${resort.snowDepthMax} cm',
@@ -137,7 +158,6 @@ class ResortCard extends StatelessWidget {
                           context,
                           '${resort.pistesOpen}/${resort.pistesTotal} pistas',
                         ),
-                        _metric(context, '${resort.temp.current}°C'),
                         if (roadWarn)
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),

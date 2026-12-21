@@ -88,6 +88,11 @@ void main() {
     expect(html, contains('pistes-gps-active'));
     expect(html, contains('lifts-gps-active'));
     expect(html, contains('tileProxyBase'));
+    expect(html, contains('pistes-open-black'));
+    expect(html, contains('pistes-open-black-casing'));
+    expect(html, contains('window.set3DMode'));
+    expect(html, contains('attributionControl: false'));
+    expect(html, contains('reloadStylePreservingOverlays'));
   });
 
   test('GpsTrackMatcher computes exact segment distance, lift priority, crossing hysteresis, and Nordic fallback', () async {
@@ -370,6 +375,8 @@ void main() {
     expect(find.text('Todas'), findsOneWidget);
     expect(find.text('Baqueira Beret'), findsOneWidget);
     expect(find.byType(ResortLogo), findsWidgets);
+    expect(find.text('ABIERTA'), findsWidgets);
+    expect(find.textContaining('°C'), findsNothing);
     expect(find.textContaining('Densidad'), findsNothing);
 
     await tester.tap(find.text('Todas'));
@@ -509,11 +516,14 @@ void main() {
     await tester.tap(find.text('Cima'));
     await tester.pump(const Duration(milliseconds: 180));
     expect(find.textContaining('Riesgo cierre remontes'), findsOneWidget);
+    expect(find.text('PREVISIÓN POR HORAS'), findsOneWidget);
+    expect(find.textContaining('ISO'), findsNothing);
+    expect(find.text('Muy baja'), findsWidgets);
     await tester.ensureVisible(find.text('Ahora'));
     await tester.pump(const Duration(milliseconds: 120));
     await tester.tap(find.text('Ahora'));
     await tester.pump(const Duration(milliseconds: 150));
-    expect(find.textContaining('rachas 78 km/h'), findsOneWidget);
+    expect(find.textContaining('Rachas de 78 km/h'), findsOneWidget);
     await tester.ensureVisible(find.text('Base'));
     await tester.pump(const Duration(milliseconds: 120));
     await tester.tap(find.text('Base'));
@@ -576,6 +586,12 @@ void main() {
       ),
     );
     await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('3D'), findsOneWidget);
+    expect(find.byIcon(Icons.my_location_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.add_rounded), findsNothing);
+    expect(find.byIcon(Icons.remove_rounded), findsNothing);
+    expect(find.byIcon(Icons.rotate_right_rounded), findsNothing);
+    expect(find.byIcon(Icons.center_focus_strong_rounded), findsNothing);
     expect(find.textContaining('Baños'), findsOneWidget);
     expect(find.textContaining('Cafeterías'), findsOneWidget);
     expect(find.textContaining('Alquiler'), findsOneWidget);
