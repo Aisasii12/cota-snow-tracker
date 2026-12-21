@@ -9,11 +9,14 @@ import 'package:cota_snow/screens/peninsula_map_screen.dart';
 import 'package:cota_snow/screens/resort_detail_screen.dart';
 import 'package:cota_snow/screens/settings_screen.dart';
 import 'package:cota_snow/services/app_controller.dart';
+import 'package:cota_snow/services/gps_track_matcher.dart';
 import 'package:cota_snow/services/infonieve_service.dart';
 import 'package:cota_snow/services/offline_map_cache_service.dart';
 import 'package:cota_snow/services/osm_map_service.dart';
 import 'package:cota_snow/services/update_service.dart';
+import 'package:cota_snow/services/weather_service.dart';
 import 'package:cota_snow/theme/app_theme.dart';
+import 'package:cota_snow/widgets/elevation_weather_card.dart';
 import 'package:cota_snow/widgets/history_chart.dart';
 import 'package:cota_snow/widgets/interactive_webcam.dart';
 import 'package:cota_snow/widgets/resort_logo.dart';
@@ -74,14 +77,221 @@ void main() {
     expect(osm.lifts.length, greaterThan(5));
   });
 
-  test('Interactive 3D map bounds camera strictly to resort and supports GPS + offline proxy', () async {
+  test('Interactive 3D map bounds camera strictly to resort and supports GPS + active highlight + offline proxy', () async {
     final html = await rootBundle.loadString('assets/map3d/map3d.html');
     expect(html, contains('renderWorldCopies: false'));
     expect(html, contains('setMaxBounds('));
     expect(html, contains('setMinZoom('));
     expect(html, contains('resort-outside-mask'));
     expect(html, contains('window.setUserLocation'));
+    expect(html, contains('window.setActiveGpsFeature'));
+    expect(html, contains('pistes-gps-active'));
+    expect(html, contains('lifts-gps-active'));
     expect(html, contains('tileProxyBase'));
+  });
+
+  test('GpsTrackMatcher computes exact segment distance, lift priority, crossing hysteresis, and Nordic fallback', () async {
+    final baqueira = parsedResorts.firstWhere((r) => r.id == 'baqueira-beret');
+    final baseLat = baqueira.lat;
+    final baseLon = baqueira.lon;
+
+    // 1. Exact point-to-segment distance mid-segment (2 km long straight piste, endpoints ~1 km away)
+    final longPiste = OsmPiste(
+      id: 'p-long',
+      name: 'Cara Nord',
+      difficulty: 'red',
+      lengthKm: 2.0,
+      coords: [
+        [baseLon - 0.012, baseLat],
+        [baseLon + 0.012, baseLat],
+      ],
+      open: true,
+    );
+    // Point 18 m north of the exact midpoint (~1000 m from each vertex!)
+    final midOffsetLat = baseLat + (18.0 / 111320.0);
+    final segDist = GpsTrackMatcher.pointToPolylineDistanceM(midOffsetLat, baseLon, longPiste.coords);
+    expect(segDist, closeTo(18.0, 2.0));
+
+    // 2. Crossing hysteresis prevents flickering between two intersecting pistes
+    final crossPiste = OsmPiste(
+      id: 'p-cross',
+      name: 'Mirador',
+      difficulty: 'blue',
+      lengthKm: 1.4,
+      coords: [
+        [baseLon, baseLat - 0.008],
+        [baseLon, baseLat + 0.008],
+      ],
+      open: true,
+    );
+    final synthData = OsmResortMapData(
+      pistes: [longPiste, crossPiste],
+      lifts: [
+        OsmLift(
+          id: 'l-1',
+          name: 'Pla de Baqueira',
+          type: 'chair',
+          coords: [
+            [baseLon - 0.010, baseLat + (24.0 / 111320.0)],
+            [baseLon + 0.010, baseLat + (24.0 / 111320.0)],
+          ],
+        ),
+      ],
+      pois: const [],
+    );
+
+    final firstMatch = GpsTrackMatcher.match(
+      lat: midOffsetLat,
+      lon: baseLon + 0.002,
+      resort: baqueira,
+      osmData: synthData,
+      altitudeDeltaM: -4.0,
+    );
+    expect(firstMatch.kind, GpsMatchKind.piste);
+    expect(firstMatch.piste?.id, 'p-long');
+    expect(firstMatch.activeFeatureKind, 'piste');
+    expect(firstMatch.activeFeatureId, 'p-long');
+
+    // Near intersection: 28 m from p-long and 18 m from p-cross -> diff is 10 m < 18 m hysteresis -> stays p-long
+    final nearCrossMatch = GpsTrackMatcher.match(
+      lat: baseLat + (28.0 / 111320.0),
+      lon: baseLon + (18.0 / (111320.0 * 0.73)),
+      resort: baqueira,
+      osmData: synthData,
+      previousMatch: firstMatch,
+      altitudeDeltaM: -4.0,
+    );
+    expect(nearCrossMatch.kind, GpsMatchKind.piste);
+    expect(nearCrossMatch.piste?.id, 'p-long');
+
+    // Clearly on p-cross (60 m from p-long, 4 m from p-cross) -> transitions cleanly to p-cross
+    final transitionedMatch = GpsTrackMatcher.match(
+      lat: baseLat + (60.0 / 111320.0),
+      lon: baseLon + (4.0 / (111320.0 * 0.73)),
+      resort: baqueira,
+      osmData: synthData,
+      previousMatch: firstMatch,
+      altitudeDeltaM: -4.0,
+    );
+    expect(transitionedMatch.kind, GpsMatchKind.piste);
+    expect(transitionedMatch.piste?.id, 'p-cross');
+
+    // 3. Ski lift priority when climbing along the lift line
+    final liftMatch = GpsTrackMatcher.match(
+      lat: baseLat + (22.0 / 111320.0),
+      lon: baseLon + 0.002,
+      resort: baqueira,
+      osmData: synthData,
+      altitudeDeltaM: 5.0, // climbing!
+    );
+    expect(liftMatch.kind, GpsMatchKind.lift);
+    expect(liftMatch.lift?.id, 'l-1');
+    expect(liftMatch.activeFeatureKind, 'lift');
+    expect(GpsTrackMatcher.formatLiftName(liftMatch.lift!), 'Telesilla Pla de Baqueira');
+
+    // 4. Clean fallback for all 5 Nordic resorts without OSM vector tracks
+    const vectorlessIds = [
+      'llanos-del-hospital',
+      'llessui-lles',
+      'guils-fontanera',
+      'puerto-la-ragua',
+      'pineta',
+    ];
+    for (final id in vectorlessIds) {
+      final nordic = parsedResorts.firstWhere((r) => r.id == id);
+      final nordicOsm = await OsmMapService.loadForResort(nordic);
+      final inside = GpsTrackMatcher.match(
+        lat: nordic.lat,
+        lon: nordic.lon,
+        resort: nordic,
+        osmData: nordicOsm,
+      );
+      expect(inside.hasVectorTracks, isFalse, reason: '$id has no OSM vector pistes');
+      expect(inside.kind, GpsMatchKind.resortArea);
+
+      final farOutside = GpsTrackMatcher.match(
+        lat: 40.4168,
+        lon: -3.7038,
+        resort: nordic,
+        osmData: nordicOsm,
+      );
+      expect(farOutside.kind, GpsMatchKind.outside);
+    }
+  });
+
+  test('3-elevation weather lapse-rate estimates and Open-Meteo 3-band parser work accurately', () {
+    final baqueira = parsedResorts.firstWhere((r) => r.id == 'baqueira-beret');
+    baqueira.elevationWeather = {};
+
+    final baseEst = baqueira.elevationBandOrEstimate('base');
+    final midEst = baqueira.elevationBandOrEstimate('mid');
+    final summitEst = baqueira.elevationBandOrEstimate('summit');
+    expect(baseEst.elevationM, baqueira.elevationMin);
+    expect(midEst.elevationM, baqueira.elevationMid);
+    expect(summitEst.elevationM, baqueira.elevationMax);
+    expect(baseEst.tempC, greaterThanOrEqualTo(midEst.tempC));
+    expect(midEst.tempC, greaterThanOrEqualTo(summitEst.tempC));
+    expect(summitEst.windKmh, greaterThanOrEqualTo(baseEst.windKmh));
+
+    // Realistic batched 3-elevation Open-Meteo JSON response
+    List<String> mkTimes() => List.generate(
+          36,
+          (i) => i < 24
+              ? '2026-12-21T${i.toString().padLeft(2, '0')}:00'
+              : '2026-12-22T${(i - 24).toString().padLeft(2, '0')}:00',
+        );
+    Map<String, dynamic> mkEntry({
+      required double temp,
+      required double wind,
+      required double gusts,
+      required int cloud,
+      required double visM,
+      required double uv,
+      required double freezeM,
+      required int code,
+    }) =>
+        {
+          'current': {
+            'time': '2026-12-21T10:15',
+            'temperature_2m': temp,
+            'apparent_temperature': temp - 4,
+            'wind_speed_10m': wind,
+            'wind_gusts_10m': gusts,
+            'cloud_cover': cloud,
+            'weather_code': code,
+            'snowfall': 0.6,
+          },
+          'hourly': {
+            'time': mkTimes(),
+            'temperature_2m': List.filled(36, temp),
+            'apparent_temperature': List.filled(36, temp - 4),
+            'snowfall': List.filled(36, 0.5),
+            'wind_speed_10m': List.filled(36, wind),
+            'wind_gusts_10m': List.filled(36, gusts),
+            'cloud_cover': List.filled(36, cloud),
+            'visibility': List.filled(36, visM),
+            'uv_index': List.filled(36, uv),
+            'weather_code': List.filled(36, code),
+            'freezing_level_height': List.filled(36, freezeM),
+          },
+        };
+
+    final payload = [
+      mkEntry(temp: 1.0, wind: 14, gusts: 24, cloud: 30, visM: 18000, uv: 3.2, freezeM: 1850, code: 1),
+      mkEntry(temp: -3.0, wind: 26, gusts: 48, cloud: 90, visM: 600, uv: 2.1, freezeM: 1850, code: 45),
+      mkEntry(temp: -7.0, wind: 48, gusts: 74, cloud: 95, visM: 1200, uv: 6.4, freezeM: 1850, code: 73),
+    ];
+
+    final parsed = WeatherService.parseElevationWeatherPayload(payload, baqueira);
+    expect(parsed.keys, containsAll(['base', 'mid', 'summit']));
+    expect(parsed['base']!.hourly.length, 24);
+    expect(parsed['base']!.hourly.first.hour, 10); // aligned to current 10:15 Madrid hour
+    expect(parsed['mid']!.visibilityLabel, 'Niebla densa');
+    expect(parsed['mid']!.hasFogWarning, isTrue);
+    expect(parsed['mid']!.windRiskLevel, 'moderate');
+    expect(parsed['summit']!.windRiskLevel, 'high');
+    expect(parsed['summit']!.uvRiskLabel, 'Alto');
+    expect(parsed['summit']!.snowlineM, 1600); // 1850 - 250 = 1600
   });
 
   test('OfflineMapCacheService builds compact bounded tile plans for resorts', () async {
@@ -134,7 +344,7 @@ void main() {
     expect(txt, contains('Previsión:'));
   });
 
-  testWidgets('HomeScreen, DetailScreen, PeninsulaMap, Settings, SkiMap3D and ShareReportSheet render with zero overflows on 360dp phone',
+  testWidgets('HomeScreen, DetailScreen, ElevationWeatherCard, PeninsulaMap, Settings, SkiMap3D and ShareReportSheet render with zero overflows on 360dp phone',
       (tester) async {
     tester.view.physicalSize = const Size(360, 740);
     tester.view.devicePixelRatio = 1.0;
@@ -170,6 +380,107 @@ void main() {
     final baqueira = controller.resortById('baqueira-beret')!;
     baqueira.isSnowingNow = true;
     baqueira.currentSnowRateCmH = 2.4;
+    baqueira.elevationWeather = {
+      'base': ElevationBandWeather(
+        band: 'base',
+        label: 'Base',
+        elevationM: baqueira.elevationMin,
+        tempC: 0,
+        feelsLikeC: -4,
+        windKmh: 16,
+        windGustsKmh: 28,
+        cloudCoverPct: 55,
+        visibilityKm: 9.5,
+        uvIndex: 3.4,
+        snowlineM: 1450,
+        freezingLevelM: 1700,
+        weatherCode: 2,
+        isLive: true,
+        hourly: List.generate(
+          12,
+          (i) => HourlyElevationPoint(
+            timeIso: '2026-12-21T${(10 + i).toString().padLeft(2, '0')}:00',
+            hour: (10 + i) % 24,
+            tempC: 0 - (i ~/ 4),
+            feelsLikeC: -4 - (i ~/ 4),
+            snowfallCm: i % 3 == 0 ? 0.6 : 0.0,
+            windKmh: 16 + i,
+            windGustsKmh: 28 + i * 2,
+            cloudCoverPct: 55,
+            visibilityKm: 9.5,
+            uvIndex: i < 6 ? 3.5 : 0.0,
+            weatherCode: 2,
+            freezingLevelM: 1700,
+          ),
+        ),
+      ),
+      'mid': ElevationBandWeather(
+        band: 'mid',
+        label: 'Media',
+        elevationM: baqueira.elevationMid,
+        tempC: -4,
+        feelsLikeC: -9,
+        windKmh: 28,
+        windGustsKmh: 50,
+        cloudCoverPct: 90,
+        visibilityKm: 1.4,
+        uvIndex: 2.2,
+        snowlineM: 1450,
+        freezingLevelM: 1700,
+        weatherCode: 45,
+        isLive: true,
+        hourly: List.generate(
+          12,
+          (i) => HourlyElevationPoint(
+            timeIso: '2026-12-21T${(10 + i).toString().padLeft(2, '0')}:00',
+            hour: (10 + i) % 24,
+            tempC: -4 - (i ~/ 4),
+            feelsLikeC: -9 - (i ~/ 4),
+            snowfallCm: 1.2,
+            windKmh: 28,
+            windGustsKmh: 50,
+            cloudCoverPct: 90,
+            visibilityKm: 1.4,
+            uvIndex: i < 5 ? 2.2 : 0.0,
+            weatherCode: 45,
+            freezingLevelM: 1700,
+          ),
+        ),
+      ),
+      'summit': ElevationBandWeather(
+        band: 'summit',
+        label: 'Cima',
+        elevationM: baqueira.elevationMax,
+        tempC: -8,
+        feelsLikeC: -17,
+        windKmh: 52,
+        windGustsKmh: 78,
+        cloudCoverPct: 95,
+        visibilityKm: 0.6,
+        uvIndex: 6.2,
+        snowlineM: 1450,
+        freezingLevelM: 1700,
+        weatherCode: 75,
+        isLive: true,
+        hourly: List.generate(
+          12,
+          (i) => HourlyElevationPoint(
+            timeIso: '2026-12-21T${(10 + i).toString().padLeft(2, '0')}:00',
+            hour: (10 + i) % 24,
+            tempC: -8,
+            feelsLikeC: -17,
+            snowfallCm: 2.5,
+            windKmh: 52,
+            windGustsKmh: 78,
+            cloudCoverPct: 95,
+            visibilityKm: 0.6,
+            uvIndex: i < 5 ? 6.2 : 0.0,
+            weatherCode: 75,
+            freezingLevelM: 1700,
+          ),
+        ),
+      ),
+    };
 
     await tester.pumpWidget(
       MaterialApp(
@@ -186,9 +497,28 @@ void main() {
       ),
     );
     await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byType(ElevationWeatherCard), findsOneWidget);
+    expect(find.text('Base'), findsOneWidget);
+    expect(find.text('Media'), findsOneWidget);
+    expect(find.text('Cima'), findsOneWidget);
     expect(find.text('ESPESOR NIEVE'), findsOneWidget);
     expect(find.text('PREVISIÓN 7 DÍAS'), findsWidgets);
     expect(find.text('Ver en webcam'), findsOneWidget);
+
+    // Switch elevation bands and tap an hourly forecast slot on 360dp @ 1.2x scale
+    await tester.tap(find.text('Cima'));
+    await tester.pump(const Duration(milliseconds: 180));
+    expect(find.textContaining('Riesgo cierre remontes'), findsOneWidget);
+    await tester.ensureVisible(find.text('Ahora'));
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.tap(find.text('Ahora'));
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(find.textContaining('rachas 78 km/h'), findsOneWidget);
+    await tester.ensureVisible(find.text('Base'));
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.tap(find.text('Base'));
+    await tester.pump(const Duration(milliseconds: 180));
+    expect(tester.takeException(), isNull);
 
     // Scroll down through entire detail screen
     for (int i = 0; i < 6; i++) {

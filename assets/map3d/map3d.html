@@ -77,6 +77,8 @@
   let tileProxyBase = null;
   let userMarker = null;
   let lastUserGps = null;
+  let activeGpsKind = null; // 'piste' | 'lift' | null
+  let activeGpsId = null;
 
   const POI_CODE = { wc: 'WC', cafe: 'CF', rental: 'AL', school: 'ES', parking: 'P', medical: '+' };
 
@@ -294,6 +296,19 @@
           'line-dasharray': [4, 3]
         }
       },
+      // Live GPS active piste outer blue glow (independent from manual tap selection)
+      {
+        id: 'pistes-gps-active',
+        type: 'line',
+        source: 'pistes',
+        filter: ['==', ['get', 'id'], '__none__'],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': '#3b82f6',
+          'line-width': ['interpolate', ['linear'], ['zoom'], 12, 9.5, 15, 13.5],
+          'line-opacity': 0.86
+        }
+      },
       // Closed pistes (dashed muted lines)
       {
         id: 'pistes-closed',
@@ -360,6 +375,19 @@
         source: 'pistes',
         paint: { 'line-color': 'rgba(0,0,0,0)', 'line-width': 20 }
       },
+      // Live GPS active ski lift outer blue glow
+      {
+        id: 'lifts-gps-active',
+        type: 'line',
+        source: 'lifts',
+        filter: ['==', ['get', 'id'], '__none__'],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': '#3b82f6',
+          'line-width': ['interpolate', ['linear'], ['zoom'], 12, 7.5, 15, 10.5],
+          'line-opacity': 0.88
+        }
+      },
       // Ski lifts
       {
         id: 'lifts-casing',
@@ -407,6 +435,7 @@
     }
 
     const filteredPistes = (currentData.pistes || []).filter(p => {
+      if (activeGpsKind === 'piste' && activeGpsId && p.id === activeGpsId) return true;
       if (openFilter === 'open') return p.open === true;
       if (openFilter === 'closed') return p.open === false;
       return true;
@@ -421,24 +450,41 @@
       }))
     });
 
+    const visibleLifts = showLifts
+      ? (currentData.lifts || [])
+      : (currentData.lifts || []).filter(l => activeGpsKind === 'lift' && activeGpsId && l.id === activeGpsId);
+
     lSrc.setData({
       type: 'FeatureCollection',
-      features: showLifts ? (currentData.lifts || []).map(l => ({
+      features: visibleLifts.map(l => ({
         type: 'Feature',
         properties: { id: l.id, n: l.n, t: l.t },
         geometry: { type: 'LineString', coordinates: l.c }
-      })) : []
+      }))
     });
 
     if (map.getLayer('pistes-selected')) {
       map.setFilter('pistes-selected', ['==', ['get', 'id'], selectedPisteId || '__none__']);
     }
+    applyActiveGpsFilters();
     if (map.getLayer('opensnow-bg')) {
       const hasOsm = (currentData.pistes || []).length > 0;
       map.setPaintProperty('opensnow-bg', 'raster-opacity', hasOsm ? 0.18 : 0.72);
     }
 
     rebuildPoiMarkers();
+  }
+
+  function applyActiveGpsFilters() {
+    if (!map) return;
+    if (map.getLayer('pistes-gps-active')) {
+      const pid = (activeGpsKind === 'piste' && activeGpsId) ? activeGpsId : '__none__';
+      map.setFilter('pistes-gps-active', ['==', ['get', 'id'], pid]);
+    }
+    if (map.getLayer('lifts-gps-active')) {
+      const lid = (activeGpsKind === 'lift' && activeGpsId) ? activeGpsId : '__none__';
+      map.setFilter('lifts-gps-active', ['==', ['get', 'id'], lid]);
+    }
   }
 
   function rebuildPoiMarkers() {
@@ -602,6 +648,8 @@
 
   window.initResort3D = function(jsonStr) {
     currentData = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr;
+    activeGpsKind = null;
+    activeGpsId = null;
     isDarkTheme = currentData.isDark !== false;
     openFilter = currentData.openFilter || 'all';
     showLifts = currentData.showLifts !== false;
@@ -701,8 +749,36 @@
     }
   };
 
+  window.setActiveGpsFeature = function(kind, id) {
+    const nextKind = (kind === 'piste' || kind === 'lift') ? kind : null;
+    const nextId = nextKind && id ? String(id) : null;
+    if (nextKind === activeGpsKind && nextId === activeGpsId) return;
+    const prevKind = activeGpsKind;
+    activeGpsKind = nextKind;
+    activeGpsId = nextId;
+    const needsSourceRefresh =
+      ((nextKind === 'piste' || prevKind === 'piste') && openFilter !== 'all') ||
+      ((nextKind === 'lift' || prevKind === 'lift') && !showLifts);
+    if (map && currentData && needsSourceRefresh) {
+      applyGeoJsonData();
+    } else {
+      applyActiveGpsFilters();
+    }
+  };
+
   window.clearUserLocation = function() {
+    const prevKind = activeGpsKind;
     lastUserGps = null;
+    activeGpsKind = null;
+    activeGpsId = null;
+    const needsSourceRefresh =
+      (prevKind === 'piste' && openFilter !== 'all') ||
+      (prevKind === 'lift' && !showLifts);
+    if (map && currentData && needsSourceRefresh) {
+      applyGeoJsonData();
+    } else {
+      applyActiveGpsFilters();
+    }
     if (userMarker) {
       userMarker.remove();
       userMarker = null;

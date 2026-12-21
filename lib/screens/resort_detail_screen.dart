@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/resort.dart';
 import '../services/app_controller.dart';
 import '../theme/app_theme.dart';
+import '../widgets/elevation_weather_card.dart';
 import '../widgets/history_chart.dart';
 import '../widgets/interactive_webcam.dart';
 import '../widgets/resort_logo.dart';
@@ -288,79 +289,10 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                   ),
                   const SizedBox(height: 12),
                 ],
-                // Responsive Temperature Hero Card (never overflows on 360dp screens)
-                Container(
-                  padding: const EdgeInsets.all(15),
-                  decoration: BoxDecoration(
-                    color: p.surface,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: p.border),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Text(
-                            '${resort.temp.current}°',
-                            style: monoStyle(context, size: 40, weight: FontWeight.w500),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Actual · cota ${resort.elevationMid} m',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 12, color: p.textSecondary),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  'Sensación ${resort.temp.feelsLike}°',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 11.5, color: p.textMuted),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              Text(
-                                'Máx ${resort.temp.max}°',
-                                style: monoStyle(context, size: 12.5, weight: FontWeight.w700),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                'Mín ${resort.temp.min}°',
-                                style: monoStyle(context, size: 12.5, color: p.textSecondary),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      Divider(height: 1, color: p.border),
-                      const SizedBox(height: 9),
-                      Wrap(
-                        spacing: 14,
-                        runSpacing: 4,
-                        children: [
-                          _tempChip(context, Icons.air_rounded, 'Viento ${resort.temp.windKmh} km/h'),
-                          _tempChip(
-                            context,
-                            Icons.height_rounded,
-                            'Cota nieve ${resort.temp.snowline} m',
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
+                // Interactive 3-elevation (Base / Media / Cima) + hourly weather card
+                ElevationWeatherCard(
+                  resort: resort,
+                  onTapHaptic: widget.controller.triggerTapFeedback,
                 ),
                 const SizedBox(height: 10),
                 Row(
@@ -738,18 +670,6 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
           ),
         );
       },
-    );
-  }
-
-  Widget _tempChip(BuildContext context, IconData icon, String label) {
-    final p = context.cota;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 13, color: p.textMuted),
-        const SizedBox(width: 5),
-        Text(label, style: monoStyle(context, size: 10.5, color: p.textSecondary)),
-      ],
     );
   }
 
