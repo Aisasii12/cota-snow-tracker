@@ -1,9 +1,13 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import '../models/resort.dart';
+import '../services/native_bridge.dart';
+import '../services/offline_map_cache_service.dart';
 import '../services/osm_map_service.dart';
 import '../theme/app_theme.dart';
 
@@ -27,6 +31,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
   WebViewController? _webCtrl;
   bool _webReady = false;
   OsmResortMapData? _osmData;
+  String? _tileProxyBase;
 
   String _mapMode = 'satellite'; // 'satellite' | 'topo'
   String _openFilter = 'all'; // 'all' | 'open' | 'closed'
@@ -36,12 +41,39 @@ class _SkiMap3DState extends State<SkiMap3D> {
   OsmPiste? _selectedPiste;
   OsmPoi? _selectedPoi;
 
+  // Live GPS state
+  bool _gpsEnabled = false;
+  GpsPosition? _userPos;
+  String? _gpsError;
+  bool _recenterNextFix = false;
+  StreamSubscription<GpsPosition>? _gpsSub;
+  StreamSubscription<String>? _gpsErrSub;
+
+  // Offline tile cache state
+  ResortOfflineCacheInfo? _offlineInfo;
+  OfflineDownloadPlan? _offlinePlan;
+  bool _isDownloadingOffline = false;
+  bool _cancelOfflineDownload = false;
+  int _offlineDone = 0;
+  int _offlineTotal = 0;
+
   bool get _webViewSupported => WebViewPlatform.instance != null;
 
   @override
   void initState() {
     super.initState();
     _initMapData();
+  }
+
+  @override
+  void dispose() {
+    _cancelOfflineDownload = true;
+    _gpsSub?.cancel();
+    _gpsErrSub?.cancel();
+    if (_gpsEnabled) {
+      NativeBridge.stopLocationUpdates();
+    }
+    super.dispose();
   }
 
   @override
@@ -58,6 +90,9 @@ class _SkiMap3DState extends State<SkiMap3D> {
     await _loadOsmForResort();
     if (!_webViewSupported || !mounted) return;
 
+    _tileProxyBase = await OfflineMapCacheService.instance.ensureProxyUrl();
+    if (!mounted) return;
+
     final ctrl = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(const Color(0xFF09090B))
@@ -70,6 +105,9 @@ class _SkiMap3DState extends State<SkiMap3D> {
           onPageFinished: (_) {
             _webReady = true;
             _pushResortToWebView();
+            if (_gpsEnabled && _userPos != null) {
+              _pushGpsToWebView(_userPos!, recenter: false);
+            }
           },
         ),
       );
@@ -81,15 +119,178 @@ class _SkiMap3DState extends State<SkiMap3D> {
 
   Future<void> _loadOsmForResort() async {
     final data = await OsmMapService.loadForResort(widget.resort);
+    final plan = OfflineMapCacheService.planTilesForResort(widget.resort, data);
+    final info = await OfflineMapCacheService.instance.getCacheInfo(widget.resort.id);
     if (!mounted) return;
     setState(() {
       _osmData = data;
+      _offlinePlan = plan;
+      _offlineInfo = info;
       _selectedPiste = null;
       _selectedPoi = null;
     });
     if (_webReady) {
       _pushResortToWebView();
     }
+  }
+
+  Future<void> _toggleGps() async {
+    widget.onTapHaptic?.call();
+    if (_gpsEnabled) {
+      await _gpsSub?.cancel();
+      await _gpsErrSub?.cancel();
+      _gpsSub = null;
+      _gpsErrSub = null;
+      await NativeBridge.stopLocationUpdates();
+      _webCtrl?.runJavaScript('window.clearUserLocation && window.clearUserLocation();');
+      if (mounted) {
+        setState(() {
+          _gpsEnabled = false;
+          _userPos = null;
+          _gpsError = null;
+        });
+      }
+      return;
+    }
+
+    setState(() {
+      _gpsEnabled = true;
+      _gpsError = null;
+      _recenterNextFix = true;
+    });
+
+    await _gpsSub?.cancel();
+    await _gpsErrSub?.cancel();
+    _gpsSub = NativeBridge.locationStream.listen((pos) {
+      if (!mounted) return;
+      final recenter = _recenterNextFix;
+      _recenterNextFix = false;
+      setState(() {
+        _userPos = pos;
+        _gpsError = null;
+      });
+      _pushGpsToWebView(pos, recenter: recenter);
+    });
+    _gpsErrSub = NativeBridge.locationErrorStream.listen((code) {
+      if (!mounted) return;
+      setState(() {
+        if (code == 'PERMISSION_DENIED') {
+          _gpsError = 'Permiso GPS denegado';
+          _gpsEnabled = false;
+        } else if (code == 'GPS_DISABLED') {
+          _gpsError = 'Activa el GPS del móvil';
+          _gpsEnabled = false;
+        } else {
+          _gpsError = 'Sin señal GPS ahora';
+        }
+      });
+    });
+
+    final ok = await NativeBridge.startLocationUpdates();
+    if (!ok && mounted && _gpsError == null) {
+      setState(() {
+        _gpsError = 'GPS no disponible en este dispositivo';
+        _gpsEnabled = false;
+      });
+    }
+  }
+
+  void _pushGpsToWebView(GpsPosition pos, {required bool recenter}) {
+    final ctrl = _webCtrl;
+    if (ctrl == null || !_webReady) return;
+    final altArg = pos.altitudeM != null ? pos.altitudeM!.toStringAsFixed(1) : 'null';
+    ctrl.runJavaScript(
+      'window.setUserLocation && window.setUserLocation('
+      '${pos.lat}, ${pos.lon}, $altArg, ${pos.accuracyM.toStringAsFixed(1)}, $recenter);',
+    );
+  }
+
+  double _haversineKm(double lat1, double lon1, double lat2, double lon2) {
+    const r = 6371.0;
+    final dLat = (lat2 - lat1) * math.pi / 180.0;
+    final dLon = (lon2 - lon1) * math.pi / 180.0;
+    final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+        math.cos(lat1 * math.pi / 180.0) *
+            math.cos(lat2 * math.pi / 180.0) *
+            math.sin(dLon / 2) *
+            math.sin(dLon / 2);
+    return r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+  }
+
+  OsmPiste? _findNearestPiste(double lat, double lon) {
+    final pistes = _osmData?.pistes;
+    if (pistes == null || pistes.isEmpty) return null;
+    OsmPiste? best;
+    double bestDistKm = 0.14; // Within 140m of a real OSM ski piste
+    for (final piste in pistes) {
+      for (final c in piste.coords) {
+        final d = _haversineKm(lat, lon, c[1], c[0]);
+        if (d < bestDistKm) {
+          bestDistKm = d;
+          best = piste;
+        }
+      }
+    }
+    return best;
+  }
+
+  String _gpsBannerText() {
+    if (_gpsError != null) return _gpsError!;
+    final pos = _userPos;
+    if (pos == null) return 'Buscando señal GPS…';
+    final distKm = _haversineKm(pos.lat, pos.lon, widget.resort.lat, widget.resort.lon);
+    final altStr = pos.altitudeM != null ? 'Cota ${pos.altitudeM!.round()} m' : null;
+    if (distKm <= 14.0) {
+      final nearest = _findNearestPiste(pos.lat, pos.lon);
+      if (nearest != null) {
+        return altStr != null ? '$altStr · ${nearest.name}' : 'En pista · ${nearest.name}';
+      }
+      return altStr != null ? 'En la estación · $altStr' : 'GPS activo en estación';
+    }
+    final distLabel = distKm >= 100 ? '${distKm.round()} km' : '${distKm.toStringAsFixed(1)} km';
+    return altStr != null ? 'A $distLabel · $altStr' : 'A $distLabel de la estación';
+  }
+
+  Future<void> _downloadOfflineMap() async {
+    if (_isDownloadingOffline) return;
+    widget.onTapHaptic?.call();
+    _cancelOfflineDownload = false;
+    final total = _offlinePlan?.tiles.length ?? 0;
+    setState(() {
+      _isDownloadingOffline = true;
+      _offlineDone = 0;
+      _offlineTotal = total;
+    });
+
+    final info = await OfflineMapCacheService.instance.downloadResort(
+      widget.resort,
+      _osmData,
+      onProgress: (done, tot) {
+        if (!mounted) return;
+        setState(() {
+          _offlineDone = done;
+          _offlineTotal = tot;
+        });
+      },
+      isCancelled: () => _cancelOfflineDownload,
+    );
+
+    if (!mounted) return;
+    setState(() {
+      _isDownloadingOffline = false;
+      if (info != null) _offlineInfo = info;
+    });
+
+    if (info != null && _webReady) {
+      _webCtrl?.runJavaScript('window.reloadTiles && window.reloadTiles();');
+    }
+  }
+
+  Future<void> _deleteOfflineMap() async {
+    widget.onTapHaptic?.call();
+    await OfflineMapCacheService.instance.deleteResortCache(widget.resort.id);
+    if (!mounted) return;
+    setState(() => _offlineInfo = null);
   }
 
   void _pushResortToWebView() {
@@ -107,6 +308,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
       'openFilter': _openFilter,
       'showLifts': _showLifts,
       'visiblePois': _visiblePois.toList(),
+      'tileProxyBase': _tileProxyBase,
       'pistes': data.pistes
           .map((p) => {
                 'id': p.id,
@@ -380,13 +582,38 @@ class _SkiMap3DState extends State<SkiMap3D> {
                 ),
               ),
             ),
-            // Top-right 1-thumb 3D camera controls
+            // Top-right 1-thumb 3D camera controls (2 compact rows to prevent overlap on 360dp phones)
             Positioned(
               top: 10,
               right: 10,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _camCtrlBtn(
+                        _gpsEnabled ? Icons.gps_fixed_rounded : Icons.gps_not_fixed_rounded,
+                        _toggleGps,
+                        highlighted: _gpsEnabled,
+                      ),
+                      const SizedBox(width: 5),
+                      _camCtrlBtn(Icons.threed_rotation_rounded, () {
+                        widget.onTapHaptic?.call();
+                        _webCtrl?.runJavaScript('window.toggleTilt && window.toggleTilt();');
+                      }),
+                      const SizedBox(width: 5),
+                      _camCtrlBtn(Icons.center_focus_strong_rounded, () {
+                        widget.onTapHaptic?.call();
+                        _webCtrl?.runJavaScript('window.resetCamera && window.resetCamera();');
+                      }),
+                      if (!widget.fullscreen) ...[
+                        const SizedBox(width: 5),
+                        _camCtrlBtn(Icons.fullscreen_rounded, _openFullscreen),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 5),
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -404,25 +631,65 @@ class _SkiMap3DState extends State<SkiMap3D> {
                         widget.onTapHaptic?.call();
                         _webCtrl?.runJavaScript('window.rotateBy && window.rotateBy(60);');
                       }),
-                      const SizedBox(width: 5),
-                      _camCtrlBtn(Icons.threed_rotation_rounded, () {
-                        widget.onTapHaptic?.call();
-                        _webCtrl?.runJavaScript('window.toggleTilt && window.toggleTilt();');
-                      }),
-                      const SizedBox(width: 5),
-                      _camCtrlBtn(Icons.my_location_rounded, () {
-                        widget.onTapHaptic?.call();
-                        _webCtrl?.runJavaScript('window.resetCamera && window.resetCamera();');
-                      }),
-                      if (!widget.fullscreen) ...[
-                        const SizedBox(width: 5),
-                        _camCtrlBtn(Icons.fullscreen_rounded, _openFullscreen),
-                      ],
                     ],
                   ),
                 ],
               ),
             ),
+            // Live GPS altitude & nearest piste pill when GPS is active (or shows GPS error briefly)
+            if (_gpsEnabled || _gpsError != null)
+              Positioned(
+                top: 44,
+                left: 10,
+                right: 10,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: GestureDetector(
+                    onTap: () {
+                      if (_userPos != null) {
+                        widget.onTapHaptic?.call();
+                        _pushGpsToWebView(_userPos!, recenter: true);
+                      } else if (_gpsError != null) {
+                        setState(() => _gpsError = null);
+                      }
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4.5),
+                      decoration: BoxDecoration(
+                        color: p.bg.withValues(alpha: 0.90),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: _gpsError != null ? p.borderStrong : const Color(0xFF3B82F6),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: _gpsError != null
+                                  ? p.textMuted
+                                  : const Color(0xFF3B82F6),
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              _gpsBannerText(),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: monoStyle(context, size: 9.5, weight: FontWeight.w600),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             // Bottom legend bar
             Positioned(
               bottom: 8,
@@ -475,7 +742,9 @@ class _SkiMap3DState extends State<SkiMap3D> {
             Expanded(child: mapViewport)
           else
             SizedBox(height: 285, width: double.infinity, child: mapViewport),
-          const SizedBox(height: 10),
+          const SizedBox(height: 9),
+          _buildOfflineBar(p),
+          const SizedBox(height: 9),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
@@ -600,10 +869,141 @@ class _SkiMap3DState extends State<SkiMap3D> {
     );
   }
 
-  Widget _camCtrlBtn(IconData icon, VoidCallback onTap) {
+  Widget _buildOfflineBar(CotaPalette p) {
+    final info = _offlineInfo;
+    final estMb = (_offlinePlan?.estimatedMb ?? 2.4).toStringAsFixed(1);
+
+    if (_isDownloadingOffline) {
+      final frac = _offlineTotal > 0 ? (_offlineDone / _offlineTotal).clamp(0.0, 1.0) : 0.0;
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: p.bg,
+          borderRadius: BorderRadius.circular(11),
+          border: Border.all(color: p.borderStrong),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Descargando mapa 3D offline · ${(frac * 100).round()}% ($_offlineDone/$_offlineTotal)',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: monoStyle(context, size: 10, weight: FontWeight.w600),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                GestureDetector(
+                  onTap: () => setState(() => _cancelOfflineDownload = true),
+                  child: Icon(Icons.close_rounded, size: 16, color: p.textMuted),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(99),
+              child: LinearProgressIndicator(
+                value: frac > 0 ? frac : null,
+                minHeight: 4,
+                backgroundColor: p.surface3,
+                valueColor: AlwaysStoppedAnimation(p.accent),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (info != null) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: p.bg,
+          borderRadius: BorderRadius.circular(11),
+          border: Border.all(color: p.borderStrong),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.offline_pin_rounded, size: 15, color: p.textPrimary),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Text(
+                'Mapa offline listo · ${info.formattedSize} (${info.tileCount} tiles)',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: monoStyle(context, size: 10, weight: FontWeight.w600),
+              ),
+            ),
+            const SizedBox(width: 6),
+            GestureDetector(
+              onTap: _downloadOfflineMap,
+              child: Tooltip(
+                message: 'Actualizar caché offline',
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: Icon(Icons.refresh_rounded, size: 15, color: p.textSecondary),
+                ),
+              ),
+            ),
+            const SizedBox(width: 2),
+            GestureDetector(
+              onTap: _deleteOfflineMap,
+              child: Tooltip(
+                message: 'Eliminar mapa offline',
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: Icon(Icons.delete_outline_rounded, size: 15, color: p.textMuted),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Material(
+      color: p.bg,
+      borderRadius: BorderRadius.circular(11),
+      child: InkWell(
+        onTap: _downloadOfflineMap,
+        borderRadius: BorderRadius.circular(11),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(color: p.border),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.download_for_offline_outlined, size: 15, color: p.textSecondary),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  'Guardar mapa 3D offline (~$estMb MB · sin cobertura en pista)',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11, color: p.textSecondary, fontWeight: FontWeight.w500),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                'Descargar',
+                style: monoStyle(context, size: 10, weight: FontWeight.w700),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _camCtrlBtn(IconData icon, VoidCallback onTap, {bool highlighted = false}) {
     final p = context.cota;
     return Material(
-      color: p.bg.withValues(alpha: 0.86),
+      color: highlighted ? const Color(0xFF3B82F6) : p.bg.withValues(alpha: 0.86),
       borderRadius: BorderRadius.circular(8),
       child: InkWell(
         onTap: onTap,
@@ -613,9 +1013,15 @@ class _SkiMap3DState extends State<SkiMap3D> {
           height: 28,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: p.borderStrong),
+            border: Border.all(
+              color: highlighted ? const Color(0xFF60A5FA) : p.borderStrong,
+            ),
           ),
-          child: Icon(icon, size: 15, color: p.textPrimary),
+          child: Icon(
+            icon,
+            size: 15,
+            color: highlighted ? Colors.white : p.textPrimary,
+          ),
         ),
       ),
     );

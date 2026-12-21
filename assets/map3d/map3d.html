@@ -22,6 +22,25 @@
   }
   .poi-marker.light { background: #ffffff; color: #09090b; border-color: #18181b; }
   .poi-marker.selected { transform: scale(1.28); background: #ffffff; color: #09090b; border-color: #09090b; z-index: 20; }
+  .gps-dot-wrap {
+    position: relative; width: 28px; height: 28px;
+    display: flex; align-items: center; justify-content: center;
+    pointer-events: none;
+  }
+  .gps-pulse {
+    position: absolute; inset: 0; border-radius: 50%;
+    background: rgba(59, 130, 246, 0.32);
+    animation: gpsPulse 1.9s ease-out infinite;
+  }
+  .gps-core {
+    position: relative; width: 13px; height: 13px; border-radius: 50%;
+    background: #3b82f6; border: 2.5px solid #ffffff;
+    box-shadow: 0 0 0 1px rgba(9,9,11,0.45), 0 2px 8px rgba(0,0,0,0.55);
+  }
+  @keyframes gpsPulse {
+    0% { transform: scale(0.55); opacity: 0.9; }
+    100% { transform: scale(1.9); opacity: 0; }
+  }
   #loading {
     position: absolute; inset: 0; display: flex; flex-direction: column;
     align-items: center; justify-content: center; gap: 8px;
@@ -53,7 +72,11 @@
   let selectedPoiId = null;
   let isDarkTheme = true;
   let resortBounds = null;
+  let lockedMaxBoundsCache = null;
   let computedFitZoom = 13.4;
+  let tileProxyBase = null;
+  let userMarker = null;
+  let lastUserGps = null;
 
   const POI_CODE = { wc: 'WC', cafe: 'CF', rental: 'AL', school: 'ES', parking: 'P', medical: '+' };
 
@@ -168,38 +191,51 @@
 
   function buildStyle(mode) {
     const isSat = mode === 'satellite';
+    const demUrl = tileProxyBase
+      ? tileProxyBase + '/tiles/dem/{z}/{x}/{y}'
+      : 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
+    const satUrl = tileProxyBase
+      ? tileProxyBase + '/tiles/satellite/{z}/{x}/{y}'
+      : 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+    const topoUrl = tileProxyBase
+      ? tileProxyBase + '/tiles/topo/{z}/{x}/{y}'
+      : 'https://a.tile.opentopomap.org/{z}/{x}/{y}.png';
+    const snowUrl = tileProxyBase
+      ? tileProxyBase + '/tiles/opensnow/{z}/{x}/{y}'
+      : 'https://tiles.opensnowmap.org/pistes/{z}/{x}/{y}.png';
+
     const sources = {
       'terrarium-dem': {
         type: 'raster-dem',
-        tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
+        tiles: [demUrl],
         tileSize: 256,
         encoding: 'terrarium',
         maxzoom: 15
       },
       'terrarium-hs': {
         type: 'raster-dem',
-        tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
+        tiles: [demUrl],
         tileSize: 256,
         encoding: 'terrarium',
         maxzoom: 15
       },
       'satellite': {
         type: 'raster',
-        tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
+        tiles: [satUrl],
         tileSize: 256,
         maxzoom: 17,
         attribution: '© Esri · Terrarium DEM · OSM'
       },
       'topo': {
         type: 'raster',
-        tiles: ['https://a.tile.opentopomap.org/{z}/{x}/{y}.png'],
+        tiles: [topoUrl],
         tileSize: 256,
         maxzoom: 16,
         attribution: '© OpenTopoMap · Terrarium DEM · OSM'
       },
       'opensnowmap': {
         type: 'raster',
-        tiles: ['https://tiles.opensnowmap.org/pistes/{z}/{x}/{y}.png'],
+        tiles: [snowUrl],
         tileSize: 256,
         maxzoom: 17
       },
@@ -480,6 +516,7 @@
       [b.cx - maxSpanLon / 2, b.cy - maxSpanLat / 2],
       [b.cx + maxSpanLon / 2, b.cy + maxSpanLat / 2]
     ];
+    lockedMaxBoundsCache = lockedMaxBounds;
 
     map.setMinZoom(lockedMinZoom);
     map.setMaxBounds(lockedMaxBounds);
@@ -497,6 +534,32 @@
 
   function fitToResort(animate) {
     applyResortConstraints(true, animate);
+  }
+
+  function isPointInResortBounds(lon, lat) {
+    if (!lockedMaxBoundsCache) return false;
+    const [[w, s], [e, n]] = lockedMaxBoundsCache;
+    return lon >= w && lon <= e && lat >= s && lat <= n;
+  }
+
+  function renderUserMarker() {
+    if (!map || !lastUserGps) return;
+    const { lat, lon } = lastUserGps;
+    if (!userMarker) {
+      const wrap = document.createElement('div');
+      wrap.className = 'gps-dot-wrap';
+      const pulse = document.createElement('div');
+      pulse.className = 'gps-pulse';
+      const core = document.createElement('div');
+      core.className = 'gps-core';
+      wrap.appendChild(pulse);
+      wrap.appendChild(core);
+      userMarker = new maplibregl.Marker({ element: wrap, anchor: 'center' })
+        .setLngLat([lon, lat])
+        .addTo(map);
+    } else {
+      userMarker.setLngLat([lon, lat]);
+    }
   }
 
   function wireInteractions() {
@@ -544,6 +607,9 @@
     showLifts = currentData.showLifts !== false;
     visiblePois = new Set(currentData.visiblePois || ['wc','cafe','rental','school','parking','medical']);
     currentMode = currentData.mode || 'satellite';
+    if (currentData.tileProxyBase) {
+      tileProxyBase = currentData.tileProxyBase;
+    }
     resortBounds = computeResortBounds(currentData);
 
     if (!map) {
@@ -558,7 +624,7 @@
         pitch: 58,
         bearing: -20,
         maxPitch: 74,
-        minZoom: 11.0,
+        minZoom: 9.5,
         maxZoom: 17.5,
         renderWorldCopies: false,
         maxBounds: [
@@ -569,17 +635,26 @@
         attributionControl: { compact: true }
       });
 
+      const finishInitialLoad = () => {
+        const el = document.getElementById('loading');
+        if (el) el.classList.add('hidden');
+      };
+
       map.on('load', () => {
         applyResortConstraints(true, false);
         applyGeoJsonData();
+        renderUserMarker();
         wireInteractions();
-        const el = document.getElementById('loading');
-        if (el) el.classList.add('hidden');
+        finishInitialLoad();
         notifyFlutter({ type: 'ready' });
       });
+
+      // Fallback so offline cached sessions never stay behind the loading veil
+      setTimeout(finishInitialLoad, 2200);
     } else {
       applyResortConstraints(true, true);
       applyGeoJsonData();
+      renderUserMarker();
     }
   };
 
@@ -612,6 +687,42 @@
     });
   };
 
+  window.setUserLocation = function(lat, lon, altitudeM, accuracyM, recenter) {
+    if (!isFinite(lat) || !isFinite(lon)) return;
+    lastUserGps = { lat, lon, altitudeM, accuracyM };
+    renderUserMarker();
+    if (map && recenter && isPointInResortBounds(lon, lat)) {
+      map.easeTo({
+        center: [lon, lat],
+        zoom: Math.max(map.getZoom(), Math.max(computedFitZoom + 1.0, 14.8)),
+        pitch: 56,
+        duration: 500
+      });
+    }
+  };
+
+  window.clearUserLocation = function() {
+    lastUserGps = null;
+    if (userMarker) {
+      userMarker.remove();
+      userMarker = null;
+    }
+  };
+
+  window.reloadTiles = function() {
+    if (!map) return;
+    const center = map.getCenter();
+    const zoom = map.getZoom();
+    const pitch = map.getPitch();
+    const bearing = map.getBearing();
+    map.setStyle(buildStyle(currentMode));
+    map.once('style.load', () => {
+      map.jumpTo({ center, zoom, pitch, bearing });
+      applyGeoJsonData();
+      renderUserMarker();
+    });
+  };
+
   window.setMapStyleMode = function(mode) {
     if (!map || mode === currentMode) return;
     currentMode = mode;
@@ -623,6 +734,7 @@
     map.once('style.load', () => {
       map.jumpTo({ center, zoom, pitch, bearing });
       applyGeoJsonData();
+      renderUserMarker();
     });
   };
 

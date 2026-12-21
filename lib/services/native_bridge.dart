@@ -1,29 +1,135 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/services.dart';
 import '../config/app_config.dart';
 
+class GpsPosition {
+  final double lat;
+  final double lon;
+  final double? altitudeM;
+  final double accuracyM;
+  final double speedKmh;
+  final DateTime timestamp;
+
+  const GpsPosition({
+    required this.lat,
+    required this.lon,
+    this.altitudeM,
+    this.accuracyM = 25.0,
+    this.speedKmh = 0.0,
+    required this.timestamp,
+  });
+}
+
 class NativeBridge {
   static const _channel = MethodChannel('com.cota.snow/native');
+  static bool _handlerRegistered = false;
   static void Function(double progress)? _progressListener;
 
-  static void setUpdateProgressListener(void Function(double progress)? listener) {
-    _progressListener = listener;
+  static final StreamController<GpsPosition> _locationController =
+      StreamController<GpsPosition>.broadcast();
+  static final StreamController<String> _locationErrorController =
+      StreamController<String>.broadcast();
+
+  static Stream<GpsPosition> get locationStream => _locationController.stream;
+  static Stream<String> get locationErrorStream => _locationErrorController.stream;
+
+  static void _ensureHandlerRegistered() {
+    if (_handlerRegistered) return;
+    _handlerRegistered = true;
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'onUpdateDownloadProgress') {
         final pct = (call.arguments as num?)?.toDouble() ?? 0.0;
         _progressListener?.call(pct.clamp(0.0, 1.0));
+      } else if (call.method == 'onLocationUpdate') {
+        final raw = call.arguments;
+        if (raw is Map) {
+          final lat = (raw['lat'] as num?)?.toDouble();
+          final lon = (raw['lon'] as num?)?.toDouble();
+          if (lat != null && lon != null) {
+            _locationController.add(
+              GpsPosition(
+                lat: lat,
+                lon: lon,
+                altitudeM: (raw['altitude'] as num?)?.toDouble(),
+                accuracyM: (raw['accuracy'] as num?)?.toDouble() ?? 25.0,
+                speedKmh: (raw['speedKmh'] as num?)?.toDouble() ?? 0.0,
+                timestamp: DateTime.now(),
+              ),
+            );
+          }
+        }
+      } else if (call.method == 'onLocationError') {
+        final code = call.arguments?.toString() ?? 'ERROR';
+        _locationErrorController.add(code);
       }
     });
   }
 
+  static void setUpdateProgressListener(void Function(double progress)? listener) {
+    _ensureHandlerRegistered();
+    _progressListener = listener;
+  }
+
   static Future<String> getAppVersion() async {
-    if (Platform.isAndroid) {
+    if (Platform.isAndroid || Platform.isIOS) {
       try {
         final v = await _channel.invokeMethod<String>('getAppVersion');
         if (v != null && v.isNotEmpty) return v;
       } catch (_) {}
     }
     return AppConfig.fallbackVersion;
+  }
+
+  static Future<String> getStorageDir() async {
+    if (Platform.isAndroid || Platform.isIOS) {
+      try {
+        final dir = await _channel.invokeMethod<String>('getStorageDir');
+        if (dir != null && dir.isNotEmpty) return dir;
+      } catch (_) {}
+    }
+    return Directory.systemTemp.path;
+  }
+
+  static Future<bool> shareImage({
+    required Uint8List pngBytes,
+    required String fileName,
+    String caption = '',
+  }) async {
+    if (Platform.isAndroid || Platform.isIOS) {
+      try {
+        final ok = await _channel.invokeMethod<bool>('shareImage', {
+          'bytes': pngBytes,
+          'fileName': fileName,
+          'caption': caption,
+        });
+        return ok == true;
+      } catch (_) {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  static Future<bool> startLocationUpdates() async {
+    _ensureHandlerRegistered();
+    if (Platform.isAndroid || Platform.isIOS) {
+      try {
+        final ok = await _channel.invokeMethod<bool>('startLocationUpdates');
+        return ok == true;
+      } catch (_) {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  static Future<void> stopLocationUpdates() async {
+    if (Platform.isAndroid || Platform.isIOS) {
+      try {
+        await _channel.invokeMethod('stopLocationUpdates');
+      } catch (_) {}
+    }
   }
 
   static Future<void> downloadAndInstallApk({
