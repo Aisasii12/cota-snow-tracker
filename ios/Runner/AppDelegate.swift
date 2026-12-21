@@ -31,7 +31,7 @@ import UIKit
       }
       switch call.method {
       case "getAppVersion":
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.0"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.0"
         result(version)
       case "getStorageDir":
         if let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
