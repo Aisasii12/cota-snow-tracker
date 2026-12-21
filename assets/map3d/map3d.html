@@ -52,6 +52,8 @@
   let selectedPisteId = null;
   let selectedPoiId = null;
   let isDarkTheme = true;
+  let resortBounds = null;
+  let computedFitZoom = 13.4;
 
   const POI_CODE = { wc: 'WC', cafe: 'CF', rental: 'AL', school: 'ES', parking: 'P', medical: '+' };
 
@@ -61,6 +63,107 @@
         window.CotaMapBridge.postMessage(JSON.stringify(payload));
       }
     } catch (_) {}
+  }
+
+  function computeResortBounds(data) {
+    const pts = [];
+    for (const p of (data.pistes || [])) {
+      for (const c of (p.c || [])) {
+        if (Array.isArray(c) && isFinite(c[0]) && isFinite(c[1])) pts.push(c);
+      }
+    }
+    for (const l of (data.lifts || [])) {
+      for (const c of (l.c || [])) {
+        if (Array.isArray(c) && isFinite(c[0]) && isFinite(c[1])) pts.push(c);
+      }
+    }
+    for (const poi of (data.pois || [])) {
+      if (isFinite(poi.x) && isFinite(poi.y)) pts.push([poi.x, poi.y]);
+    }
+
+    let minX, maxX, minY, maxY;
+    if (pts.length >= 2) {
+      minX = 180; maxX = -180; minY = 90; maxY = -90;
+      for (const [x, y] of pts) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    } else {
+      // Compact fallback bounding box (~2.2 km) for small Nordic domains without OSM tracks
+      minX = data.lon - 0.014;
+      maxX = data.lon + 0.014;
+      minY = data.lat - 0.010;
+      maxY = data.lat + 0.010;
+    }
+
+    // Ensure a clean minimum core extent (~1 km) so tiny resorts remain well-framed
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    const minCoreLon = 0.010;
+    const minCoreLat = 0.008;
+    const spanLon = Math.max(maxX - minX, minCoreLon);
+    const spanLat = Math.max(maxY - minY, minCoreLat);
+    minX = cx - spanLon / 2;
+    maxX = cx + spanLon / 2;
+    minY = cy - spanLat / 2;
+    maxY = cy + spanLat / 2;
+
+    const visPadLon = Math.min(0.012, Math.max(0.0022, spanLon * 0.14));
+    const visPadLat = Math.min(0.009, Math.max(0.0018, spanLat * 0.14));
+
+    return { minX, maxX, minY, maxY, cx, cy, spanLon, spanLat, visPadLon, visPadLat };
+  }
+
+  function buildRoundedRectRing(west, south, east, north, stepsPerCorner) {
+    const w = east - west;
+    const h = north - south;
+    const rx = Math.min(w * 0.18, h * 0.22);
+    const ry = Math.min(h * 0.18, w * 0.18);
+    const corners = [
+      { cx: east - rx, cy: north - ry, start: 0, end: Math.PI / 2 },
+      { cx: west + rx, cy: north - ry, start: Math.PI / 2, end: Math.PI },
+      { cx: west + rx, cy: south + ry, start: Math.PI, end: 1.5 * Math.PI },
+      { cx: east - rx, cy: south + ry, start: 1.5 * Math.PI, end: 2 * Math.PI }
+    ];
+    const ring = [];
+    for (const corner of corners) {
+      for (let i = 0; i <= stepsPerCorner; i++) {
+        const t = corner.start + (corner.end - corner.start) * (i / stepsPerCorner);
+        ring.push([corner.cx + Math.cos(t) * rx, corner.cy + Math.sin(t) * ry]);
+      }
+    }
+    ring.push(ring[0]);
+    return ring;
+  }
+
+  function buildOutsideMaskGeoJson(b) {
+    if (!b) return { type: 'FeatureCollection', features: [] };
+    const borderRing = buildRoundedRectRing(
+      b.minX - b.visPadLon,
+      b.minY - b.visPadLat,
+      b.maxX + b.visPadLon,
+      b.maxY + b.visPadLat,
+      8
+    );
+    const holeRing = borderRing.slice().reverse();
+    const worldOuter = [[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]];
+    return {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: { kind: 'outside' },
+          geometry: { type: 'Polygon', coordinates: [worldOuter, holeRing] }
+        },
+        {
+          type: 'Feature',
+          properties: { kind: 'border' },
+          geometry: { type: 'LineString', coordinates: borderRing }
+        }
+      ]
+    };
   }
 
   function buildStyle(mode) {
@@ -100,6 +203,7 @@
         tileSize: 256,
         maxzoom: 17
       },
+      'resort-mask': { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
       'pistes': { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
       'lifts': { type: 'geojson', data: { type: 'FeatureCollection', features: [] } }
     };
@@ -131,6 +235,28 @@
         type: 'raster',
         source: 'opensnowmap',
         paint: { 'raster-opacity': 0.35 }
+      },
+      // Subtle translucent mask dimming terrain outside the ski resort perimeter
+      {
+        id: 'resort-outside-mask',
+        type: 'fill',
+        source: 'resort-mask',
+        filter: ['==', ['get', 'kind'], 'outside'],
+        paint: {
+          'fill-color': isSat ? '#09090b' : '#cbd5e1',
+          'fill-opacity': isSat ? 0.56 : 0.52
+        }
+      },
+      {
+        id: 'resort-perimeter',
+        type: 'line',
+        source: 'resort-mask',
+        filter: ['==', ['get', 'kind'], 'border'],
+        paint: {
+          'line-color': isSat ? 'rgba(255,255,255,0.32)' : 'rgba(24,24,27,0.32)',
+          'line-width': 1.2,
+          'line-dasharray': [4, 3]
+        }
       },
       // Closed pistes (dashed muted lines)
       {
@@ -237,7 +363,12 @@
     if (!map || !currentData) return;
     const pSrc = map.getSource('pistes');
     const lSrc = map.getSource('lifts');
+    const mSrc = map.getSource('resort-mask');
     if (!pSrc || !lSrc) return;
+
+    if (mSrc && resortBounds) {
+      mSrc.setData(buildOutsideMaskGeoJson(resortBounds));
+    }
 
     const filteredPistes = (currentData.pistes || []).filter(p => {
       if (openFilter === 'open') return p.open === true;
@@ -301,36 +432,71 @@
     }
   }
 
-  function fitToResort(animate) {
+  function applyResortConstraints(moveCamera, animate) {
     if (!map || !currentData) return;
-    const pts = [];
-    for (const p of (currentData.pistes || [])) {
-      for (const c of p.c) pts.push(c);
+    resortBounds = computeResortBounds(currentData);
+    const b = resortBounds;
+
+    const mSrc = map.getSource('resort-mask');
+    if (mSrc) {
+      mSrc.setData(buildOutsideMaskGeoJson(b));
     }
-    if (pts.length >= 4) {
-      let minX = 180, maxX = -180, minY = 90, maxY = -90;
-      for (const [x, y] of pts) {
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
-      }
-      map.fitBounds([[minX, minY], [maxX, maxY]], {
-        padding: { top: 44, bottom: 44, left: 28, right: 28 },
-        pitch: 60,
-        bearing: -20,
-        maxZoom: 14.2,
-        duration: animate ? 600 : 0
-      });
-    } else {
+
+    // Temporarily clear constraints to compute the exact overview zoom for this resort & viewport
+    map.setMaxBounds(null);
+    map.setMinZoom(8.5);
+
+    const coreBounds = [[b.minX, b.minY], [b.maxX, b.maxY]];
+    const cam = map.cameraForBounds(coreBounds, {
+      padding: { top: 34, bottom: 38, left: 22, right: 22 },
+      bearing: -20,
+      maxZoom: 15.0
+    });
+
+    const fitZoom = Math.max(9.6, Math.min(15.0, (cam && isFinite(cam.zoom)) ? cam.zoom : 13.4));
+    computedFitZoom = fitZoom;
+
+    // Prevent zooming far out beyond the ski resort itself
+    const lockedMinZoom = Math.max(9.4, Math.min(14.8, fitZoom - 0.20));
+
+    // Compute exact viewport footprint at lockedMinZoom so maxBounds tightly hugs the resort
+    // without forcing unintended zoom-in or fighting camera rotation on portrait/landscape screens
+    const rect = map.getContainer().getBoundingClientRect();
+    const w = Math.max(200, rect.width || 320);
+    const h = Math.max(180, rect.height || 280);
+    const worldSize = 512 * Math.pow(2, lockedMinZoom);
+    const degPerPxLon = 360 / worldSize;
+    const cosLat = Math.max(0.2, Math.cos(b.cy * Math.PI / 180));
+    const degPerPxLat = degPerPxLon * cosLat;
+    const viewSpanLon = w * degPerPxLon;
+    const viewSpanLat = h * degPerPxLat;
+
+    const panPadLon = Math.min(0.020, Math.max(0.004, b.spanLon * 0.22));
+    const panPadLat = Math.min(0.015, Math.max(0.003, b.spanLat * 0.22));
+    const maxSpanLon = Math.max(b.spanLon + panPadLon * 2, viewSpanLon * 1.08);
+    const maxSpanLat = Math.max(b.spanLat + panPadLat * 2, viewSpanLat * 1.08);
+
+    const lockedMaxBounds = [
+      [b.cx - maxSpanLon / 2, b.cy - maxSpanLat / 2],
+      [b.cx + maxSpanLon / 2, b.cy + maxSpanLat / 2]
+    ];
+
+    map.setMinZoom(lockedMinZoom);
+    map.setMaxBounds(lockedMaxBounds);
+
+    if (moveCamera) {
       map.easeTo({
-        center: [currentData.lon, currentData.lat],
-        zoom: 13.4,
-        pitch: 60,
+        center: [b.cx, b.cy],
+        zoom: fitZoom,
+        pitch: 58,
         bearing: -20,
-        duration: animate ? 600 : 0
+        duration: animate ? 550 : 0
       });
     }
+  }
+
+  function fitToResort(animate) {
+    applyResortConstraints(true, animate);
   }
 
   function wireInteractions() {
@@ -365,6 +531,10 @@
         notifyFlutter({ type: 'clear' });
       }
     });
+
+    map.on('resize', () => {
+      applyResortConstraints(false, false);
+    });
   }
 
   window.initResort3D = function(jsonStr) {
@@ -374,33 +544,42 @@
     showLifts = currentData.showLifts !== false;
     visiblePois = new Set(currentData.visiblePois || ['wc','cafe','rental','school','parking','medical']);
     currentMode = currentData.mode || 'satellite';
+    resortBounds = computeResortBounds(currentData);
 
     if (!map) {
+      const b = resortBounds;
+      const initPadLon = Math.min(0.03, Math.max(0.01, b.spanLon * 0.45));
+      const initPadLat = Math.min(0.024, Math.max(0.008, b.spanLat * 0.45));
       map = new maplibregl.Map({
         container: 'map',
         style: buildStyle(currentMode),
-        center: [currentData.lon, currentData.lat],
+        center: [b.cx, b.cy],
         zoom: 13.2,
-        pitch: 60,
+        pitch: 58,
         bearing: -20,
-        maxPitch: 78,
-        minZoom: 10.5,
+        maxPitch: 74,
+        minZoom: 11.0,
         maxZoom: 17.5,
+        renderWorldCopies: false,
+        maxBounds: [
+          [b.minX - initPadLon, b.minY - initPadLat],
+          [b.maxX + initPadLon, b.maxY + initPadLat]
+        ],
         antialias: true,
         attributionControl: { compact: true }
       });
 
       map.on('load', () => {
+        applyResortConstraints(true, false);
         applyGeoJsonData();
-        fitToResort(false);
         wireInteractions();
         const el = document.getElementById('loading');
         if (el) el.classList.add('hidden');
         notifyFlutter({ type: 'ready' });
       });
     } else {
+      applyResortConstraints(true, true);
       applyGeoJsonData();
-      fitToResort(true);
     }
   };
 
@@ -425,7 +604,12 @@
     }
     rebuildPoiMarkers();
     const mid = p.c[Math.floor(p.c.length / 2)];
-    map.easeTo({ center: mid, zoom: Math.max(map.getZoom(), 14.3), pitch: 62, duration: 500 });
+    map.easeTo({
+      center: mid,
+      zoom: Math.max(map.getZoom(), Math.max(computedFitZoom + 0.8, 14.3)),
+      pitch: 60,
+      duration: 500
+    });
   };
 
   window.setMapStyleMode = function(mode) {
@@ -444,7 +628,8 @@
 
   window.stepZoom = function(delta) {
     if (!map) return;
-    map.easeTo({ zoom: map.getZoom() + delta, duration: 240 });
+    const target = Math.max(map.getMinZoom(), Math.min(map.getMaxZoom(), map.getZoom() + delta));
+    map.easeTo({ zoom: target, duration: 240 });
   };
 
   window.rotateBy = function(deg) {
@@ -454,7 +639,7 @@
 
   window.toggleTilt = function() {
     if (!map) return;
-    const targetPitch = map.getPitch() > 25 ? 0 : 62;
+    const targetPitch = map.getPitch() > 25 ? 0 : 60;
     map.easeTo({ pitch: targetPitch, duration: 420 });
   };
 

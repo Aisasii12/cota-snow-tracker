@@ -72,6 +72,14 @@ void main() {
     expect(osm.lifts.length, greaterThan(5));
   });
 
+  test('Interactive 3D map bounds camera strictly to resort without infinite panning', () async {
+    final html = await rootBundle.loadString('assets/map3d/map3d.html');
+    expect(html, contains('renderWorldCopies: false'));
+    expect(html, contains('setMaxBounds('));
+    expect(html, contains('setMinZoom('));
+    expect(html, contains('resort-outside-mask'));
+  });
+
   testWidgets('HomeScreen, DetailScreen, PeninsulaMap and Settings render with zero overflows on 360dp phone',
       (tester) async {
     tester.view.physicalSize = const Size(360, 740);

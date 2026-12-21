@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/services.dart';
+import '../config/app_config.dart';
 
 class NativeBridge {
   static const _channel = MethodChannel('com.cota.snow/native');
@@ -22,7 +23,7 @@ class NativeBridge {
         if (v != null && v.isNotEmpty) return v;
       } catch (_) {}
     }
-    return '1.0.0';
+    return AppConfig.fallbackVersion;
   }
 
   static Future<void> downloadAndInstallApk({

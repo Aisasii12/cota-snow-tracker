@@ -474,7 +474,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
           if (widget.fullscreen)
             Expanded(child: mapViewport)
           else
-            SizedBox(height: 335, width: double.infinity, child: mapViewport),
+            SizedBox(height: 285, width: double.infinity, child: mapViewport),
           const SizedBox(height: 10),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
