@@ -29,8 +29,11 @@ class _HomeScreenState extends State<HomeScreen> {
 
   StreamSubscription<AlertRecord>? _inAppAlertSub;
   StreamSubscription<String>? _openResortSub;
+  StreamSubscription<void>? _openUpdateSub;
   AlertRecord? _activeBanner;
   Timer? _bannerTimer;
+  String? _promptedUpdateTag;
+  bool _updateDialogOpen = false;
 
   static const _allSortOptions = [
     (ResortSortKey.country, 'País · A–Z'),
@@ -50,6 +53,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    widget.controller.addListener(_onControllerChanged);
     _inAppAlertSub = widget.controller.notificationService.inAppAlerts.listen((rec) {
       if (!mounted) return;
       _bannerTimer?.cancel();
@@ -62,15 +66,201 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!mounted) return;
       _openResortById(resortId);
     });
+    _openUpdateSub = widget.controller.notificationService.openUpdateRequests.listen((_) {
+      if (!mounted) return;
+      _handleOpenUpdateNotification();
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (widget.controller.notificationService.pendingOpenUpdate) {
+        _handleOpenUpdateNotification();
+      } else {
+        _maybePromptAvailableUpdate();
+      }
+    });
   }
 
   @override
   void dispose() {
+    widget.controller.removeListener(_onControllerChanged);
     _inAppAlertSub?.cancel();
     _openResortSub?.cancel();
+    _openUpdateSub?.cancel();
     _bannerTimer?.cancel();
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  void _onControllerChanged() {
+    if (!mounted) return;
+    _maybePromptAvailableUpdate();
+  }
+
+  Future<void> _handleOpenUpdateNotification() async {
+    widget.controller.notificationService.pendingOpenUpdate = false;
+    final res = widget.controller.updateResult;
+    if (res?.status == UpdateStatus.updateAvailable && res?.release != null) {
+      _promptedUpdateTag = res!.release!.tagName;
+      await _showUpdateDialog(res.release!);
+      return;
+    }
+    final fresh = await widget.controller.checkForUpdates();
+    if (!mounted) return;
+    if (fresh.status == UpdateStatus.updateAvailable && fresh.release != null) {
+      _promptedUpdateTag = fresh.release!.tagName;
+      await _showUpdateDialog(fresh.release!);
+    } else {
+      _openSettings();
+    }
+  }
+
+  void _maybePromptAvailableUpdate() {
+    final res = widget.controller.updateResult;
+    final rel = res?.release;
+    if (res?.status != UpdateStatus.updateAvailable || rel == null) return;
+    if (_promptedUpdateTag == rel.tagName || _updateDialogOpen) return;
+    _promptedUpdateTag = rel.tagName;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _updateDialogOpen) return;
+      _showUpdateDialog(rel);
+    });
+  }
+
+  Future<void> _showUpdateDialog(ReleaseInfo release) async {
+    if (_updateDialogOpen || !mounted) return;
+    _updateDialogOpen = true;
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => ListenableBuilder(
+          listenable: widget.controller,
+          builder: (context, _) {
+            final c = widget.controller;
+            final p = context.cota;
+            final sizeLabel = Platform.isAndroid && release.apkSizeMb != null
+                ? ' (${release.apkSizeMb!.toStringAsFixed(1)} MB)'
+                : '';
+            return Dialog(
+              backgroundColor: p.surface,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(22),
+                side: BorderSide(color: p.borderStrong),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 50,
+                      height: 50,
+                      decoration: BoxDecoration(
+                        color: p.accent,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Icon(Icons.system_update_rounded, size: 26, color: p.accentInk),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Nueva versión v${release.version}',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                        color: p.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Tienes instalada la v${c.currentVersion}. Actualiza a la v${release.version}$sizeLabel sin perder tus favoritos ni alertas.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 13, color: p.textSecondary, height: 1.45),
+                    ),
+                    if (c.isDownloadingUpdate) ...[
+                      const SizedBox(height: 14),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(99),
+                        child: LinearProgressIndicator(
+                          value: c.updateDownloadProgress > 0 ? c.updateDownloadProgress : null,
+                          minHeight: 5,
+                          backgroundColor: p.surface3,
+                          valueColor: AlwaysStoppedAnimation(p.accent),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Descargando actualización: ${(c.updateDownloadProgress * 100).round()}%',
+                        style: monoStyle(context, size: 11, color: p.textMuted),
+                      ),
+                    ],
+                    if (c.updateDownloadError != null) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        c.updateDownloadError!,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 12, color: p.textSecondary),
+                      ),
+                    ],
+                    const SizedBox(height: 18),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: p.textPrimary,
+                              side: BorderSide(color: p.borderStrong),
+                              minimumSize: const Size.fromHeight(42),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            ),
+                            onPressed: () => Navigator.of(ctx).pop(),
+                            child: Text(c.isDownloadingUpdate ? 'Ocultar' : 'Más tarde'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: p.accent,
+                              foregroundColor: p.accentInk,
+                              elevation: 0,
+                              minimumSize: const Size.fromHeight(42),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            ),
+                            onPressed: c.isDownloadingUpdate
+                                ? null
+                                : () async {
+                                    if (Platform.isAndroid) {
+                                      await c.installLatestAndroidApk();
+                                    } else {
+                                      final url = release.htmlUrl.isNotEmpty
+                                          ? release.htmlUrl
+                                          : 'https://github.com/${c.githubRepo}/releases';
+                                      await launchUrl(
+                                        Uri.parse(url),
+                                        mode: LaunchMode.externalApplication,
+                                      );
+                                      if (ctx.mounted) Navigator.of(ctx).pop();
+                                    }
+                                  },
+                            child: Text(
+                              c.isDownloadingUpdate
+                                  ? 'Descargando…'
+                                  : (Platform.isAndroid ? 'Actualizar' : 'Ver en GitHub'),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      );
+    } finally {
+      _updateDialogOpen = false;
+    }
   }
 
   void _openResortById(String id) {

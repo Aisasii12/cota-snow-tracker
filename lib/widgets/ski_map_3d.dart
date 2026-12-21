@@ -34,6 +34,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
   String? _tileProxyBase;
 
   String _mapMode = 'satellite'; // 'satellite' | 'topo'
+  bool _is3D = true;
   String _openFilter = 'all'; // 'all' | 'open' | 'closed'
   bool _showLifts = true;
   final Set<String> _visiblePois = {'wc', 'cafe', 'rental', 'school', 'parking', 'medical'};
@@ -154,25 +155,34 @@ class _SkiMap3DState extends State<SkiMap3D> {
     }
   }
 
-  Future<void> _toggleGps() async {
+  Future<void> _disableGps() async {
+    widget.onTapHaptic?.call();
+    await _gpsSub?.cancel();
+    await _gpsErrSub?.cancel();
+    _gpsSub = null;
+    _gpsErrSub = null;
+    await NativeBridge.stopLocationUpdates();
+    _webCtrl?.runJavaScript('window.clearUserLocation && window.clearUserLocation();');
+    if (mounted) {
+      setState(() {
+        _gpsEnabled = false;
+        _userPos = null;
+        _gpsMatch = null;
+        _smoothedAltitudeM = null;
+        _altitudeDeltaM = null;
+        _lastSentGpsFeatureKey = null;
+        _gpsError = null;
+      });
+    }
+  }
+
+  Future<void> _centerOnUserLocation() async {
     widget.onTapHaptic?.call();
     if (_gpsEnabled) {
-      await _gpsSub?.cancel();
-      await _gpsErrSub?.cancel();
-      _gpsSub = null;
-      _gpsErrSub = null;
-      await NativeBridge.stopLocationUpdates();
-      _webCtrl?.runJavaScript('window.clearUserLocation && window.clearUserLocation();');
-      if (mounted) {
-        setState(() {
-          _gpsEnabled = false;
-          _userPos = null;
-          _gpsMatch = null;
-          _smoothedAltitudeM = null;
-          _altitudeDeltaM = null;
-          _lastSentGpsFeatureKey = null;
-          _gpsError = null;
-        });
+      if (_userPos != null) {
+        _pushGpsToWebView(_userPos!, recenter: true);
+      } else {
+        _recenterNextFix = true;
       }
       return;
     }
@@ -244,6 +254,12 @@ class _SkiMap3DState extends State<SkiMap3D> {
         _gpsEnabled = false;
       });
     }
+  }
+
+  void _toggle2d3d() {
+    widget.onTapHaptic?.call();
+    setState(() => _is3D = !_is3D);
+    _webCtrl?.runJavaScript('window.set3DMode && window.set3DMode($_is3D);');
   }
 
   void _pushGpsToWebView(GpsPosition pos, {required bool recenter}) {
@@ -383,6 +399,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
       'lat': widget.resort.lat,
       'lon': widget.resort.lon,
       'isDark': isDark,
+      'is3D': _is3D,
       'mode': _mapMode,
       'openFilter': _openFilter,
       'showLifts': _showLifts,
@@ -475,44 +492,6 @@ class _SkiMap3DState extends State<SkiMap3D> {
     _webCtrl?.runJavaScript('window.setMapStyleMode && window.setMapStyleMode("$_mapMode");');
   }
 
-  void _openFullscreen() {
-    widget.onTapHaptic?.call();
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => Scaffold(
-          appBar: AppBar(
-            titleSpacing: 0,
-            title: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Mapa 3D · ${widget.resort.name}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-                ),
-                Text(
-                  '${widget.resort.pistesOpen}/${widget.resort.pistesTotal} pistas abiertas · Relieve 3D real',
-                  style: monoStyle(context, size: 10, color: context.cota.textMuted),
-                ),
-              ],
-            ),
-          ),
-          body: SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.all(10),
-              child: SkiMap3D(
-                resort: widget.resort,
-                fullscreen: true,
-                onTapHaptic: widget.onTapHaptic,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   static Color difficultyColor(String diff, bool isDark) {
     switch (diff) {
       case 'green':
@@ -523,7 +502,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
         return const Color(0xFFEF4444);
       case 'black':
       default:
-        return isDark ? const Color(0xFFFAFAFA) : const Color(0xFF111114);
+        return const Color(0xFF09090B);
     }
   }
 
@@ -630,7 +609,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
                   ),
                 ),
               ),
-            // Top-left style toggle pill (Satélite 3D / Relieve 3D)
+            // Top-left style toggle pill (Satélite / Relieve)
             Positioned(
               top: 10,
               left: 10,
@@ -653,7 +632,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
                       ),
                       const SizedBox(width: 5),
                       Text(
-                        _mapMode == 'satellite' ? 'SATÉLITE 3D' : 'RELIEVE 3D',
+                        _mapMode == 'satellite' ? 'SATÉLITE' : 'RELIEVE',
                         style: monoStyle(context, size: 8.5, weight: FontWeight.w700),
                       ),
                     ],
@@ -661,56 +640,20 @@ class _SkiMap3DState extends State<SkiMap3D> {
                 ),
               ),
             ),
-            // Top-right 1-thumb 3D camera controls (2 compact rows to prevent overlap on 360dp phones)
+            // Top-right minimal map controls: only 2D/3D and center on location
             Positioned(
               top: 10,
               right: 10,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _camCtrlBtn(
-                        _gpsEnabled ? Icons.gps_fixed_rounded : Icons.gps_not_fixed_rounded,
-                        _toggleGps,
-                        highlighted: _gpsEnabled,
-                      ),
-                      const SizedBox(width: 5),
-                      _camCtrlBtn(Icons.threed_rotation_rounded, () {
-                        widget.onTapHaptic?.call();
-                        _webCtrl?.runJavaScript('window.toggleTilt && window.toggleTilt();');
-                      }),
-                      const SizedBox(width: 5),
-                      _camCtrlBtn(Icons.center_focus_strong_rounded, () {
-                        widget.onTapHaptic?.call();
-                        _webCtrl?.runJavaScript('window.resetCamera && window.resetCamera();');
-                      }),
-                      if (!widget.fullscreen) ...[
-                        const SizedBox(width: 5),
-                        _camCtrlBtn(Icons.fullscreen_rounded, _openFullscreen),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 5),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _camCtrlBtn(Icons.remove_rounded, () {
-                        widget.onTapHaptic?.call();
-                        _webCtrl?.runJavaScript('window.stepZoom && window.stepZoom(-0.8);');
-                      }),
-                      const SizedBox(width: 5),
-                      _camCtrlBtn(Icons.add_rounded, () {
-                        widget.onTapHaptic?.call();
-                        _webCtrl?.runJavaScript('window.stepZoom && window.stepZoom(0.8);');
-                      }),
-                      const SizedBox(width: 5),
-                      _camCtrlBtn(Icons.rotate_right_rounded, () {
-                        widget.onTapHaptic?.call();
-                        _webCtrl?.runJavaScript('window.rotateBy && window.rotateBy(60);');
-                      }),
-                    ],
+                  _mode2d3dBtn(),
+                  const SizedBox(width: 6),
+                  _camCtrlBtn(
+                    _gpsEnabled ? Icons.gps_fixed_rounded : Icons.my_location_rounded,
+                    _centerOnUserLocation,
+                    tooltip: 'Centrar en mi ubicación',
+                    highlighted: _gpsEnabled,
                   ),
                 ],
               ),
@@ -736,7 +679,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
-                    color: p.bg.withValues(alpha: 0.86),
+                    color: p.bg.withValues(alpha: 0.88),
                     borderRadius: BorderRadius.circular(8),
                     border: Border.all(color: p.border),
                   ),
@@ -748,7 +691,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
                       _legendDot(difficultyColor('green', p.isDark), 'V'),
                       _legendDot(difficultyColor('blue', p.isDark), 'A'),
                       _legendDot(difficultyColor('red', p.isDark), 'R'),
-                      _legendDot(difficultyColor('black', p.isDark), 'N'),
+                      _legendDot(difficultyColor('black', p.isDark), 'N', isBlack: true),
                       const SizedBox(width: 4),
                       Text(
                         '— Abierta  -- Cerrada · 2 dedos: rotar/inclinar',
@@ -845,7 +788,13 @@ class _SkiMap3DState extends State<SkiMap3D> {
                 itemBuilder: (context, idx) {
                   final piste = filteredPistes[idx];
                   final selected = _selectedPiste?.id == piste.id;
+                  final isBlack = piste.difficulty == 'black';
                   final col = difficultyColor(piste.difficulty, p.isDark);
+                  final dotBorder = isBlack
+                      ? (selected
+                          ? (p.isDark ? const Color(0xFF09090B) : Colors.white.withValues(alpha: 0.85))
+                          : (p.isDark ? Colors.white.withValues(alpha: 0.82) : const Color(0xFF09090B)))
+                      : col;
                   return GestureDetector(
                     onTap: () {
                       widget.onTapHaptic?.call();
@@ -872,11 +821,11 @@ class _SkiMap3DState extends State<SkiMap3D> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Container(
-                            width: 7,
-                            height: 7,
+                            width: 8,
+                            height: 8,
                             decoration: BoxDecoration(
                               color: piste.open ? col : Colors.transparent,
-                              border: Border.all(color: col, width: 1.5),
+                              border: Border.all(color: dotBorder, width: 1.4),
                               shape: BoxShape.circle,
                             ),
                           ),
@@ -921,15 +870,17 @@ class _SkiMap3DState extends State<SkiMap3D> {
       final piste = match!.piste!;
       final diffCol = difficultyColor(piste.difficulty, p.isDark);
       leadingIcon = Container(
-        width: 9,
-        height: 9,
+        width: 9.5,
+        height: 9.5,
         decoration: BoxDecoration(
           color: piste.open ? diffCol : Colors.transparent,
           shape: BoxShape.circle,
           border: Border.all(
             color: piste.open
-                ? (piste.difficulty == 'black' ? const Color(0xFF3B82F6) : Colors.white)
-                : diffCol,
+                ? Colors.white.withValues(alpha: 0.9)
+                : (piste.difficulty == 'black' && p.isDark
+                    ? Colors.white.withValues(alpha: 0.8)
+                    : diffCol),
             width: 1.5,
           ),
         ),
@@ -997,6 +948,13 @@ class _SkiMap3DState extends State<SkiMap3D> {
                     ),
                 ],
               ),
+            ),
+            const SizedBox(width: 6),
+            GestureDetector(
+              onTap: _gpsEnabled
+                  ? _disableGps
+                  : () => setState(() => _gpsError = null),
+              child: Icon(Icons.close_rounded, size: 13, color: p.textMuted),
             ),
           ],
         ),
@@ -1135,43 +1093,87 @@ class _SkiMap3DState extends State<SkiMap3D> {
     );
   }
 
-  Widget _camCtrlBtn(IconData icon, VoidCallback onTap, {bool highlighted = false}) {
+  Widget _mode2d3dBtn() {
     final p = context.cota;
-    return Material(
-      color: highlighted ? const Color(0xFF3B82F6) : p.bg.withValues(alpha: 0.86),
-      borderRadius: BorderRadius.circular(8),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
-        child: Container(
-          width: 28,
-          height: 28,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: highlighted ? const Color(0xFF60A5FA) : p.borderStrong,
+    return Tooltip(
+      message: _is3D ? 'Cambiar a vista 2D' : 'Cambiar a vista 3D',
+      child: Material(
+        color: p.bg.withValues(alpha: 0.88),
+        borderRadius: BorderRadius.circular(9),
+        child: InkWell(
+          onTap: _toggle2d3d,
+          borderRadius: BorderRadius.circular(9),
+          child: Container(
+            height: 32,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(9),
+              border: Border.all(color: p.borderStrong),
             ),
-          ),
-          child: Icon(
-            icon,
-            size: 15,
-            color: highlighted ? Colors.white : p.textPrimary,
+            child: Text(
+              _is3D ? '3D' : '2D',
+              style: monoStyle(context, size: 11, weight: FontWeight.w700, color: p.textPrimary),
+            ),
           ),
         ),
       ),
     );
   }
 
-  Widget _legendDot(Color c, String letter) {
+  Widget _camCtrlBtn(
+    IconData icon,
+    VoidCallback onTap, {
+    String? tooltip,
+    bool highlighted = false,
+  }) {
+    final p = context.cota;
+    final btn = Material(
+      color: highlighted ? const Color(0xFF3B82F6) : p.bg.withValues(alpha: 0.88),
+      borderRadius: BorderRadius.circular(9),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(9),
+        child: Container(
+          width: 32,
+          height: 32,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(
+              color: highlighted ? const Color(0xFF60A5FA) : p.borderStrong,
+            ),
+          ),
+          child: Icon(
+            icon,
+            size: 16,
+            color: highlighted ? Colors.white : p.textPrimary,
+          ),
+        ),
+      ),
+    );
+    if (tooltip != null) {
+      return Tooltip(message: tooltip, child: btn);
+    }
+    return btn;
+  }
+
+  Widget _legendDot(Color c, String letter, {bool isBlack = false}) {
+    final p = context.cota;
     return Padding(
       padding: const EdgeInsets.only(right: 5),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            width: 7,
-            height: 7,
-            decoration: BoxDecoration(color: c, shape: BoxShape.circle),
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              color: c,
+              shape: BoxShape.circle,
+              border: isBlack && p.isDark
+                  ? Border.all(color: Colors.white.withValues(alpha: 0.82), width: 1.2)
+                  : null,
+            ),
           ),
           const SizedBox(width: 3),
           Text(letter, style: monoStyle(context, size: 8.5, weight: FontWeight.w700)),
@@ -1243,6 +1245,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
 
   Widget _buildPisteInspector(OsmPiste piste, CotaPalette p) {
     final diffCol = difficultyColor(piste.difficulty, p.isDark);
+    final isBlack = piste.difficulty == 'black';
     return Container(
       padding: const EdgeInsets.all(11),
       decoration: BoxDecoration(
@@ -1258,7 +1261,10 @@ class _SkiMap3DState extends State<SkiMap3D> {
             decoration: BoxDecoration(
               color: piste.open ? diffCol : p.surface3,
               borderRadius: BorderRadius.circular(99),
-              border: Border.all(color: diffCol),
+              border: Border.all(
+                color: isBlack && p.isDark ? Colors.white.withValues(alpha: 0.82) : diffCol,
+                width: isBlack ? 1.4 : 1.0,
+              ),
             ),
           ),
           const SizedBox(width: 10),

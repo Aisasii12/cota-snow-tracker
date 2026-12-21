@@ -384,8 +384,9 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                       Expanded(
                         child: _pisteTier(
                           'Negras',
-                          p.textPrimary,
+                          const Color(0xFF09090B),
                           resort.pistesBreakdown.black,
+                          outlinedOnDark: true,
                         ),
                       ),
                     ],
@@ -825,7 +826,12 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
     );
   }
 
-  Widget _pisteTier(String label, Color dot, List<int> counts) {
+  Widget _pisteTier(
+    String label,
+    Color dot,
+    List<int> counts, {
+    bool outlinedOnDark = false,
+  }) {
     final p = context.cota;
     return Column(
       children: [
@@ -833,9 +839,15 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 7,
-              height: 7,
-              decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: dot,
+                shape: BoxShape.circle,
+                border: outlinedOnDark && p.isDark
+                    ? Border.all(color: Colors.white.withValues(alpha: 0.78), width: 1.2)
+                    : null,
+              ),
             ),
             const SizedBox(width: 4),
             Flexible(
