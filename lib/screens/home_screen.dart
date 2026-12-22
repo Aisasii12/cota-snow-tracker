@@ -34,8 +34,6 @@ class _HomeScreenState extends State<HomeScreen> {
   StreamSubscription<void>? _nativeOpenUpdateSub;
   AlertRecord? _activeBanner;
   Timer? _bannerTimer;
-  String? _promptedUpdateTag;
-  bool _updateDialogOpen = false;
 
   static const _allSortOptions = [
     (ResortSortKey.country, 'País · A–Z'),
@@ -55,7 +53,6 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    widget.controller.addListener(_onControllerChanged);
     _inAppAlertSub = widget.controller.notificationService.inAppAlerts.listen((rec) {
       if (!mounted) return;
       _bannerTimer?.cancel();
@@ -80,15 +77,12 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!mounted) return;
       if (widget.controller.notificationService.pendingOpenUpdate) {
         _handleOpenUpdateNotification();
-      } else {
-        _maybePromptAvailableUpdate();
       }
     });
   }
 
   @override
   void dispose() {
-    widget.controller.removeListener(_onControllerChanged);
     _inAppAlertSub?.cancel();
     _openResortSub?.cancel();
     _openUpdateSub?.cancel();
@@ -98,210 +92,13 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
-  void _onControllerChanged() {
-    if (!mounted) return;
-    _maybePromptAvailableUpdate();
-  }
-
   Future<void> _handleOpenUpdateNotification() async {
     widget.controller.notificationService.pendingOpenUpdate = false;
-    final res = widget.controller.updateResult;
-    if (res?.status == UpdateStatus.updateAvailable && res?.release != null) {
-      _promptedUpdateTag = res!.release!.tagName;
-      await _showUpdateDialog(res.release!);
-      return;
-    }
+    Navigator.of(context).popUntil((route) => route.isFirst);
     final fresh = await widget.controller.checkForUpdates();
     if (!mounted) return;
-    if (fresh.status == UpdateStatus.updateAvailable && fresh.release != null) {
-      _promptedUpdateTag = fresh.release!.tagName;
-      await _showUpdateDialog(fresh.release!);
-    } else {
+    if (fresh.status != UpdateStatus.updateAvailable || fresh.release == null) {
       _openSettings();
-    }
-  }
-
-  void _maybePromptAvailableUpdate() {
-    final res = widget.controller.updateResult;
-    final rel = res?.release;
-    if (res?.status != UpdateStatus.updateAvailable || rel == null) return;
-    if (_promptedUpdateTag == rel.tagName || _updateDialogOpen) return;
-    _promptedUpdateTag = rel.tagName;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _updateDialogOpen) return;
-      _showUpdateDialog(rel);
-    });
-  }
-
-  Future<void> _showUpdateDialog(ReleaseInfo release) async {
-    if (_updateDialogOpen || !mounted) return;
-    _updateDialogOpen = true;
-    try {
-      await showDialog<void>(
-        context: context,
-        builder: (ctx) => ListenableBuilder(
-          listenable: widget.controller,
-          builder: (context, _) {
-            final c = widget.controller;
-            final p = context.cota;
-            final sizeLabel = Platform.isAndroid && release.apkSizeMb != null
-                ? ' (${release.apkSizeMb!.toStringAsFixed(1)} MB)'
-                : '';
-            return Dialog(
-              backgroundColor: p.surface,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(22),
-                side: BorderSide(color: p.borderStrong),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 50,
-                      height: 50,
-                      decoration: BoxDecoration(
-                        color: p.accent,
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Icon(Icons.system_update_rounded, size: 26, color: p.accentInk),
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      'Nueva versión v${release.version}',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w700,
-                        color: p.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'Tienes instalada la v${c.currentVersion}. Actualiza a la v${release.version}$sizeLabel sin perder tus favoritos ni alertas.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 13, color: p.textSecondary, height: 1.45),
-                    ),
-                    if (c.isDownloadingUpdate) ...[
-                      const SizedBox(height: 16),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              c.updateDownloadProgress > 0
-                                  ? 'Descargando actualización…'
-                                  : 'Iniciando descarga…',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: p.textPrimary,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            '${(c.updateDownloadProgress * 100).round()}%',
-                            style: monoStyle(
-                              context,
-                              size: 12,
-                              weight: FontWeight.w700,
-                              color: p.textPrimary,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(99),
-                        child: LinearProgressIndicator(
-                          value: c.updateDownloadProgress > 0 ? c.updateDownloadProgress : null,
-                          minHeight: 8,
-                          backgroundColor: p.surface3,
-                          valueColor: AlwaysStoppedAnimation(p.accent),
-                        ),
-                      ),
-                    ],
-                    if (c.updateDownloadError != null) ...[
-                      const SizedBox(height: 10),
-                      Text(
-                        c.updateDownloadError!,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 12, color: p.textSecondary),
-                      ),
-                    ],
-                    const SizedBox(height: 18),
-                    if (c.isDownloadingUpdate)
-                      SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: p.textPrimary,
-                            side: BorderSide(color: p.borderStrong),
-                            minimumSize: const Size.fromHeight(42),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                          ),
-                          onPressed: () => Navigator.of(ctx).pop(),
-                          child: const Text('Seguir en segundo plano'),
-                        ),
-                      )
-                    else
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton(
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: p.textPrimary,
-                                side: BorderSide(color: p.borderStrong),
-                                minimumSize: const Size.fromHeight(42),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                              ),
-                              onPressed: () => Navigator.of(ctx).pop(),
-                              child: const Text('Más tarde'),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: ElevatedButton(
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: p.accent,
-                                foregroundColor: p.accentInk,
-                                elevation: 0,
-                                minimumSize: const Size.fromHeight(42),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                              ),
-                              onPressed: () async {
-                                if (Platform.isAndroid) {
-                                  await c.installLatestAndroidApk();
-                                } else {
-                                  final url = release.htmlUrl.isNotEmpty
-                                      ? release.htmlUrl
-                                      : 'https://github.com/${c.githubRepo}/releases';
-                                  await launchUrl(
-                                    Uri.parse(url),
-                                    mode: LaunchMode.externalApplication,
-                                  );
-                                  if (ctx.mounted) Navigator.of(ctx).pop();
-                                }
-                              },
-                              child: Text(
-                                Platform.isAndroid ? 'Actualizar' : 'Ver en GitHub',
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                  ],
-                ),
-              ),
-            );
-          },
-        ),
-      );
-    } finally {
-      _updateDialogOpen = false;
     }
   }
 
@@ -635,125 +432,174 @@ class _HomeScreenState extends State<HomeScreen> {
                     if (c.updateResult?.status == UpdateStatus.updateAvailable &&
                         c.updateResult?.release != null &&
                         !c.updateBannerDismissed) ...[
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        margin: const EdgeInsets.only(bottom: 12),
-                        decoration: BoxDecoration(
-                          color: p.accent,
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    'Nueva versión v${c.updateResult!.release!.version} disponible',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w700,
-                                      color: p.accentInk,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                GestureDetector(
-                                  onTap: c.dismissUpdateBanner,
-                                  child: Icon(Icons.close_rounded, size: 16, color: p.accentInk),
-                                ),
-                              ],
+                      Builder(
+                        builder: (context) {
+                          final release = c.updateResult!.release!;
+                          final sizeLabel = Platform.isAndroid && release.apkSizeMb != null
+                              ? ' · ${release.apkSizeMb!.toStringAsFixed(1)} MB'
+                              : '';
+                          return Container(
+                            padding: const EdgeInsets.all(14),
+                            margin: const EdgeInsets.only(bottom: 12),
+                            decoration: BoxDecoration(
+                              color: p.surface,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(color: p.borderStrong),
                             ),
-                            const SizedBox(height: 6),
-                            if (c.isDownloadingUpdate) ...[
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      c.updateDownloadProgress > 0
-                                          ? 'Descargando actualización…'
-                                          : 'Iniciando descarga…',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w600,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Container(
+                                      width: 32,
+                                      height: 32,
+                                      decoration: BoxDecoration(
+                                        color: p.accent,
+                                        borderRadius: BorderRadius.circular(9),
+                                      ),
+                                      child: Icon(
+                                        Icons.system_update_rounded,
+                                        size: 18,
                                         color: p.accentInk,
                                       ),
                                     ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            'Nueva versión v${release.version}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: p.textPrimary,
+                                            ),
+                                          ),
+                                          Text(
+                                            'Instalada v${c.currentVersion}$sizeLabel',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: monoStyle(
+                                              context,
+                                              size: 10.5,
+                                              color: p.textMuted,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    if (!c.isDownloadingUpdate) ...[
+                                      const SizedBox(width: 8),
+                                      GestureDetector(
+                                        onTap: c.dismissUpdateBanner,
+                                        child: Icon(
+                                          Icons.close_rounded,
+                                          size: 18,
+                                          color: p.textMuted,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                const SizedBox(height: 10),
+                                if (c.isDownloadingUpdate) ...[
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          c.updateDownloadProgress > 0
+                                              ? 'Descargando actualización…'
+                                              : 'Iniciando descarga…',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                            color: p.textPrimary,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        '${(c.updateDownloadProgress * 100).round()}%',
+                                        style: monoStyle(
+                                          context,
+                                          size: 12,
+                                          weight: FontWeight.w700,
+                                          color: p.textPrimary,
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                  const SizedBox(width: 8),
+                                  const SizedBox(height: 7),
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(99),
+                                    child: LinearProgressIndicator(
+                                      value: c.updateDownloadProgress > 0
+                                          ? c.updateDownloadProgress
+                                          : null,
+                                      minHeight: 8,
+                                      backgroundColor: p.surface3,
+                                      valueColor: AlwaysStoppedAnimation(p.accent),
+                                    ),
+                                  ),
+                                ] else ...[
                                   Text(
-                                    '${(c.updateDownloadProgress * 100).round()}%',
-                                    style: monoStyle(
-                                      context,
-                                      size: 11.5,
-                                      weight: FontWeight.w700,
-                                      color: p.accentInk,
+                                    c.updateDownloadError ??
+                                        'Actualiza directamente sin perder tus favoritos ni alertas.',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: p.textSecondary,
+                                      height: 1.35,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  SizedBox(
+                                    width: double.infinity,
+                                    height: 38,
+                                    child: ElevatedButton.icon(
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: p.accent,
+                                        foregroundColor: p.accentInk,
+                                        elevation: 0,
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(10),
+                                        ),
+                                      ),
+                                      onPressed: () async {
+                                        if (Platform.isAndroid) {
+                                          await c.installLatestAndroidApk();
+                                        } else {
+                                          final url = release.htmlUrl.isNotEmpty
+                                              ? release.htmlUrl
+                                              : 'https://github.com/${c.githubRepo}/releases';
+                                          await launchUrl(
+                                            Uri.parse(url),
+                                            mode: LaunchMode.externalApplication,
+                                          );
+                                        }
+                                      },
+                                      icon: const Icon(Icons.download_rounded, size: 16),
+                                      label: Text(
+                                        Platform.isAndroid
+                                            ? 'Actualizar ahora'
+                                            : 'Ver actualización (iOS)',
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ],
-                              ),
-                              const SizedBox(height: 6),
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(99),
-                                child: LinearProgressIndicator(
-                                  value: c.updateDownloadProgress > 0
-                                      ? c.updateDownloadProgress
-                                      : null,
-                                  minHeight: 8,
-                                  backgroundColor: p.accentInk.withValues(alpha: 0.18),
-                                  valueColor: AlwaysStoppedAnimation(p.accentInk),
-                                ),
-                              ),
-                            ] else ...[
-                              Text(
-                                c.updateDownloadError ??
-                                    'Actualiza directamente sin perder tus favoritos ni alertas.',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  color: p.accentInk.withValues(alpha: 0.85),
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              SizedBox(
-                                height: 34,
-                                child: OutlinedButton(
-                                  style: OutlinedButton.styleFrom(
-                                    foregroundColor: p.accentInk,
-                                    side: BorderSide(color: p.accentInk.withValues(alpha: 0.45)),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(9),
-                                    ),
-                                  ),
-                                  onPressed: () async {
-                                    if (Platform.isAndroid) {
-                                      await c.installLatestAndroidApk();
-                                    } else {
-                                      final url = c.updateResult?.release?.htmlUrl ??
-                                          'https://github.com/${c.githubRepo}/releases';
-                                      await launchUrl(
-                                        Uri.parse(url),
-                                        mode: LaunchMode.externalApplication,
-                                      );
-                                    }
-                                  },
-                                  child: Text(
-                                    Platform.isAndroid
-                                        ? 'Actualizar ahora'
-                                        : 'Ver actualización (iOS)',
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
+                              ],
+                            ),
+                          );
+                        },
                       ),
                     ],
                     if (!c.notificationsEnabled) ...[
