@@ -38,14 +38,14 @@ class _HomeScreenState extends State<HomeScreen> {
   static const _allSortOptions = [
     (ResortSortKey.country, 'País · A–Z'),
     (ResortSortKey.snowDepth, 'Espesor (cm)'),
-    (ResortSortKey.kmOpen, 'Km actuales'),
+    (ResortSortKey.kmOpen, 'Km abiertos'),
     (ResortSortKey.kmTotal, 'Km totales'),
     (ResortSortKey.name, 'Nombre'),
   ];
 
   static const _favSortOptions = [
     (ResortSortKey.snowDepth, 'Espesor (cm)'),
-    (ResortSortKey.kmOpen, 'Km actuales'),
+    (ResortSortKey.kmOpen, 'Km abiertos'),
     (ResortSortKey.kmTotal, 'Km totales'),
     (ResortSortKey.name, 'Nombre'),
   ];

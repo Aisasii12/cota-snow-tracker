@@ -370,9 +370,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
 
     if (res.live) {
       _recordTodaySnapshots();
-      await _evaluateAlertTransitions(
-        snowExpectedSoonIds: res.snowExpectedSoonIds,
-      );
+      await _evaluateAlertTransitions();
     }
 
     await _persist();
@@ -448,9 +446,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Evaluates real snowfall start/end transitions with shared worker state and
   /// real-time dry confirmation (>= 2 dry checks AND >= 45 min without snowfall).
-  Future<void> _evaluateAlertTransitions({
-    Set<String> snowExpectedSoonIds = const {},
-  }) async {
+  Future<void> _evaluateAlertTransitions() async {
     if (!notificationsEnabled) return;
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final todayEpochDay = nowMs ~/ 86400000;
@@ -477,6 +473,14 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
         });
       } catch (_) {}
     }
+
+    final pausingResorts = resorts.where((r) {
+      if (!subscribedResorts.contains(r.id) || r.isSnowingNow) return false;
+      return _snowSnapshots[r.id]?['wasSnowing'] == true;
+    }).toList();
+    final snowExpectedSoonIds = pausingResorts.isNotEmpty
+        ? await weatherService.fetchSnowExpectedSoonIds(pausingResorts)
+        : const <String>{};
 
     for (final resort in resorts) {
       if (!subscribedResorts.contains(resort.id)) continue;

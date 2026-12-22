@@ -38,12 +38,12 @@ El workflow `.github/workflows/build_mobile.yml` utiliza estos secretos en **Set
 
 ## Cómo publicar una nueva versión
 
-1. Sube la versión y el `versionCode` en `pubspec.yaml` (por ejemplo, `version: 1.3.8+10`).
+1. Sube la versión y el `versionCode` en `pubspec.yaml` (por ejemplo, `version: 1.3.9+10`).
 2. Haz commit, crea el tag `vX.Y.Z` y súbelo:
    ```bash
    git add .
-   git commit -m "release: v1.3.8"
-   git tag v1.3.8
+   git commit -m "release: v1.3.9"
+   git tag v1.3.9
    git push origin main --tags
    ```
 3. **GitHub Actions** ejecutará `flutter analyze` y `flutter test`, compilará el `.apk` y el `.ipa`, publicará la Release en GitHub y enviará automáticamente el aviso push a los móviles Android.

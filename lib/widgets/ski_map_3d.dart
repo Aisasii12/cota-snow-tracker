@@ -36,6 +36,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
   bool _is3D = true;
   String _openFilter = 'all'; // 'all' | 'open' | 'closed'
   bool _showLifts = true;
+  String _liftFilter = 'all'; // 'all' | 'open' | 'closed'
   final Set<String> _visiblePois = {'wc', 'cafe', 'rental', 'school', 'parking', 'medical'};
 
   OsmPiste? _selectedPiste;
@@ -405,6 +406,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
       'is3D': _is3D,
       'openFilter': _openFilter,
       'showLifts': _showLifts,
+      'liftFilter': _liftFilter,
       'visiblePois': _visiblePois.toList(),
       'tileProxyBase': _tileProxyBase,
       'pistes': data.pistes
@@ -442,6 +444,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
     final cfg = {
       'openFilter': _openFilter,
       'showLifts': _showLifts,
+      'liftFilter': _liftFilter,
       'visiblePois': _visiblePois.toList(),
       'selectedPisteId': _selectedPiste?.id,
       'selectedLiftId': _selectedLift?.id,
@@ -640,13 +643,22 @@ class _SkiMap3DState extends State<SkiMap3D> {
   Widget build(BuildContext context) {
     final p = context.cota;
     final allPistes = _osmData?.pistes ?? const <OsmPiste>[];
+    final allLifts = _osmData?.lifts ?? const <OsmLift>[];
     final allPois = _osmData?.pois ?? const <OsmPoi>[];
     final openCount = allPistes.where((e) => e.open).length;
     final closedCount = allPistes.length - openCount;
+    final openLiftsCount = allLifts.where((e) => e.open).length;
+    final closedLiftsCount = allLifts.length - openLiftsCount;
 
     final filteredPistes = allPistes.where((e) {
       if (_openFilter == 'open') return e.open;
       if (_openFilter == 'closed') return !e.open;
+      return true;
+    }).toList();
+
+    final filteredLifts = allLifts.where((e) {
+      if (_liftFilter == 'open') return e.open;
+      if (_liftFilter == 'closed') return !e.open;
       return true;
     }).toList();
 
@@ -717,47 +729,46 @@ class _SkiMap3DState extends State<SkiMap3D> {
               ),
             ),
             // Live GPS altitude & detected piste/lift pill (placed above legend bar for full width & zero button overlap)
-            if (_gpsEnabled || _gpsError != null)
-              Positioned(
-                bottom: 38,
-                left: 10,
-                right: 10,
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: _buildGpsPill(p),
-                ),
-              ),
-            // Bottom legend bar
+              // Aviso GPS + leyenda en una misma columna inferior para que jamás se solapen
             Positioned(
               bottom: 8,
               left: 10,
               right: 10,
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: p.bg.withValues(alpha: 0.88),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: p.border),
-                  ),
-                  child: Wrap(
-                    spacing: 2,
-                    runSpacing: 2,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      _legendDot(difficultyColor('green', p.isDark), 'V'),
-                      _legendDot(difficultyColor('blue', p.isDark), 'A'),
-                      _legendDot(difficultyColor('red', p.isDark), 'R'),
-                      _legendDot(difficultyColor('black', p.isDark), 'N', isBlack: true),
-                      const SizedBox(width: 4),
-                      Text(
-                        '— Abierta  -- Cerrada · 2 dedos: rotar/inclinar',
-                        style: monoStyle(context, size: 8.5, color: p.textSecondary),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (_gpsEnabled || _gpsError != null) ...[
+                    _buildGpsPill(p),
+                    const SizedBox(height: 6),
+                  ],
+                  IgnorePointer(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: p.bg.withValues(alpha: 0.88),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: p.border),
                       ),
-                    ],
+                      child: Wrap(
+                        spacing: 2,
+                        runSpacing: 2,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          _legendDot(difficultyColor('green', p.isDark), 'V'),
+                          _legendDot(difficultyColor('blue', p.isDark), 'A'),
+                          _legendDot(difficultyColor('red', p.isDark), 'R'),
+                          _legendDot(difficultyColor('black', p.isDark), 'N', isBlack: true),
+                          const SizedBox(width: 4),
+                          Text(
+                            '— Abierta  -- Cerrada · 2 dedos: rotar/inclinar',
+                            style: monoStyle(context, size: 8.5, color: p.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
             ),
           ],
@@ -789,18 +800,31 @@ class _SkiMap3DState extends State<SkiMap3D> {
                 _statusFilterChip('Todas (${allPistes.length})', 'all'),
                 _statusFilterChip('Abiertas ($openCount)', 'open'),
                 _statusFilterChip('Cerradas ($closedCount)', 'closed'),
-                const SizedBox(width: 4),
-                _toggleLayerChip('Remontes (${_osmData?.lifts.length ?? 0})', Icons.cable_rounded, _showLifts, () {
-                  widget.onTapHaptic?.call();
-                  setState(() {
-                    _showLifts = !_showLifts;
-                    if (!_showLifts) _selectedLift = null;
-                  });
-                  _pushFiltersToWebView();
-                }),
               ],
             ),
           ),
+          if (allLifts.isNotEmpty) ...[
+            const SizedBox(height: 7),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  _toggleLayerChip('Remontes (${allLifts.length})', Icons.cable_rounded, _showLifts, () {
+                    widget.onTapHaptic?.call();
+                    setState(() {
+                      _showLifts = !_showLifts;
+                      if (!_showLifts) _selectedLift = null;
+                    });
+                    _pushFiltersToWebView();
+                  }),
+                  const SizedBox(width: 6),
+                  _liftFilterChip('Todos (${allLifts.length})', 'all'),
+                  _liftFilterChip('Abiertos ($openLiftsCount)', 'open'),
+                  _liftFilterChip('Cerrados ($closedLiftsCount)', 'closed'),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 7),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -904,6 +928,71 @@ class _SkiMap3DState extends State<SkiMap3D> {
                                   ? p.accentInk
                                   : (piste.open ? p.textPrimary : p.textMuted),
                               decoration: piste.open ? null : TextDecoration.lineThrough,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+          if (_showLifts && _liftFilter != 'all' && filteredLifts.isNotEmpty) ...[
+            const SizedBox(height: 7),
+            SizedBox(
+              height: 32,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: filteredLifts.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 6),
+                itemBuilder: (context, idx) {
+                  final lift = filteredLifts[idx];
+                  final selected = _selectedLift?.id == lift.id;
+                  final statusCol = lift.open
+                      ? const Color(0xFF22C55E)
+                      : const Color(0xFFEF4444);
+                  return GestureDetector(
+                    onTap: () {
+                      widget.onTapHaptic?.call();
+                      setState(() {
+                        _selectedLift = selected ? null : lift;
+                        _selectedPiste = null;
+                        _selectedPoi = null;
+                      });
+                      if (!selected) {
+                        _webCtrl?.runJavaScript(
+                          'window.focusLift && window.focusLift(${jsonEncode(lift.id)});',
+                        );
+                      } else {
+                        _pushFiltersToWebView();
+                      }
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 9),
+                      decoration: BoxDecoration(
+                        color: selected ? p.accent : p.bg,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: selected ? p.accent : p.border),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.cable_rounded,
+                            size: 12,
+                            color: selected ? p.accentInk : statusCol,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            GpsTrackMatcher.formatLiftName(lift),
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                              color: selected
+                                  ? p.accentInk
+                                  : (lift.open ? p.textPrimary : p.textMuted),
+                              decoration: lift.open ? null : TextDecoration.lineThrough,
                             ),
                           ),
                         ],
@@ -1256,6 +1345,45 @@ class _SkiMap3DState extends State<SkiMap3D> {
         onTap: () {
           widget.onTapHaptic?.call();
           setState(() => _openFilter = key);
+          _pushFiltersToWebView();
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            color: active ? p.accent : p.bg,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: active ? p.accent : p.border),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+              color: active ? p.accentInk : p.textSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _liftFilterChip(String label, String key) {
+    final p = context.cota;
+    final active = _showLifts && _liftFilter == key;
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: GestureDetector(
+        onTap: () {
+          widget.onTapHaptic?.call();
+          setState(() {
+            _showLifts = true;
+            _liftFilter = key;
+            if (_selectedLift != null &&
+                ((key == 'open' && !_selectedLift!.open) ||
+                    (key == 'closed' && _selectedLift!.open))) {
+              _selectedLift = null;
+            }
+          });
           _pushFiltersToWebView();
         },
         child: Container(

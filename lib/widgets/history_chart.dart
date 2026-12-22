@@ -200,7 +200,9 @@ class _HistoryChartState extends State<HistoryChart> {
               const SizedBox(width: 8),
               Text(
                 _metric == _ChartMetric.snowDepth
-                    ? (widget.resort.hasRealHistory30d ? 'Meteo 30d' : 'Desliza')
+                    ? (!activePt.isEstimated
+                        ? 'Oficial'
+                        : (widget.resort.hasRealHistory30d ? 'Meteo 30d' : 'Desliza'))
                     : _metric == _ChartMetric.kmOpen
                         ? ((activePt.isEstimated || activePt.kmEstimated) ? 'Estimado' : 'Oficial')
                         : (activePt.isEstimated ? 'Estimado' : 'Oficial'),
