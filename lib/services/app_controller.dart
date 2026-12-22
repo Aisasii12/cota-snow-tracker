@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -63,6 +64,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
 
   final Map<String, Map<String, dynamic>> _snowSnapshots = {};
   final Map<String, Map<String, Map<String, dynamic>>> _dailyHistoryLog = {};
+  DateTime? _lastRemoteHistorySyncAt;
 
   ThemeMode get themeMode {
     switch (themePreference) {
@@ -298,11 +300,68 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _syncRemoteDailyHistory() async {
+    final now = DateTime.now();
+    if (_lastRemoteHistorySyncAt != null &&
+        now.difference(_lastRemoteHistorySyncAt!) < const Duration(hours: 2)) {
+      return;
+    }
+
+    final slug = githubRepo.trim().isEmpty ? AppConfig.defaultGithubRepo : githubRepo.trim();
+    final uri = Uri.parse('https://raw.githubusercontent.com/$slug/main/data/daily_history.json');
+    final headers = <String, String>{
+      'User-Agent': 'COTA-Snow-App/$currentVersion',
+    };
+    if (githubToken.trim().isNotEmpty) {
+      headers['Authorization'] = 'Bearer ${githubToken.trim()}';
+    }
+
+    try {
+      var resp = await http.get(uri, headers: headers).timeout(const Duration(seconds: 10));
+      if ((resp.statusCode == 401 || resp.statusCode == 403) &&
+          headers.containsKey('Authorization')) {
+        final publicHeaders = Map<String, String>.from(headers)..remove('Authorization');
+        resp = await http.get(uri, headers: publicHeaders).timeout(const Duration(seconds: 10));
+      }
+      if (resp.statusCode != 200) return;
+
+      final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
+      final remoteResorts = decoded['resorts'];
+      if (remoteResorts is! Map<String, dynamic>) return;
+
+      final todayIso =
+          '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+
+      remoteResorts.forEach((resortId, daysRaw) {
+        if (daysRaw is! Map<String, dynamic>) return;
+        final target = _dailyHistoryLog.putIfAbsent(resortId, () => {});
+        daysRaw.forEach((iso, entryRaw) {
+          if (entryRaw is! Map<String, dynamic>) return;
+          if (iso != todayIso || !target.containsKey(iso)) {
+            target[iso] = Map<String, dynamic>.from(entryRaw);
+          }
+        });
+        if (target.length > 35) {
+          final keys = target.keys.toList()..sort();
+          while (target.length > 35) {
+            target.remove(keys.removeAt(0));
+          }
+        }
+      });
+
+      _lastRemoteHistorySyncAt = now;
+    } catch (_) {
+      // Si no hay conexión o aún no existe el archivo en el repo, sigue con el log local
+    }
+  }
+
   Future<bool> syncNow({bool silent = false}) async {
     if (isSyncing) return isLiveConnected;
     isSyncing = true;
     if (!silent) notifyListeners();
 
+    await _syncRemoteDailyHistory();
+    final res = await weatherService.refreshAll(resorts, allDailyLogs: _dailyHistoryLog);
     final res = await weatherService.refreshAll(resorts, allDailyLogs: _dailyHistoryLog);
     isSyncing = false;
     isLiveConnected = res.live;

@@ -1,0 +1,49 @@
+name: Update Official 30d Snow History (Infonieve)
+
+on:
+  schedule:
+    # 10:30 CET y 17:30 CET (09:30 y 16:30 UTC) todos los días
+    - cron: '30 9 * * *'
+    - cron: '30 16 * * *'
+  workflow_dispatch:
+    inputs:
+      force_backfill:
+        description: 'Re-descargar los últimos 30 días completos'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  update_history:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Fetch official Infonieve daily history
+        env:
+          FORCE_BACKFILL: ${{ github.event.inputs.force_backfill }}
+        run: |
+          if [ "$FORCE_BACKFILL" = "true" ]; then
+            python3 scripts/update_daily_history.py --days 30 --force-backfill
+          else
+            python3 scripts/update_daily_history.py --days 30
+          fi
+
+      - name: Commit & push updated daily_history.json
+        run: |
+          if git diff --quiet data/daily_history.json 2>/dev/null && [ -z "$(git status --porcelain data/daily_history.json)" ]; then
+            echo "No changes in data/daily_history.json"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/daily_history.json
+          git commit -m "chore(data): actualiza histórico oficial 30d [skip ci]"
+          git push origin HEAD:main
