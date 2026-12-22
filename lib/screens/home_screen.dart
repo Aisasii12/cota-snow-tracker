@@ -184,20 +184,44 @@ class _HomeScreenState extends State<HomeScreen> {
                       style: TextStyle(fontSize: 13, color: p.textSecondary, height: 1.45),
                     ),
                     if (c.isDownloadingUpdate) ...[
-                      const SizedBox(height: 14),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              c.updateDownloadProgress > 0
+                                  ? 'Descargando actualización…'
+                                  : 'Iniciando descarga…',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: p.textPrimary,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '${(c.updateDownloadProgress * 100).round()}%',
+                            style: monoStyle(
+                              context,
+                              size: 12,
+                              weight: FontWeight.w700,
+                              color: p.textPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
                       ClipRRect(
                         borderRadius: BorderRadius.circular(99),
                         child: LinearProgressIndicator(
                           value: c.updateDownloadProgress > 0 ? c.updateDownloadProgress : null,
-                          minHeight: 5,
+                          minHeight: 8,
                           backgroundColor: p.surface3,
                           valueColor: AlwaysStoppedAnimation(p.accent),
                         ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'Descargando actualización: ${(c.updateDownloadProgress * 100).round()}%',
-                        style: monoStyle(context, size: 11, color: p.textMuted),
                       ),
                     ],
                     if (c.updateDownloadError != null) ...[
@@ -209,55 +233,66 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ],
                     const SizedBox(height: 18),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton(
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: p.textPrimary,
-                              side: BorderSide(color: p.borderStrong),
-                              minimumSize: const Size.fromHeight(42),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                            ),
-                            onPressed: () => Navigator.of(ctx).pop(),
-                            child: Text(c.isDownloadingUpdate ? 'Ocultar' : 'Más tarde'),
+                    if (c.isDownloadingUpdate)
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: p.textPrimary,
+                            side: BorderSide(color: p.borderStrong),
+                            minimumSize: const Size.fromHeight(42),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                           ),
+                          onPressed: () => Navigator.of(ctx).pop(),
+                          child: const Text('Seguir en segundo plano'),
                         ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: ElevatedButton(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: p.accent,
-                              foregroundColor: p.accentInk,
-                              elevation: 0,
-                              minimumSize: const Size.fromHeight(42),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                            ),
-                            onPressed: c.isDownloadingUpdate
-                                ? null
-                                : () async {
-                                    if (Platform.isAndroid) {
-                                      await c.installLatestAndroidApk();
-                                    } else {
-                                      final url = release.htmlUrl.isNotEmpty
-                                          ? release.htmlUrl
-                                          : 'https://github.com/${c.githubRepo}/releases';
-                                      await launchUrl(
-                                        Uri.parse(url),
-                                        mode: LaunchMode.externalApplication,
-                                      );
-                                      if (ctx.mounted) Navigator.of(ctx).pop();
-                                    }
-                                  },
-                            child: Text(
-                              c.isDownloadingUpdate
-                                  ? 'Descargando…'
-                                  : (Platform.isAndroid ? 'Actualizar' : 'Ver en GitHub'),
+                      )
+                    else
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: p.textPrimary,
+                                side: BorderSide(color: p.borderStrong),
+                                minimumSize: const Size.fromHeight(42),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              ),
+                              onPressed: () => Navigator.of(ctx).pop(),
+                              child: const Text('Más tarde'),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: ElevatedButton(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: p.accent,
+                                foregroundColor: p.accentInk,
+                                elevation: 0,
+                                minimumSize: const Size.fromHeight(42),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              ),
+                              onPressed: () async {
+                                if (Platform.isAndroid) {
+                                  await c.installLatestAndroidApk();
+                                } else {
+                                  final url = release.htmlUrl.isNotEmpty
+                                      ? release.htmlUrl
+                                      : 'https://github.com/${c.githubRepo}/releases';
+                                  await launchUrl(
+                                    Uri.parse(url),
+                                    mode: LaunchMode.externalApplication,
+                                  );
+                                  if (ctx.mounted) Navigator.of(ctx).pop();
+                                }
+                              },
+                              child: Text(
+                                Platform.isAndroid ? 'Actualizar' : 'Ver en GitHub',
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                   ],
                 ),
               ),
@@ -598,6 +633,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                   children: [
                     if (c.updateResult?.status == UpdateStatus.updateAvailable &&
+                        c.updateResult?.release != null &&
                         !c.updateBannerDismissed) ...[
                       Container(
                         padding: const EdgeInsets.all(12),
@@ -630,51 +666,92 @@ class _HomeScreenState extends State<HomeScreen> {
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 4),
-                            Text(
-                              c.isDownloadingUpdate
-                                  ? 'Descargando actualización: ${(c.updateDownloadProgress * 100).round()}%...'
-                                  : 'Actualiza directamente sin perder tus favoritos ni alertas.',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                color: p.accentInk.withValues(alpha: 0.8),
+                            const SizedBox(height: 6),
+                            if (c.isDownloadingUpdate) ...[
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      c.updateDownloadProgress > 0
+                                          ? 'Descargando actualización…'
+                                          : 'Iniciando descarga…',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: p.accentInk,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    '${(c.updateDownloadProgress * 100).round()}%',
+                                    style: monoStyle(
+                                      context,
+                                      size: 11.5,
+                                      weight: FontWeight.w700,
+                                      color: p.accentInk,
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ),
-                            const SizedBox(height: 8),
-                            SizedBox(
-                              height: 34,
-                              child: OutlinedButton(
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: p.accentInk,
-                                  side: BorderSide(color: p.accentInk.withValues(alpha: 0.4)),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(9),
+                              const SizedBox(height: 6),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(99),
+                                child: LinearProgressIndicator(
+                                  value: c.updateDownloadProgress > 0
+                                      ? c.updateDownloadProgress
+                                      : null,
+                                  minHeight: 8,
+                                  backgroundColor: p.accentInk.withValues(alpha: 0.18),
+                                  valueColor: AlwaysStoppedAnimation(p.accentInk),
+                                ),
+                              ),
+                            ] else ...[
+                              Text(
+                                c.updateDownloadError ??
+                                    'Actualiza directamente sin perder tus favoritos ni alertas.',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: p.accentInk.withValues(alpha: 0.85),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              SizedBox(
+                                height: 34,
+                                child: OutlinedButton(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: p.accentInk,
+                                    side: BorderSide(color: p.accentInk.withValues(alpha: 0.45)),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(9),
+                                    ),
+                                  ),
+                                  onPressed: () async {
+                                    if (Platform.isAndroid) {
+                                      await c.installLatestAndroidApk();
+                                    } else {
+                                      final url = c.updateResult?.release?.htmlUrl ??
+                                          'https://github.com/${c.githubRepo}/releases';
+                                      await launchUrl(
+                                        Uri.parse(url),
+                                        mode: LaunchMode.externalApplication,
+                                      );
+                                    }
+                                  },
+                                  child: Text(
+                                    Platform.isAndroid
+                                        ? 'Actualizar ahora'
+                                        : 'Ver actualización (iOS)',
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                    ),
                                   ),
                                 ),
-                                onPressed: c.isDownloadingUpdate
-                                    ? null
-                                    : () async {
-                                        if (Platform.isAndroid) {
-                                          await c.installLatestAndroidApk();
-                                        } else {
-                                          final url = c.updateResult?.release?.htmlUrl ??
-                                              'https://github.com/${c.githubRepo}/releases';
-                                          await launchUrl(
-                                            Uri.parse(url),
-                                            mode: LaunchMode.externalApplication,
-                                          );
-                                        }
-                                      },
-                                child: Text(
-                                  c.isDownloadingUpdate
-                                      ? 'Descargando…'
-                                      : (Platform.isAndroid
-                                          ? 'Actualizar ahora'
-                                          : 'Ver actualización (iOS)'),
-                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                                ),
                               ),
-                            ),
+                            ],
                           ],
                         ),
                       ),

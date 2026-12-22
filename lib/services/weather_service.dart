@@ -9,6 +9,7 @@ class WeatherSyncResult {
   final bool live;
   final bool snowReportsLive;
   final int updatedSnowReports;
+  final Set<String> snowExpectedSoonIds;
   final DateTime timestamp;
   final String? error;
 
@@ -16,6 +17,7 @@ class WeatherSyncResult {
     required this.live,
     this.snowReportsLive = false,
     this.updatedSnowReports = 0,
+    this.snowExpectedSoonIds = const {},
     required this.timestamp,
     this.error,
   });
@@ -305,12 +307,16 @@ class WeatherService {
           continue;
         }
 
-        // Si ese día sí tenía pistas reales guardadas pero faltaban los km,
-        // conservamos las pistas reales y estimamos solo los km proporcionalmente.
-        if (loggedPistes > 0 && resort.kmTotal > 0 && resort.pistesTotal > 0) {
-          final fallbackKm = double.parse(
-            ((resort.kmTotal * loggedPistes) / resort.pistesTotal).toStringAsFixed(1),
-          );
+        // Si ese día tenía pistas reales pero faltaban los km, suma las longitudes
+        // reales de las pistas abiertas en OpenStreetMap (y solo usa proporción si no hay OSM).
+        if (loggedPistes > 0) {
+          final osmKm = OsmMapService.estimateOpenKmForPisteCountSync(resort, loggedPistes);
+          final fallbackKm = osmKm ??
+              ((resort.kmTotal > 0 && resort.pistesTotal > 0)
+                  ? double.parse(
+                      ((resort.kmTotal * loggedPistes) / resort.pistesTotal).toStringAsFixed(1),
+                    )
+                  : 0.0);
           pts.add(HistoryPoint(
             daysAgo: daysAgo,
             snowDepthCm: loggedDepth,
@@ -347,8 +353,12 @@ class WeatherService {
       } else {
         final depthRatio = (depths[i] / maxDepthRef).clamp(0.0, 1.0);
         final openFactor = depths[i] < 5 ? 0.0 : math.pow(depthRatio, 0.75).toDouble();
-        final estKm = double.parse((effectiveKmToday * openFactor).toStringAsFixed(1));
         final estPistes = (resort.pistesOpen * openFactor).round();
+        final osmEstKm = (estPistes > 0 && (resort.kmOpenEstimated || kmMissingToday))
+            ? OsmMapService.estimateOpenKmForPisteCountSync(resort, estPistes)
+            : null;
+        final estKm = osmEstKm ??
+            double.parse((effectiveKmToday * openFactor).toStringAsFixed(1));
         pts.add(HistoryPoint(
           daysAgo: daysAgo,
           snowDepthCm: depths[i],
@@ -743,6 +753,7 @@ class WeatherService {
     bool forceRefresh = false,
     void Function()? onPartialUpdate,
   }) async {
+    await OsmMapService.preload();
     final detailFuture = infonieveService.fetchResortDetailReport(
       resort,
       forceRefresh: forceRefresh,
@@ -901,6 +912,7 @@ class WeatherService {
     List<Resort> resorts, {
     Map<String, Map<String, Map<String, dynamic>>>? allDailyLogs,
   }) async {
+    await OsmMapService.preload();
     if (resorts.isEmpty) {
       return WeatherSyncResult(live: false, timestamp: DateTime.now());
     }
@@ -916,6 +928,7 @@ class WeatherService {
       'https://api.open-meteo.com/v1/forecast'
       '?latitude=$lats&longitude=$lons&elevation=$elevs'
       '&current=temperature_2m,apparent_temperature,snowfall,snow_depth,weather_code,wind_speed_10m'
+      '&hourly=snowfall'
       '&daily=weather_code,temperature_2m_max,temperature_2m_min,snowfall_sum,precipitation_probability_max'
       '${includePast30d ? '&past_days=30' : ''}&forecast_days=8&timezone=Europe%2FMadrid',
     );
@@ -948,6 +961,7 @@ class WeatherService {
     }
 
     bool weatherLive = false;
+    final snowExpectedSoonIds = <String>{};
     if (weatherResp != null) {
       try {
         final decoded = jsonDecode(weatherResp.body);
@@ -1016,6 +1030,25 @@ class WeatherService {
           } else {
             resort.isSnowingNow = false;
             resort.currentSnowRateCmH = 0;
+          }
+
+          // Comprueba si viene más nieve en las próximas 3 horas (misma regla que SnowCheckWorker.kt)
+          final hourly = entry['hourly'] as Map<String, dynamic>?;
+          final curTimeStr = cur['time']?.toString() ?? '';
+          final hTimes = (hourly?['time'] as List?)?.map((e) => e.toString()).toList();
+          final hSnow = hourly?['snowfall'] as List?;
+          if (curTimeStr.length >= 13 && hTimes != null && hSnow != null) {
+            final hourPrefix = curTimeStr.substring(0, 13);
+            final curIdx = hTimes.indexWhere((t) => t.startsWith(hourPrefix));
+            if (curIdx >= 0) {
+              final endIdx = math.min(curIdx + 3, hSnow.length - 1);
+              for (int h = curIdx + 1; h <= endIdx; h++) {
+                if ((_parseNum(hSnow[h]) ?? 0.0) > 0.1) {
+                  snowExpectedSoonIds.add(resort.id);
+                  break;
+                }
+              }
+            }
           }
 
           // Rebuild 30-day history cleanly from real Open-Meteo 30d snowfall + real live numbers
@@ -1143,6 +1176,7 @@ class WeatherService {
       live: weatherLive || updatedReports > 0,
       snowReportsLive: updatedReports > 0,
       updatedSnowReports: updatedReports,
+      snowExpectedSoonIds: snowExpectedSoonIds,
       timestamp: DateTime.now(),
       error: weatherErr,
     );

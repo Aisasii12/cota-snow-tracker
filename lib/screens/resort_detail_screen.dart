@@ -75,7 +75,16 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
         : '${d.day} ${months[d.month - 1]}';
   }
 
-  String _formatLastSnowfallInterval(LastSnowfall ls) {
+  bool _isSnowfallOngoing(Resort resort, LastSnowfall ls) {
+    if (!resort.isSnowingNow) return false;
+    final endRaw = ls.endTimeIso;
+    if (endRaw == null || !endRaw.contains('T')) return false;
+    final eDt = DateTime.tryParse(endRaw);
+    if (eDt == null) return false;
+    return DateTime.now().difference(eDt).inMinutes <= 90;
+  }
+
+  String _formatLastSnowfallInterval(Resort resort, LastSnowfall ls) {
     const monthsLower = [
       'ene', 'feb', 'mar', 'abr', 'may', 'jun',
       'jul', 'ago', 'sep', 'oct', 'nov', 'dic',
@@ -84,6 +93,7 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
     String fmtHm(DateTime d) =>
         '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
 
+    final ongoing = _isSnowfallOngoing(resort, ls);
     final startRaw = ls.startTimeIso;
     final endRaw = ls.endTimeIso;
     if (startRaw != null && endRaw != null) {
@@ -93,36 +103,29 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
       if (sDt != null && eDt != null) {
         final sameDay = sDt.year == eDt.year && sDt.month == eDt.month && sDt.day == eDt.day;
         if (hasTime) {
+          if (ongoing) {
+            final now = DateTime.now();
+            final startedToday =
+                sDt.year == now.year && sDt.month == now.month && sDt.day == now.day;
+            if (startedToday) {
+              return 'Hoy desde las ${fmtHm(sDt)} · En curso';
+            }
+            return 'Desde el ${fmtDate(sDt)} ${fmtHm(sDt)} · En curso';
+          }
           if (sameDay) {
             return '${fmtDate(sDt)}, de ${fmtHm(sDt)} a ${fmtHm(eDt)}';
           }
           return 'Del ${fmtDate(sDt)} ${fmtHm(sDt)} al ${fmtDate(eDt)} ${fmtHm(eDt)}';
         }
         if (sameDay) {
-          final half = ls.durationHours ~/ 2;
-          final sApprox = DateTime(sDt.year, sDt.month, sDt.day, ls.peakHour)
-              .subtract(Duration(hours: half));
-          final eApprox = sApprox.add(Duration(hours: math.max(1, ls.durationHours)));
-          if (sApprox.day == eApprox.day) {
-            return '${fmtDate(sApprox)}, de ${fmtHm(sApprox)} a ${fmtHm(eApprox)}';
-          }
-          return 'Del ${fmtDate(sApprox)} ${fmtHm(sApprox)} al ${fmtDate(eApprox)} ${fmtHm(eApprox)}';
+          return '${fmtDate(sDt)} · aprox. ${ls.durationHours} h';
         }
         return 'Del ${fmtDate(sDt)} al ${fmtDate(eDt)}';
       }
     }
 
-    // Coherent fallback range derived from daysAgo, peakHour, and durationHours
     final endDay = DateTime.now().subtract(Duration(days: ls.daysAgo));
-    final peak = DateTime(endDay.year, endDay.month, endDay.day, ls.peakHour.clamp(0, 23));
-    final startDt = peak.subtract(Duration(hours: (ls.durationHours ~/ 2)));
-    final endDt = startDt.add(Duration(hours: math.max(1, ls.durationHours)));
-    final sameDay =
-        startDt.year == endDt.year && startDt.month == endDt.month && startDt.day == endDt.day;
-    if (sameDay) {
-      return '${fmtDate(startDt)}, de ${fmtHm(startDt)} a ${fmtHm(endDt)}';
-    }
-    return 'Del ${fmtDate(startDt)} ${fmtHm(startDt)} al ${fmtDate(endDt)} ${fmtHm(endDt)}';
+    return '${fmtDate(endDay)} · aprox. ${ls.durationHours} h';
   }
 
   (String, String) _forecastDayLabels(ForecastDay day) {
@@ -182,6 +185,7 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
             : 0.0;
 
         final ls = resort.lastSnowfall;
+        final isOngoingStorm = _isSnowfallOngoing(resort, ls);
         final maxBar = math.max(ls.depthAfterCm, 50);
         final beforeFrac = (ls.depthBeforeCm / maxBar).clamp(0.0, 1.0);
         final gainFrac =
@@ -584,7 +588,11 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                   onTapHaptic: widget.controller.triggerTapFeedback,
                 ),
                 const SizedBox(height: 22),
-                _sectionHeader(context, 'ÚLTIMA NEVADA', _formatLastSnowfallDate(ls.daysAgo)),
+                _sectionHeader(
+                  context,
+                  isOngoingStorm ? 'NEVADA EN CURSO' : 'ÚLTIMA NEVADA',
+                  isOngoingStorm ? 'Nevando ahora' : _formatLastSnowfallDate(ls.daysAgo),
+                ),
                 Container(
                   padding: const EdgeInsets.all(15),
                   decoration: BoxDecoration(
@@ -624,7 +632,7 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                                 style: monoStyle(context, size: 11, color: p.textSecondary),
                               ),
                               Text(
-                                _formatLastSnowfallDate(ls.daysAgo),
+                                isOngoingStorm ? 'En curso' : _formatLastSnowfallDate(ls.daysAgo),
                                 style: monoStyle(context, size: 11, color: p.textMuted),
                               ),
                             ],
@@ -645,7 +653,7 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                             const SizedBox(width: 6),
                             Expanded(
                               child: Text(
-                                _formatLastSnowfallInterval(ls),
+                                _formatLastSnowfallInterval(resort, ls),
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: monoStyle(

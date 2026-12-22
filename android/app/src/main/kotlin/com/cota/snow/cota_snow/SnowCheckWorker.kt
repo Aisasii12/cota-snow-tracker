@@ -71,6 +71,7 @@ class SnowCheckWorker(
             "&longitude=${lons.joinToString(",")}" +
             "&elevation=${elevs.joinToString(",")}" +
             "&current=temperature_2m,snowfall,snow_depth" +
+            "&hourly=snowfall" +
             "&daily=snowfall_sum" +
             "&forecast_days=4&timezone=Europe%2FMadrid"
 
@@ -104,6 +105,7 @@ class SnowCheckWorker(
 
         val nowMs = System.currentTimeMillis()
         val todayEpochDay = nowMs / 86_400_000L
+        val minDryDurationMs = 45L * 60_000L // 45 min reales sin nieve
 
         for (i in 0 until minOf(resorts.size, entries.length())) {
             val resort = resorts[i]
@@ -113,6 +115,7 @@ class SnowCheckWorker(
             val entry = entries.optJSONObject(i) ?: continue
             val current = entry.optJSONObject("current") ?: continue
             val daily = entry.optJSONObject("daily")
+            val hourly = entry.optJSONObject("hourly")
 
             val temp = current.optDouble("temperature_2m", 0.0).roundToInt()
             val snowRate = current.optDouble("snowfall", 0.0)
@@ -123,27 +126,69 @@ class SnowCheckWorker(
             }
             val isSnowing = snowRate > 0.05
 
+            // Comprueba si se espera nieve en las próximas 3 horas para no cerrar por una pausa corta
+            var snowExpectedSoon = false
+            val currentTime = current.optString("time", "")
+            val hourlyTimes = hourly?.optJSONArray("time")
+            val hourlySnow = hourly?.optJSONArray("snowfall")
+            if (currentTime.length >= 13 && hourlyTimes != null && hourlySnow != null) {
+                val hourPrefix = currentTime.substring(0, 13)
+                var curIdx = -1
+                for (h in 0 until hourlyTimes.length()) {
+                    if (hourlyTimes.optString(h, "").startsWith(hourPrefix)) {
+                        curIdx = h
+                        break
+                    }
+                }
+                if (curIdx >= 0) {
+                    val endIdx = minOf(curIdx + 3, hourlySnow.length() - 1)
+                    for (h in (curIdx + 1)..endIdx) {
+                        if (hourlySnow.optDouble(h, 0.0) > 0.1) {
+                            snowExpectedSoon = true
+                            break
+                        }
+                    }
+                }
+            }
+
             val dailySums = daily?.optJSONArray("snowfall_sum")
             val next48h = ((dailySums?.optDouble(1, 0.0) ?: 0.0) +
                 (dailySums?.optDouble(2, 0.0) ?: 0.0)).roundToInt()
 
             val prev = stateMap.optJSONObject(id)
-            var wasSnowing = prev?.optBoolean("wasSnowing", false) ?: false
-            var dryStreak = prev?.optInt("dryStreak", 0) ?: 0
-            var stormAccumCm = prev?.optDouble("stormAccumCm", 0.0) ?: 0.0
-            val lastCheckMs = prev?.optLong("lastCheckMs", nowMs) ?: nowMs
-            var depthBefore = prev?.optInt("depthBefore", liveDepthCm) ?: liveDepthCm
-            val pistesBefore = prev?.optInt("pistesBefore", resort.optInt("pistesOpen", 20))
-                ?: resort.optInt("pistesOpen", 20)
-            val kmBefore = prev?.optDouble("kmBefore", resort.optDouble("kmOpen", 25.0))
-                ?: resort.optDouble("kmOpen", 25.0)
-            val lastForecastAlertDay = prev?.optLong("lastForecastAlertDay", 0L) ?: 0L
+            if (prev == null) {
+                // Primera observación: guardar estado base sin disparar alerta falsa
+                val init = JSONObject().apply {
+                    put("wasSnowing", isSnowing)
+                    put("dryStreak", 0)
+                    put("drySinceMs", 0L)
+                    put("stormAccumCm", if (isSnowing) max(0.5, snowRate) else 0.0)
+                    put("lastCheckMs", nowMs)
+                    put("depthBefore", liveDepthCm)
+                    put("pistesBefore", resort.optInt("pistesOpen", 20))
+                    put("kmBefore", resort.optDouble("kmOpen", 25.0))
+                    put("lastForecastAlertDay", todayEpochDay)
+                }
+                stateMap.put(id, init)
+                continue
+            }
+
+            var wasSnowing = prev.optBoolean("wasSnowing", false)
+            var dryStreak = prev.optInt("dryStreak", 0)
+            var drySinceMs = prev.optLong("drySinceMs", 0L)
+            var stormAccumCm = prev.optDouble("stormAccumCm", 0.0)
+            val lastCheckMs = prev.optLong("lastCheckMs", nowMs)
+            var depthBefore = prev.optInt("depthBefore", liveDepthCm)
+            val pistesBefore = prev.optInt("pistesBefore", resort.optInt("pistesOpen", 20))
+            val kmBefore = prev.optDouble("kmBefore", resort.optDouble("kmOpen", 25.0))
+            val lastForecastAlertDay = prev.optLong("lastForecastAlertDay", 0L)
 
             val elapsedHours = ((nowMs - lastCheckMs).toDouble() / 3_600_000.0).coerceIn(0.15, 2.0)
 
             if (!wasSnowing && isSnowing) {
                 wasSnowing = true
                 dryStreak = 0
+                drySinceMs = 0L
                 stormAccumCm = max(0.5, snowRate * elapsedHours)
                 depthBefore = liveDepthCm
                 val rateStr = String.format(java.util.Locale.US, "%.1f", max(0.5, snowRate))
@@ -155,25 +200,40 @@ class SnowCheckWorker(
                 )
             } else if (wasSnowing && isSnowing) {
                 dryStreak = 0
+                drySinceMs = 0L
                 stormAccumCm += snowRate * elapsedHours
             } else if (wasSnowing && !isSnowing) {
-                dryStreak += 1
-                if (dryStreak >= 2) {
-                    val depthDiff = liveDepthCm - depthBefore
-                    val gainedCm = max(1, max(depthDiff, stormAccumCm.roundToInt()))
-                    val depthAfter = max(liveDepthCm, depthBefore + gainedCm)
-                    sendNotification(
-                        id = id.hashCode() + 202,
-                        title = "Nevada finalizada · $name (+$gainedCm cm)",
-                        body = "Han pasado 30 min sin precipitación. Acumulados +$gainedCm cm nuevos (espesor: $depthBefore cm → $depthAfter cm). Abre COTA para ver las pistas y km recién abiertos.",
-                        vibrate = vibrationEnabled
-                    )
-                    wasSnowing = false
+                if (snowExpectedSoon) {
+                    // Pausa breve dentro de la misma borrasca: no darla por terminada aún
                     dryStreak = 0
-                    stormAccumCm = 0.0
-                    depthBefore = liveDepthCm
+                    drySinceMs = 0L
+                } else {
+                    if (drySinceMs <= 0L) {
+                        drySinceMs = nowMs
+                        dryStreak = 1
+                    } else {
+                        dryStreak += 1
+                    }
+                    if (dryStreak >= 2 && (nowMs - drySinceMs) >= minDryDurationMs) {
+                        val depthDiff = liveDepthCm - depthBefore
+                        val gainedCm = max(1, max(depthDiff, stormAccumCm.roundToInt()))
+                        val depthAfter = max(liveDepthCm, depthBefore + gainedCm)
+                        sendNotification(
+                            id = id.hashCode() + 202,
+                            title = "Nevada finalizada · $name (+$gainedCm cm)",
+                            body = "Han pasado más de 45 min sin precipitación. Acumulados +$gainedCm cm nuevos (espesor: $depthBefore cm → $depthAfter cm). Abre COTA para ver las pistas y km recién abiertos.",
+                            vibrate = vibrationEnabled
+                        )
+                        wasSnowing = false
+                        dryStreak = 0
+                        drySinceMs = 0L
+                        stormAccumCm = 0.0
+                        depthBefore = liveDepthCm
+                    }
                 }
             } else {
+                dryStreak = 0
+                drySinceMs = 0L
                 depthBefore = liveDepthCm
             }
 
@@ -189,6 +249,7 @@ class SnowCheckWorker(
             val updated = JSONObject().apply {
                 put("wasSnowing", wasSnowing)
                 put("dryStreak", dryStreak)
+                put("drySinceMs", drySinceMs)
                 put("stormAccumCm", stormAccumCm)
                 put("lastCheckMs", nowMs)
                 put("depthBefore", depthBefore)

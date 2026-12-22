@@ -370,7 +370,9 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
 
     if (res.live) {
       _recordTodaySnapshots();
-      await _evaluateAlertTransitions();
+      await _evaluateAlertTransitions(
+        snowExpectedSoonIds: res.snowExpectedSoonIds,
+      );
     }
 
     await _persist();
@@ -444,12 +446,37 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  /// Evaluates real snowfall start/end transitions with dry-streak confirmation
-  /// (requires 2 consecutive checks with snowfall == 0 to avoid false end alerts).
-  Future<void> _evaluateAlertTransitions() async {
+  /// Evaluates real snowfall start/end transitions with shared worker state and
+  /// real-time dry confirmation (>= 2 dry checks AND >= 45 min without snowfall).
+  Future<void> _evaluateAlertTransitions({
+    Set<String> snowExpectedSoonIds = const {},
+  }) async {
     if (!notificationsEnabled) return;
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final todayEpochDay = nowMs ~/ 86400000;
+    const minDryDurationMs = 45 * 60 * 1000; // 45 min reales sin nieve
+
+    // 1. Recarga desde disco lo que haya escrito SnowCheckWorker.kt en segundo plano
+    final prefs = _prefs ?? await SharedPreferences.getInstance();
+    _prefs ??= prefs;
+    try {
+      await prefs.reload();
+    } catch (_) {}
+    final diskRaw = prefs.getString('cota_bg_snow_states');
+    if (diskRaw != null && diskRaw.isNotEmpty) {
+      try {
+        final diskMap = jsonDecode(diskRaw) as Map<String, dynamic>;
+        diskMap.forEach((id, value) {
+          if (value is! Map<String, dynamic>) return;
+          final mem = _snowSnapshots[id];
+          final diskCheckMs = (value['lastCheckMs'] as num?)?.toInt() ?? 0;
+          final memCheckMs = (mem?['lastCheckMs'] as num?)?.toInt() ?? 0;
+          if (mem == null || diskCheckMs >= memCheckMs) {
+            _snowSnapshots[id] = Map<String, dynamic>.from(value);
+          }
+        });
+      } catch (_) {}
+    }
 
     for (final resort in resorts) {
       if (!subscribedResorts.contains(resort.id)) continue;
@@ -459,6 +486,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
         _snowSnapshots[resort.id] = {
           'wasSnowing': resort.isSnowingNow,
           'dryStreak': 0,
+          'drySinceMs': 0,
           'stormAccumCm': resort.isSnowingNow ? resort.currentSnowRateCmH : 0.0,
           'lastCheckMs': nowMs,
           'depthBefore': resort.snowDepthMax,
@@ -471,6 +499,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
 
       var wasSnowing = prev['wasSnowing'] == true;
       var dryStreak = (prev['dryStreak'] as num?)?.toInt() ?? 0;
+      var drySinceMs = (prev['drySinceMs'] as num?)?.toInt() ?? 0;
       var stormAccumCm = (prev['stormAccumCm'] as num?)?.toDouble() ?? 0.0;
       final lastCheckMs = (prev['lastCheckMs'] as num?)?.toInt() ?? nowMs;
       var depthBefore = (prev['depthBefore'] as num?)?.toInt() ?? resort.snowDepthMax;
@@ -480,68 +509,88 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
 
       final elapsedHours = ((nowMs - lastCheckMs) / 3600000.0).clamp(0.01, 2.0);
 
+      var sendStart = false;
+      var sendEnd = false;
+      var endNewCm = 0;
+      var endDepthBefore = depthBefore;
+      var endDepthAfter = resort.snowDepthMax;
+      var endPistesGained = 0;
+      var endKmGained = 0.0;
+
       if (!wasSnowing && resort.isSnowingNow) {
         // Storm starts
         wasSnowing = true;
         dryStreak = 0;
+        drySinceMs = 0;
         stormAccumCm = math.max(0.5, resort.currentSnowRateCmH * elapsedHours);
         depthBefore = resort.snowDepthMax;
         pistesBefore = resort.pistesOpen;
         kmBefore = resort.kmOpen;
-        await _dispatchSnowStart(resort);
+        sendStart = true;
       } else if (wasSnowing && resort.isSnowingNow) {
         // Storm continues
         dryStreak = 0;
+        drySinceMs = 0;
         stormAccumCm += resort.currentSnowRateCmH * elapsedHours;
       } else if (wasSnowing && !resort.isSnowingNow) {
-        // Possible pause or end: wait for 2 consecutive dry readings
-        dryStreak += 1;
-        if (dryStreak >= 2) {
-          final depthDiff = resort.snowDepthMax - depthBefore;
-          final gainedCm = math.max(
-            1,
-            math.max(depthDiff, stormAccumCm.round()),
-          );
-          final depthAfter = math.max(resort.snowDepthMax, depthBefore + gainedCm);
-          final pistesGained = math.max(0, resort.pistesOpen - pistesBefore);
-          final kmGained = double.parse(
-            math.max(0.0, resort.kmOpen - kmBefore).toStringAsFixed(1),
-          );
-
-          await _dispatchSnowEnd(
-            resort,
-            newCm: gainedCm,
-            depthBefore: depthBefore,
-            depthAfter: depthAfter,
-            pistesGained: pistesGained,
-            kmGained: kmGained,
-          );
-
-          wasSnowing = false;
+        if (snowExpectedSoonIds.contains(resort.id)) {
+          // Pausa breve dentro de la misma borrasca: no darla por terminada aún
           dryStreak = 0;
-          stormAccumCm = 0.0;
-          depthBefore = resort.snowDepthMax;
-          pistesBefore = resort.pistesOpen;
-          kmBefore = resort.kmOpen;
+          drySinceMs = 0;
+        } else {
+          // Posible pausa o fin: exigir >= 2 lecturas secas Y >= 45 min reales sin nieve
+          if (drySinceMs <= 0) {
+            drySinceMs = nowMs;
+            dryStreak = 1;
+          } else {
+            dryStreak += 1;
+          }
+          if (dryStreak >= 2 && (nowMs - drySinceMs) >= minDryDurationMs) {
+            final depthDiff = resort.snowDepthMax - depthBefore;
+            endNewCm = math.max(
+              1,
+              math.max(depthDiff, stormAccumCm.round()),
+            );
+            endDepthBefore = depthBefore;
+            endDepthAfter = math.max(resort.snowDepthMax, depthBefore + endNewCm);
+            endPistesGained = math.max(0, resort.pistesOpen - pistesBefore);
+            endKmGained = double.parse(
+              math.max(0.0, resort.kmOpen - kmBefore).toStringAsFixed(1),
+            );
+            sendEnd = true;
+
+            wasSnowing = false;
+            dryStreak = 0;
+            drySinceMs = 0;
+            stormAccumCm = 0.0;
+            depthBefore = resort.snowDepthMax;
+            pistesBefore = resort.pistesOpen;
+            kmBefore = resort.kmOpen;
+          }
         }
       } else {
         // Not snowing
+        dryStreak = 0;
+        drySinceMs = 0;
         depthBefore = resort.snowDepthMax;
         pistesBefore = resort.pistesOpen;
         kmBefore = resort.kmOpen;
       }
 
+      var sendForecast = false;
       int updatedForecastDay = lastForecastDay;
       if (forecastAlertsEnabled &&
           resort.forecastNext48hCm >= forecastThresholdCm &&
           lastForecastDay != todayEpochDay) {
-        await _dispatchForecastAlert(resort);
+        sendForecast = true;
         updatedForecastDay = todayEpochDay;
       }
 
+      // Guarda el nuevo estado ANTES de despachar (porque _storeAndDeliver llama a _persist)
       _snowSnapshots[resort.id] = {
         'wasSnowing': wasSnowing,
         'dryStreak': dryStreak,
+        'drySinceMs': drySinceMs,
         'stormAccumCm': double.parse(stormAccumCm.toStringAsFixed(2)),
         'lastCheckMs': nowMs,
         'depthBefore': depthBefore,
@@ -549,6 +598,22 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
         'kmBefore': kmBefore,
         'lastForecastAlertDay': updatedForecastDay,
       };
+
+      if (sendStart) {
+        await _dispatchSnowStart(resort);
+      } else if (sendEnd) {
+        await _dispatchSnowEnd(
+          resort,
+          newCm: endNewCm,
+          depthBefore: endDepthBefore,
+          depthAfter: endDepthAfter,
+          pistesGained: endPistesGained,
+          kmGained: endKmGained,
+        );
+      }
+      if (sendForecast) {
+        await _dispatchForecastAlert(resort);
+      }
     }
   }
 
@@ -827,15 +892,11 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       if (storedTag != null && storedTag.isNotEmpty) {
         _lastNotifiedUpdateTag = storedTag;
       }
-      if (notificationsEnabled && rel.tagName.isNotEmpty && rel.tagName != _lastNotifiedUpdateTag) {
-        final delivered = await notificationService.deliverAppUpdate(
-          release: rel,
-          vibrate: vibrationEnabled,
-        );
-        if (delivered) {
-          _lastNotifiedUpdateTag = rel.tagName;
-          await _prefs?.setString('cota_last_notified_update_tag', _lastNotifiedUpdateTag);
-        }
+      // Ya estás dentro de la app viendo el banner: no disparamos notificación del sistema,
+      // solo marcamos el tag como visto para que el worker en segundo plano no lo repita después.
+      if (rel.tagName.isNotEmpty && rel.tagName != _lastNotifiedUpdateTag) {
+        _lastNotifiedUpdateTag = rel.tagName;
+        await _prefs?.setString('cota_last_notified_update_tag', _lastNotifiedUpdateTag);
       }
     }
     notifyListeners();

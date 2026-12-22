@@ -545,30 +545,47 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                           ],
                           if (c.isDownloadingUpdate) ...[
-                            const SizedBox(height: 10),
+                            const SizedBox(height: 12),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    c.updateDownloadProgress > 0
+                                        ? 'Descargando actualización…'
+                                        : 'Iniciando descarga…',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: p.textPrimary,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  '${(c.updateDownloadProgress * 100).round()}%',
+                                  style: monoStyle(
+                                    context,
+                                    size: 12,
+                                    weight: FontWeight.w700,
+                                    color: p.textPrimary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
                             ClipRRect(
                               borderRadius: BorderRadius.circular(99),
                               child: LinearProgressIndicator(
                                 value: c.updateDownloadProgress > 0 ? c.updateDownloadProgress : null,
-                                minHeight: 5,
+                                minHeight: 8,
                                 backgroundColor: p.surface3,
                                 valueColor: AlwaysStoppedAnimation(p.accent),
                               ),
                             ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'Descargando actualización: ${(c.updateDownloadProgress * 100).round()}%',
-                              style: monoStyle(context, size: 10.5, color: p.textMuted),
-                            ),
-                          ],
-                          if (c.updateDownloadError != null) ...[
-                            const SizedBox(height: 6),
-                            Text(
-                              c.updateDownloadError!,
-                              style: TextStyle(fontSize: 11.5, color: p.textSecondary),
-                            ),
-                          ],
-                          if (c.updateResult?.status == UpdateStatus.updateAvailable) ...[
+                          ] else if (c.updateResult?.status == UpdateStatus.updateAvailable &&
+                              c.updateResult?.release != null) ...[
                             const SizedBox(height: 10),
                             SizedBox(
                               width: double.infinity,
@@ -579,20 +596,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   elevation: 0,
                                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                                 ),
-                                onPressed: c.isDownloadingUpdate
-                                    ? null
-                                    : () async {
-                                        if (Platform.isAndroid) {
-                                          await c.installLatestAndroidApk();
-                                        } else {
-                                          final url = c.updateResult?.release?.htmlUrl ??
-                                              'https://github.com/${c.githubRepo}/releases';
-                                          await launchUrl(
-                                            Uri.parse(url),
-                                            mode: LaunchMode.externalApplication,
-                                          );
-                                        }
-                                      },
+                                onPressed: () async {
+                                  if (Platform.isAndroid) {
+                                    await c.installLatestAndroidApk();
+                                  } else {
+                                    final url = c.updateResult?.release?.htmlUrl ??
+                                        'https://github.com/${c.githubRepo}/releases';
+                                    await launchUrl(
+                                      Uri.parse(url),
+                                      mode: LaunchMode.externalApplication,
+                                    );
+                                  }
+                                },
                                 icon: const Icon(Icons.system_update_rounded, size: 16),
                                 label: Text(
                                   Platform.isAndroid
@@ -601,6 +616,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
                                 ),
                               ),
+                            ),
+                          ],
+                          if (c.updateDownloadError != null) ...[
+                            const SizedBox(height: 6),
+                            Text(
+                              c.updateDownloadError!,
+                              style: TextStyle(fontSize: 11.5, color: p.textSecondary),
                             ),
                           ],
                           const SizedBox(height: 12),

@@ -145,32 +145,41 @@ class OsmMapService {
     return double.parse((totalM / 1000.0).toStringAsFixed(2));
   }
 
+  static Future<void> preload() => _ensureLoaded();
+
+  static List<OsmPiste> _buildPistesSync(Resort resort) {
+    final entry = _rawIndex?[resort.id] as Map<String, dynamic>?;
+    final pistes = <OsmPiste>[];
+    if (entry == null) return pistes;
+
+    final rawPistes = entry['pistes'] as List<dynamic>? ?? [];
+    for (int i = 0; i < rawPistes.length; i++) {
+      final p = rawPistes[i] as Map<String, dynamic>;
+      final diff = (p['d'] as String?) ?? 'blue';
+      final rawName = (p['n'] as String? ?? '').trim();
+      final coords = (p['c'] as List<dynamic>)
+          .map((pt) => [(pt[0] as num).toDouble(), (pt[1] as num).toDouble()])
+          .toList();
+      if (coords.length < 2) continue;
+      pistes.add(OsmPiste(
+        id: (p['id'] ?? 'p$i').toString(),
+        name: rawName.isEmpty ? _defaultPisteName(diff, i + 1) : rawName,
+        difficulty: diff,
+        lengthKm: (p['l'] as num?)?.toDouble() ?? 0.5,
+        coords: coords,
+      ));
+    }
+    return pistes;
+  }
+
   static Future<OsmResortMapData> loadForResort(Resort resort) async {
     await _ensureLoaded();
     final entry = _rawIndex?[resort.id] as Map<String, dynamic>?;
-    final pistes = <OsmPiste>[];
+    final pistes = _buildPistesSync(resort);
     final lifts = <OsmLift>[];
     final pois = <OsmPoi>[];
 
     if (entry != null) {
-      final rawPistes = entry['pistes'] as List<dynamic>? ?? [];
-      for (int i = 0; i < rawPistes.length; i++) {
-        final p = rawPistes[i] as Map<String, dynamic>;
-        final diff = (p['d'] as String?) ?? 'blue';
-        final rawName = (p['n'] as String? ?? '').trim();
-        final coords = (p['c'] as List<dynamic>)
-            .map((pt) => [(pt[0] as num).toDouble(), (pt[1] as num).toDouble()])
-            .toList();
-        if (coords.length < 2) continue;
-        pistes.add(OsmPiste(
-          id: (p['id'] ?? 'p$i').toString(),
-          name: rawName.isEmpty ? _defaultPisteName(diff, i + 1) : rawName,
-          difficulty: diff,
-          lengthKm: (p['l'] as num?)?.toDouble() ?? 0.5,
-          coords: coords,
-        ));
-      }
-
       final rawLifts = entry['lifts'] as List<dynamic>? ?? [];
       for (int i = 0; i < rawLifts.length; i++) {
         final l = rawLifts[i] as Map<String, dynamic>;
@@ -211,26 +220,50 @@ class OsmMapService {
   }
 
   /// Estimates open skiable km by summing lengths of open OSM pistes when official km
-  /// are unavailable. Returns `null` if OSM lacks tracks or the sum fails sanity checks
-  /// (so the UI can display "—" instead of a nonsensical figure).
+  /// are unavailable. Returns `null` if OSM lacks tracks or the sum fails sanity checks.
   static Future<double?> estimateOpenKmFromPistes(Resort resort) async {
     if (resort.status.toLowerCase() == 'cerrada' || resort.pistesOpen <= 0) {
       return 0.0;
     }
     final data = await loadForResort(resort);
-    if (data.pistes.isEmpty) return null;
+    return _computeValidatedOpenKm(data.pistes, resort, resort.pistesOpen);
+  }
+
+  /// Synchronous variant for 30-day history: sums individual OSM piste lengths for any
+  /// historical open piste count (requires `preload()` to have run first).
+  static double? estimateOpenKmForPisteCountSync(Resort resort, int pistesOpen) {
+    if (pistesOpen <= 0) return 0.0;
+    if (_rawIndex == null) return null;
+
+    final pistes = _buildPistesSync(resort);
+    if (pistes.isEmpty) return null;
+
+    final pb = (pistesOpen == resort.pistesOpen && resort.pistesOpen > 0)
+        ? resort.pistesBreakdown
+        : _breakdownForOpenCount(resort, pistesOpen);
+
+    _applyOpenStatusByBreakdown(pistes, resort, pb, pistesOpen);
+    return _computeValidatedOpenKm(pistes, resort, pistesOpen);
+  }
+
+  static double? _computeValidatedOpenKm(
+    List<OsmPiste> pistes,
+    Resort resort,
+    int pistesOpen,
+  ) {
+    if (pistes.isEmpty || pistesOpen <= 0) return null;
 
     double openSumKm = 0.0;
     double totalOsmKm = 0.0;
     int openCount = 0;
-    for (final p in data.pistes) {
+    for (final p in pistes) {
       totalOsmKm += p.lengthKm;
       if (p.open) {
         openSumKm += p.lengthKm;
         openCount++;
       }
     }
-    if (openCount == 0 || openSumKm < 0.3) return null;
+    if (openCount == 0 || openSumKm < 0.2) return null;
 
     if (resort.kmTotal > 0) {
       // Reject if OSM coverage is severely incomplete (<38%) or heavily duplicated (>165%)
@@ -244,7 +277,7 @@ class OsmMapService {
     }
 
     // Average km per open piste must be physically plausible
-    final avgPerPiste = openSumKm / resort.pistesOpen;
+    final avgPerPiste = openSumKm / pistesOpen;
     final maxAvg = resort.liftsTotal == 0 ? 12.0 : 5.5;
     if (avgPerPiste < 0.15 || avgPerPiste > maxAvg) {
       return null;
@@ -252,6 +285,60 @@ class OsmMapService {
 
     final capped = resort.kmTotal > 0 ? math.min(openSumKm, resort.kmTotal) : openSumKm;
     return double.parse(capped.toStringAsFixed(1));
+  }
+
+  static PistesBreakdown _breakdownForOpenCount(Resort resort, int targetOpen) {
+    final pb = resort.pistesBreakdown;
+    final totals = [pb.green[1], pb.blue[1], pb.red[1], pb.black[1]];
+    final sumTotals = totals.fold<int>(0, (a, b) => a + b);
+    if (sumTotals <= 0) {
+      return PistesBreakdown(
+        green: [0, 0],
+        blue: [0, 0],
+        red: [0, 0],
+        black: [0, 0],
+      );
+    }
+
+    final target = targetOpen.clamp(0, sumTotals);
+    const priority = [1.35, 1.15, 0.85, 0.55];
+    final weights = List<double>.generate(4, (i) => totals[i] * priority[i]);
+    final wSum = weights.fold<double>(0.0, (a, b) => a + b);
+
+    final opens = List<int>.filled(4, 0);
+    int assigned = 0;
+    for (int i = 0; i < 4; i++) {
+      final est = wSum > 0 ? ((target * weights[i]) / wSum).round() : 0;
+      opens[i] = est.clamp(0, totals[i]);
+      assigned += opens[i];
+    }
+
+    int guard = 0;
+    while (assigned != target && guard < 200) {
+      guard++;
+      if (assigned < target) {
+        for (int i = 0; i < 4 && assigned < target; i++) {
+          if (opens[i] < totals[i]) {
+            opens[i]++;
+            assigned++;
+          }
+        }
+      } else {
+        for (int i = 3; i >= 0 && assigned > target; i--) {
+          if (opens[i] > 0) {
+            opens[i]--;
+            assigned--;
+          }
+        }
+      }
+    }
+
+    return PistesBreakdown(
+      green: [opens[0], totals[0]],
+      blue: [opens[1], totals[1]],
+      red: [opens[2], totals[2]],
+      black: [opens[3], totals[3]],
+    );
   }
 
   static String _defaultPisteName(String diff, int idx) {
@@ -275,13 +362,39 @@ class OsmMapService {
       }
       return;
     }
+    _applyOpenStatusByBreakdown(pistes, resort, resort.pistesBreakdown, resort.pistesOpen);
+  }
 
-    final pb = resort.pistesBreakdown;
-    final ratioByDiff = <String, double>{
-      'green': pb.green[1] > 0 ? (pb.green[0] / pb.green[1]).clamp(0.0, 1.0) : 0.5,
-      'blue': pb.blue[1] > 0 ? (pb.blue[0] / pb.blue[1]).clamp(0.0, 1.0) : 0.5,
-      'red': pb.red[1] > 0 ? (pb.red[0] / pb.red[1]).clamp(0.0, 1.0) : 0.3,
-      'black': pb.black[1] > 0 ? (pb.black[0] / pb.black[1]).clamp(0.0, 1.0) : 0.2,
+  static void _applyOpenStatusByBreakdown(
+    List<OsmPiste> pistes,
+    Resort resort,
+    PistesBreakdown pb,
+    int pistesOpen,
+  ) {
+    if (pistesOpen <= 0) {
+      for (final p in pistes) {
+        p.open = false;
+      }
+      return;
+    }
+
+    final openByDiff = <String, int>{
+      'green': pb.green[0],
+      'blue': pb.blue[0],
+      'red': pb.red[0],
+      'black': pb.black[0],
+    };
+    final totalByDiff = <String, int>{
+      'green': pb.green[1],
+      'blue': pb.blue[1],
+      'red': pb.red[1],
+      'black': pb.black[1],
+    };
+    const defaultRatioByDiff = <String, double>{
+      'green': 0.5,
+      'blue': 0.5,
+      'red': 0.3,
+      'black': 0.2,
     };
 
     for (final diff in ['green', 'blue', 'red', 'black']) {
@@ -293,8 +406,23 @@ class OsmMapService {
         final db = _dist2(b.coords.first[1], b.coords.first[0], resort.lat, resort.lon);
         return da.compareTo(db);
       });
-      final ratio = ratioByDiff[diff] ?? 0.4;
-      final openTarget = (group.length * ratio).round().clamp(0, group.length);
+
+      final openForDiff = openByDiff[diff] ?? 0;
+      final totalForDiff = totalByDiff[diff] ?? 0;
+      final int openTarget;
+      if (totalForDiff > 0) {
+        openTarget = openForDiff <= 0
+            ? 0
+            : math
+                .max(1, (group.length * (openForDiff / totalForDiff).clamp(0.0, 1.0)).round())
+                .clamp(0, group.length);
+      } else {
+        final fallbackRatio = resort.pistesTotal > 0
+            ? (pistesOpen / resort.pistesTotal).clamp(0.0, 1.0)
+            : (defaultRatioByDiff[diff] ?? 0.4);
+        openTarget = (group.length * fallbackRatio).round().clamp(0, group.length);
+      }
+
       for (int i = 0; i < group.length; i++) {
         group[i].open = i < openTarget;
       }
