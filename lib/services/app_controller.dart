@@ -327,11 +327,39 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     for (final r in resorts) {
       if (!r.hasLiveSnowReport) continue;
       final map = _dailyHistoryLog.putIfAbsent(r.id, () => {});
+      final prev = map[iso];
+
+      final isClosed = r.status.toLowerCase() == 'cerrada';
+      final prevDepth = (prev?['depth'] as num?)?.round() ?? 0;
+      final prevKm = (prev?['km'] as num?)?.toDouble() ?? 0.0;
+      final prevPistes = (prev?['pistes'] as num?)?.round() ?? 0;
+
+      // Conserva el mejor dato real del día: evita que un "-" temporal de Infonieve
+      // o el cierre de última hora pise con 0 una jornada que estuvo abierta.
+      final bestDepth = math.max(prevDepth, r.snowDepthMax);
+      final bestPistes = math.max(prevPistes, r.pistesOpen);
+      final bestKm = r.kmOpenAvailable
+          ? math.max(prevKm, r.kmOpen)
+          : (prevKm > 0 ? prevKm : null);
+
+      // Si hoy no hay dato válido de km ni pistas abiertas y tampoco consta cerrada, no guardes un 0 falso.
+      if (!isClosed && bestKm == null && bestPistes == 0 && prev == null) {
+        continue;
+      }
+
+      final prevKmEstimated = prev?['kmEstimated'] == true;
+      final kmEstimatedNow = r.kmOpenAvailable
+          ? (r.kmOpen > prevKm ? r.kmOpenEstimated : (prevKm > 0 ? prevKmEstimated : r.kmOpenEstimated))
+          : true;
+
       map[iso] = {
-        'depth': r.snowDepthMax,
-        'km': r.kmOpen,
-        'pistes': r.pistesOpen,
+        'depth': bestDepth,
+        if (bestKm != null) 'km': bestKm,
+        'pistes': bestPistes,
+        'kmEstimated': kmEstimatedNow,
+        'closed': isClosed && bestPistes == 0 && (bestKm ?? 0.0) <= 0.0,
       };
+
       // Retain at most 35 days per resort
       if (map.length > 35) {
         final keys = map.keys.toList()..sort();

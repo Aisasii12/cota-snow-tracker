@@ -219,9 +219,17 @@ class WeatherService {
     }
 
     // Build real coherent snow depth curve anchored to today's actual snowDepthMax
+    // Build real coherent snow depth curve anchored to today's actual snowDepthMax
     final depths = List<int>.filled(n, 0);
-    if (dailySnowDepth30d != null && dailySnowDepth30d.length >= n) {
-      final rawToday = dailySnowDepth30d.last;
+    final rawToday =
+        (dailySnowDepth30d != null && dailySnowDepth30d.length >= n) ? dailySnowDepth30d.last : 0;
+    // Si la estación tiene nieve oficial (>= 15 cm, p. ej. con cañones) pero Open-Meteo
+    // ve < 5 cm de nieve natural hoy, no escalamos sobre ceros: reconstruimos desde el espesor oficial.
+    final useHourlyDepths = dailySnowDepth30d != null &&
+        dailySnowDepth30d.length >= n &&
+        (rawToday >= 5 || resort.snowDepthMax < 15);
+
+    if (useHourlyDepths) {
       final offset = resort.snowDepthMax > 0 && rawToday > 0
           ? (resort.snowDepthMax / rawToday).clamp(0.35, 2.2)
           : 1.0;
@@ -250,7 +258,20 @@ class WeatherService {
     }
 
     final maxDepthRef = math.max(1, depths.last);
-    final isClosedNow = resort.status.toLowerCase() == 'cerrada' || resort.kmOpen <= 0;
+    final isClosedNow = resort.status.toLowerCase() == 'cerrada' ||
+        (resort.pistesOpen <= 0 && (!resort.kmOpenAvailable || resort.kmOpen <= 0));
+
+    // Si hoy no hay km oficiales ni estimación OSM, pero sí pistas abiertas,
+    // usamos proporción de pistas sobre kmTotal solo como referencia del histórico.
+    final bool kmMissingToday = !isClosedNow && (!resort.kmOpenAvailable || resort.kmOpen <= 0);
+    final double effectiveKmToday = !kmMissingToday
+        ? resort.kmOpen
+        : (resort.kmTotal > 0 && resort.pistesTotal > 0 && resort.pistesOpen > 0
+            ? double.parse(
+                ((resort.kmTotal * resort.pistesOpen) / resort.pistesTotal).toStringAsFixed(1),
+              )
+            : 0.0);
+
     final pts = <HistoryPoint>[];
 
     for (int i = 0; i < n; i++) {
@@ -260,24 +281,58 @@ class WeatherService {
           '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
       final logged = dailyLog?[iso];
-      if (logged != null) {
-        pts.add(HistoryPoint(
-          daysAgo: daysAgo,
-          snowDepthCm: (logged['depth'] as num?)?.round() ?? depths[i],
-          kmOpen: (logged['km'] as num?)?.toDouble() ?? resort.kmOpen,
-          pistesOpen: (logged['pistes'] as num?)?.round() ?? resort.pistesOpen,
-          snowfallCm: snowfalls[i].round(),
-        ));
-        continue;
+      if (logged != null && daysAgo > 0) {
+        final loggedDepth = (logged['depth'] as num?)?.round() ?? depths[i];
+        final loggedKm = (logged['km'] as num?)?.toDouble();
+        final loggedPistes = (logged['pistes'] as num?)?.round() ?? 0;
+        final loggedKmEstimated = logged['kmEstimated'] == true;
+        final explicitlyClosed = logged['closed'] == true;
+
+        final isSuspiciousZeroKm = (loggedKm == null || loggedKm <= 0.0) &&
+            !explicitlyClosed &&
+            (loggedPistes > 0 || (!isClosedNow && loggedDepth > 0 && effectiveKmToday > 0));
+
+        if (!isSuspiciousZeroKm) {
+          pts.add(HistoryPoint(
+            daysAgo: daysAgo,
+            snowDepthCm: loggedDepth,
+            kmOpen: loggedKm ?? 0.0,
+            pistesOpen: loggedPistes,
+            snowfallCm: snowfalls[i].round(),
+            isEstimated: false,
+            kmEstimated: loggedKmEstimated,
+          ));
+          continue;
+        }
+
+        // Si ese día sí tenía pistas reales guardadas pero faltaban los km,
+        // conservamos las pistas reales y estimamos solo los km proporcionalmente.
+        if (loggedPistes > 0 && resort.kmTotal > 0 && resort.pistesTotal > 0) {
+          final fallbackKm = double.parse(
+            ((resort.kmTotal * loggedPistes) / resort.pistesTotal).toStringAsFixed(1),
+          );
+          pts.add(HistoryPoint(
+            daysAgo: daysAgo,
+            snowDepthCm: loggedDepth,
+            kmOpen: fallbackKm,
+            pistesOpen: loggedPistes,
+            snowfallCm: snowfalls[i].round(),
+            isEstimated: false,
+            kmEstimated: true,
+          ));
+          continue;
+        }
       }
 
       if (daysAgo == 0) {
         pts.add(HistoryPoint(
           daysAgo: 0,
           snowDepthCm: resort.snowDepthMax,
-          kmOpen: resort.kmOpen,
+          kmOpen: effectiveKmToday,
           pistesOpen: resort.pistesOpen,
           snowfallCm: snowfalls[i].round(),
+          isEstimated: false,
+          kmEstimated: resort.kmOpenEstimated || kmMissingToday,
         ));
       } else if (isClosedNow) {
         pts.add(HistoryPoint(
@@ -286,13 +341,13 @@ class WeatherService {
           kmOpen: 0.0,
           pistesOpen: 0,
           snowfallCm: snowfalls[i].round(),
+          isEstimated: true,
+          kmEstimated: true,
         ));
       } else {
-        // Coherent opening progression anchored to today's real open km & pistes
         final depthRatio = (depths[i] / maxDepthRef).clamp(0.0, 1.0);
-        // Very early season (depth < 15cm): resort likely not yet open
-        final openFactor = depths[i] < 12 ? 0.0 : math.pow(depthRatio, 0.75).toDouble();
-        final estKm = double.parse((resort.kmOpen * openFactor).toStringAsFixed(1));
+        final openFactor = depths[i] < 5 ? 0.0 : math.pow(depthRatio, 0.75).toDouble();
+        final estKm = double.parse((effectiveKmToday * openFactor).toStringAsFixed(1));
         final estPistes = (resort.pistesOpen * openFactor).round();
         pts.add(HistoryPoint(
           daysAgo: daysAgo,
@@ -300,6 +355,8 @@ class WeatherService {
           kmOpen: estKm,
           pistesOpen: estPistes,
           snowfallCm: snowfalls[i].round(),
+          isEstimated: true,
+          kmEstimated: true,
         ));
       }
     }

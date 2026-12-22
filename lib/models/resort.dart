@@ -465,6 +465,8 @@ class HistoryPoint {
   double kmOpen;
   int pistesOpen;
   int snowfallCm;
+  final bool isEstimated;
+  final bool kmEstimated;
 
   HistoryPoint({
     required this.daysAgo,
@@ -472,6 +474,8 @@ class HistoryPoint {
     required this.kmOpen,
     required this.pistesOpen,
     required this.snowfallCm,
+    this.isEstimated = false,
+    this.kmEstimated = false,
   });
 
   factory HistoryPoint.fromJson(Map<String, dynamic> j) => HistoryPoint(
@@ -480,6 +484,8 @@ class HistoryPoint {
         kmOpen: (j['kmOpen'] as num).toDouble(),
         pistesOpen: (j['pistesOpen'] as num).toInt(),
         snowfallCm: (j['snowfallCm'] as num).toInt(),
+        isEstimated: j['isEstimated'] == true,
+        kmEstimated: j['kmEstimated'] == true,
       );
 }
 
