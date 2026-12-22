@@ -362,7 +362,6 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
 
     await _syncRemoteDailyHistory();
     final res = await weatherService.refreshAll(resorts, allDailyLogs: _dailyHistoryLog);
-    final res = await weatherService.refreshAll(resorts, allDailyLogs: _dailyHistoryLog);
     isSyncing = false;
     isLiveConnected = res.live;
     isSnowReportsLive = res.snowReportsLive;
