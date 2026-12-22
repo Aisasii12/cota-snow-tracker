@@ -412,7 +412,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
                 'd': p.difficulty,
                 'l': p.lengthKm,
                 'open': p.open,
-                'c': p.coords,
+                's': p.segments,
               })
           .toList(),
       'lifts': data.lifts

@@ -463,65 +463,71 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                       widget.controller.refreshResortDetail(resort.id, forceRefresh: true),
                 ),
                 const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _statCard(
-                        context,
-                        label: 'KM ESQUIABLES',
-                        big: resort.kmOpenAvailable
-                            ? '${resort.kmOpenEstimated ? '~' : ''}${_formatKm(resort.kmOpen)}'
-                            : '—',
-                        denom: '/ ${_formatKm(resort.kmTotal)} km',
-                        progress: resort.kmOpenAvailable ? kmPct : null,
-                        footLeft: resort.kmOpenAvailable
-                            ? (resort.kmOpenEstimated ? 'Est. por pistas' : 'Abiertos')
-                            : 'Sin datos',
-                        footRight:
-                            resort.kmOpenAvailable ? '${(kmPct * 100).round()}%' : '—',
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        child: _statCard(
+                          context,
+                          label: 'KM ESQUIABLES',
+                          big: resort.kmOpenAvailable
+                              ? '${resort.kmOpenEstimated ? '~' : ''}${_formatKm(resort.kmOpen)}'
+                              : '—',
+                          denom: '/ ${_formatKm(resort.kmTotal)} km',
+                          progress: resort.kmOpenAvailable ? kmPct : null,
+                          footLeft: resort.kmOpenAvailable
+                              ? (resort.kmOpenEstimated ? 'Est. por pistas' : 'Abiertos')
+                              : 'Sin datos',
+                          footRight:
+                              resort.kmOpenAvailable ? '${(kmPct * 100).round()}%' : '—',
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _statCard(
-                        context,
-                        label: 'PISTAS ABIERTAS',
-                        big: '${resort.pistesOpen}',
-                        denom: '/ ${resort.pistesTotal}',
-                        progress: pistesPct,
-                        footLeft: 'Abiertas',
-                        footRight: '${(pistesPct * 100).round()}%',
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _statCard(
+                          context,
+                          label: 'PISTAS ABIERTAS',
+                          big: '${resort.pistesOpen}',
+                          denom: '/ ${resort.pistesTotal}',
+                          progress: pistesPct,
+                          footLeft: 'Abiertas',
+                          footRight: '${(pistesPct * 100).round()}%',
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _statCard(
-                        context,
-                        label: 'REMONTES ABIERTOS',
-                        big: resort.liftsTotal > 0 ? '${resort.liftsOpen}' : '—',
-                        denom: resort.liftsTotal > 0 ? '/ ${resort.liftsTotal}' : '',
-                        progress: resort.liftsTotal > 0 ? liftsPct : null,
-                        footLeft: resort.liftsTotal > 0 ? 'Abiertos' : 'Dominio nórdico',
-                        footRight:
-                            resort.liftsTotal > 0 ? '${(liftsPct * 100).round()}%' : '—',
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        child: _statCard(
+                          context,
+                          label: 'REMONTES ABIERTOS',
+                          big: resort.liftsTotal > 0 ? '${resort.liftsOpen}' : '—',
+                          denom: resort.liftsTotal > 0 ? '/ ${resort.liftsTotal}' : '',
+                          progress: resort.liftsTotal > 0 ? liftsPct : null,
+                          footLeft: resort.liftsTotal > 0 ? 'Abiertos' : 'Dominio nórdico',
+                          footRight:
+                              resort.liftsTotal > 0 ? '${(liftsPct * 100).round()}%' : '—',
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _statCard(
-                        context,
-                        label: 'PREVISIÓN 7 DÍAS',
-                        big: '+${resort.forecastNext7dCm}',
-                        denom: 'cm',
-                        footLeft: 'Próx. 24 h',
-                        footRight: '+${resort.forecastNext24hCm} cm',
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _statCard(
+                          context,
+                          label: 'PREVISIÓN 7 DÍAS',
+                          big: '+${resort.forecastNext7dCm}',
+                          denom: 'cm',
+                          footLeft: 'Próx. 24 h',
+                          footRight: '+${resort.forecastNext24hCm} cm',
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 10),
                 Container(
@@ -1023,64 +1029,73 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.labelSmall,
-          ),
-          const SizedBox(height: 6),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(big, style: monoStyle(context, size: 21, weight: FontWeight.w700)),
-              const SizedBox(width: 4),
-              Expanded(
-                child: Text(
-                  denom,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: monoStyle(context, size: 11, color: p.textMuted),
-                ),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.labelSmall,
               ),
+              const SizedBox(height: 6),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  Text(big, style: monoStyle(context, size: 21, weight: FontWeight.w700)),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      denom,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: monoStyle(context, size: 11, color: p.textMuted),
+                    ),
+                  ),
+                ],
+              ),
+              if (progress != null) ...[
+                const SizedBox(height: 9),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(99),
+                  child: LinearProgressIndicator(
+                    value: progress,
+                    minHeight: 4,
+                    backgroundColor: p.surface3,
+                    valueColor: AlwaysStoppedAnimation(p.accent),
+                  ),
+                ),
+              ] else
+                const SizedBox(height: 13),
             ],
           ),
-          if (progress != null) ...[
-            const SizedBox(height: 9),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(99),
-              child: LinearProgressIndicator(
-                value: progress,
-                minHeight: 4,
-                backgroundColor: p.surface3,
-                valueColor: AlwaysStoppedAnimation(p.accent),
-              ),
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    footLeft,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 10.5, color: p.textSecondary),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Flexible(
+                  child: Text(
+                    footRight,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.right,
+                    style: monoStyle(context, size: 10.5, color: p.textSecondary),
+                  ),
+                ),
+              ],
             ),
-          ],
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  footLeft,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 10.5, color: p.textSecondary),
-                ),
-              ),
-              const SizedBox(width: 4),
-              Flexible(
-                child: Text(
-                  footRight,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.right,
-                  style: monoStyle(context, size: 10.5, color: p.textSecondary),
-                ),
-              ),
-            ],
           ),
         ],
       ),

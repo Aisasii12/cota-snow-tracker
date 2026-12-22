@@ -1,0 +1,822 @@
+diff --git a/.github/workflows/build_mobile.yml b/.github/workflows/build_mobile.yml
+index 5eddec7..59a6814 100644
+--- a/.github/workflows/build_mobile.yml
++++ b/.github/workflows/build_mobile.yml
+@@ -7,7 +7,7 @@ on:
+   workflow_dispatch:
+     inputs:
+       release_tag:
+-        description: 'Versión a publicar (ej. v1.3.11). Déjalo vacío para compilar sin publicar Release.'
++        description: 'Versión a publicar (ej. v1.3.12). Déjalo vacío para compilar sin publicar Release.'
+         required: false
+         default: ''
+       build_ios:
+diff --git a/README.md b/README.md
+index 12892b0..45b81f2 100644
+--- a/README.md
++++ b/README.md
+@@ -38,12 +38,12 @@ El workflow `.github/workflows/build_mobile.yml` utiliza estos secretos en **Set
+ 
+ ## Cómo publicar una nueva versión
+ 
+-1. Sube la versión y el `versionCode` en `pubspec.yaml` (por ejemplo, `version: 1.3.11+10`).
++1. Sube la versión y el `versionCode` en `pubspec.yaml` (por ejemplo, `version: 1.3.12+17`).
+ 2. Haz commit, crea el tag `vX.Y.Z` y súbelo:
+    ```bash
+    git add .
+-   git commit -m "release: v1.3.11"
+-   git tag v1.3.11
++   git commit -m "release: v1.3.12"
++   git tag v1.3.12
+    git push origin main --tags
+    ```
+ 3. **GitHub Actions** ejecutará `flutter analyze` y `flutter test`, compilará el `.apk` y el `.ipa`, publicará la Release en GitHub y enviará automáticamente el aviso push a los móviles Android.
+diff --git a/assets/map3d/map3d.html b/assets/map3d/map3d.html
+index f36e24e..1505112 100644
+--- a/assets/map3d/map3d.html
++++ b/assets/map3d/map3d.html
+@@ -180,8 +180,11 @@
+       function computeResortBounds(data) {
+         const pts = [];
+         for (const p of (data.pistes || [])) {
+-          for (const c of (p.c || [])) {
+-            if (Array.isArray(c) && isFinite(c[0]) && isFinite(c[1])) pts.push(c);
++          const segs = Array.isArray(p.s) ? p.s : (Array.isArray(p.c) ? [p.c] : []);
++          for (const seg of segs) {
++            for (const c of (seg || [])) {
++              if (Array.isArray(c) && isFinite(c[0]) && isFinite(c[1])) pts.push(c);
++            }
+           }
+         }
+         for (const l of (data.lifts || [])) {
+@@ -288,11 +291,19 @@
+         });
+         return {
+           type: 'FeatureCollection',
+-          features: filteredPistes.map(p => ({
+-            type: 'Feature',
+-            properties: { id: p.id, n: p.n, d: p.d, l: p.l, open: !!p.open },
+-            geometry: { type: 'LineString', coordinates: p.c }
+-          }))
++          features: filteredPistes.map(p => {
++            const segs = Array.isArray(p.s) && p.s.length
++              ? p.s
++              : (Array.isArray(p.c) ? [p.c] : []);
++            const geometry = segs.length > 1
++              ? { type: 'MultiLineString', coordinates: segs }
++              : { type: 'LineString', coordinates: segs[0] || [] };
++            return {
++              type: 'Feature',
++              properties: { id: p.id, n: p.n, d: p.d, l: p.l, open: !!p.open },
++              geometry
++            };
++          })
+         };
+       }
+ 
+@@ -962,7 +973,17 @@
+       window.focusPiste = function (pisteId) {
+         if (!map || !currentData) return;
+         const p = (currentData.pistes || []).find(x => x.id === pisteId);
+-        if (!p || !p.c || !p.c.length) return;
++        if (!p) return;
++        const segs = Array.isArray(p.s) && p.s.length
++          ? p.s
++          : (Array.isArray(p.c) && p.c.length ? [p.c] : []);
++        const allPts = [];
++        for (const seg of segs) {
++          for (const pt of (seg || [])) {
++            if (Array.isArray(pt) && isFinite(pt[0]) && isFinite(pt[1])) allPts.push(pt);
++          }
++        }
++        if (!allPts.length) return;
+         selectedPisteId = pisteId;
+         selectedLiftId = null;
+         selectedPoiId = null;
+@@ -973,9 +994,16 @@
+           map.setFilter('lifts-selected', ['==', ['get', 'id'], '__none__']);
+         }
+         rebuildPoiMarkers();
+-        const mid = p.c[Math.floor(p.c.length / 2)];
++        let minX = 180, maxX = -180, minY = 90, maxY = -90;
++        for (const [x, y] of allPts) {
++          if (x < minX) minX = x;
++          if (x > maxX) maxX = x;
++          if (y < minY) minY = y;
++          if (y > maxY) maxY = y;
++        }
++        const center = [(minX + maxX) / 2, (minY + maxY) / 2];
+         map.easeTo({
+-          center: mid,
++          center,
+           zoom: Math.max(map.getZoom(), Math.max(computedFitZoom + 0.8, 14.3)),
+           pitch: is3DMode ? 60 : 0,
+           duration: 500
+diff --git a/ios/Runner/AppDelegate.swift b/ios/Runner/AppDelegate.swift
+index d585787..9531cfa 100644
+--- a/ios/Runner/AppDelegate.swift
++++ b/ios/Runner/AppDelegate.swift
+@@ -31,7 +31,7 @@ import UIKit
+       }
+       switch call.method {
+       case "getAppVersion":
+-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.11"
++        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.12"
+         result(version)
+       case "getStorageDir":
+         if let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+diff --git a/lib/config/app_config.dart b/lib/config/app_config.dart
+index 4281162..c9396f5 100644
+--- a/lib/config/app_config.dart
++++ b/lib/config/app_config.dart
+@@ -1,5 +1,5 @@
+ class AppConfig {
+   /// Default GitHub repository ("owner/repo") checked by the in-app auto-updater.
+   static const String defaultGithubRepo = 'Aisasii12/cota-snow-tracker';
+-  static const String fallbackVersion = '1.3.11';
++  static const String fallbackVersion = '1.3.12';
+ }
+diff --git a/lib/screens/resort_detail_screen.dart b/lib/screens/resort_detail_screen.dart
+index de66a46..e1b4dbf 100644
+--- a/lib/screens/resort_detail_screen.dart
++++ b/lib/screens/resort_detail_screen.dart
+@@ -463,65 +463,71 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
+                       widget.controller.refreshResortDetail(resort.id, forceRefresh: true),
+                 ),
+                 const SizedBox(height: 10),
+-                Row(
+-                  children: [
+-                    Expanded(
+-                      child: _statCard(
+-                        context,
+-                        label: 'KM ESQUIABLES',
+-                        big: resort.kmOpenAvailable
+-                            ? '${resort.kmOpenEstimated ? '~' : ''}${_formatKm(resort.kmOpen)}'
+-                            : '—',
+-                        denom: '/ ${_formatKm(resort.kmTotal)} km',
+-                        progress: resort.kmOpenAvailable ? kmPct : null,
+-                        footLeft: resort.kmOpenAvailable
+-                            ? (resort.kmOpenEstimated ? 'Est. por pistas' : 'Abiertos')
+-                            : 'Sin datos',
+-                        footRight:
+-                            resort.kmOpenAvailable ? '${(kmPct * 100).round()}%' : '—',
++                IntrinsicHeight(
++                  child: Row(
++                    crossAxisAlignment: CrossAxisAlignment.stretch,
++                    children: [
++                      Expanded(
++                        child: _statCard(
++                          context,
++                          label: 'KM ESQUIABLES',
++                          big: resort.kmOpenAvailable
++                              ? '${resort.kmOpenEstimated ? '~' : ''}${_formatKm(resort.kmOpen)}'
++                              : '—',
++                          denom: '/ ${_formatKm(resort.kmTotal)} km',
++                          progress: resort.kmOpenAvailable ? kmPct : null,
++                          footLeft: resort.kmOpenAvailable
++                              ? (resort.kmOpenEstimated ? 'Est. por pistas' : 'Abiertos')
++                              : 'Sin datos',
++                          footRight:
++                              resort.kmOpenAvailable ? '${(kmPct * 100).round()}%' : '—',
++                        ),
+                       ),
+-                    ),
+-                    const SizedBox(width: 10),
+-                    Expanded(
+-                      child: _statCard(
+-                        context,
+-                        label: 'PISTAS ABIERTAS',
+-                        big: '${resort.pistesOpen}',
+-                        denom: '/ ${resort.pistesTotal}',
+-                        progress: pistesPct,
+-                        footLeft: 'Abiertas',
+-                        footRight: '${(pistesPct * 100).round()}%',
++                      const SizedBox(width: 10),
++                      Expanded(
++                        child: _statCard(
++                          context,
++                          label: 'PISTAS ABIERTAS',
++                          big: '${resort.pistesOpen}',
++                          denom: '/ ${resort.pistesTotal}',
++                          progress: pistesPct,
++                          footLeft: 'Abiertas',
++                          footRight: '${(pistesPct * 100).round()}%',
++                        ),
+                       ),
+-                    ),
+-                  ],
++                    ],
++                  ),
+                 ),
+                 const SizedBox(height: 10),
+-                Row(
+-                  children: [
+-                    Expanded(
+-                      child: _statCard(
+-                        context,
+-                        label: 'REMONTES ABIERTOS',
+-                        big: resort.liftsTotal > 0 ? '${resort.liftsOpen}' : '—',
+-                        denom: resort.liftsTotal > 0 ? '/ ${resort.liftsTotal}' : '',
+-                        progress: resort.liftsTotal > 0 ? liftsPct : null,
+-                        footLeft: resort.liftsTotal > 0 ? 'Abiertos' : 'Dominio nórdico',
+-                        footRight:
+-                            resort.liftsTotal > 0 ? '${(liftsPct * 100).round()}%' : '—',
++                IntrinsicHeight(
++                  child: Row(
++                    crossAxisAlignment: CrossAxisAlignment.stretch,
++                    children: [
++                      Expanded(
++                        child: _statCard(
++                          context,
++                          label: 'REMONTES ABIERTOS',
++                          big: resort.liftsTotal > 0 ? '${resort.liftsOpen}' : '—',
++                          denom: resort.liftsTotal > 0 ? '/ ${resort.liftsTotal}' : '',
++                          progress: resort.liftsTotal > 0 ? liftsPct : null,
++                          footLeft: resort.liftsTotal > 0 ? 'Abiertos' : 'Dominio nórdico',
++                          footRight:
++                              resort.liftsTotal > 0 ? '${(liftsPct * 100).round()}%' : '—',
++                        ),
+                       ),
+-                    ),
+-                    const SizedBox(width: 10),
+-                    Expanded(
+-                      child: _statCard(
+-                        context,
+-                        label: 'PREVISIÓN 7 DÍAS',
+-                        big: '+${resort.forecastNext7dCm}',
+-                        denom: 'cm',
+-                        footLeft: 'Próx. 24 h',
+-                        footRight: '+${resort.forecastNext24hCm} cm',
++                      const SizedBox(width: 10),
++                      Expanded(
++                        child: _statCard(
++                          context,
++                          label: 'PREVISIÓN 7 DÍAS',
++                          big: '+${resort.forecastNext7dCm}',
++                          denom: 'cm',
++                          footLeft: 'Próx. 24 h',
++                          footRight: '+${resort.forecastNext24hCm} cm',
++                        ),
+                       ),
+-                    ),
+-                  ],
++                    ],
++                  ),
+                 ),
+                 const SizedBox(height: 10),
+                 Container(
+@@ -1023,64 +1029,73 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
+       ),
+       child: Column(
+         crossAxisAlignment: CrossAxisAlignment.start,
++        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+         children: [
+-          Text(
+-            label,
+-            maxLines: 1,
+-            overflow: TextOverflow.ellipsis,
+-            style: Theme.of(context).textTheme.labelSmall,
+-          ),
+-          const SizedBox(height: 6),
+-          Row(
+-            crossAxisAlignment: CrossAxisAlignment.baseline,
+-            textBaseline: TextBaseline.alphabetic,
++          Column(
++            crossAxisAlignment: CrossAxisAlignment.start,
+             children: [
+-              Text(big, style: monoStyle(context, size: 21, weight: FontWeight.w700)),
+-              const SizedBox(width: 4),
+-              Expanded(
+-                child: Text(
+-                  denom,
+-                  maxLines: 1,
+-                  overflow: TextOverflow.ellipsis,
+-                  style: monoStyle(context, size: 11, color: p.textMuted),
+-                ),
++              Text(
++                label,
++                maxLines: 1,
++                overflow: TextOverflow.ellipsis,
++                style: Theme.of(context).textTheme.labelSmall,
+               ),
++              const SizedBox(height: 6),
++              Row(
++                crossAxisAlignment: CrossAxisAlignment.baseline,
++                textBaseline: TextBaseline.alphabetic,
++                children: [
++                  Text(big, style: monoStyle(context, size: 21, weight: FontWeight.w700)),
++                  const SizedBox(width: 4),
++                  Expanded(
++                    child: Text(
++                      denom,
++                      maxLines: 1,
++                      overflow: TextOverflow.ellipsis,
++                      style: monoStyle(context, size: 11, color: p.textMuted),
++                    ),
++                  ),
++                ],
++              ),
++              if (progress != null) ...[
++                const SizedBox(height: 9),
++                ClipRRect(
++                  borderRadius: BorderRadius.circular(99),
++                  child: LinearProgressIndicator(
++                    value: progress,
++                    minHeight: 4,
++                    backgroundColor: p.surface3,
++                    valueColor: AlwaysStoppedAnimation(p.accent),
++                  ),
++                ),
++              ] else
++                const SizedBox(height: 13),
+             ],
+           ),
+-          if (progress != null) ...[
+-            const SizedBox(height: 9),
+-            ClipRRect(
+-              borderRadius: BorderRadius.circular(99),
+-              child: LinearProgressIndicator(
+-                value: progress,
+-                minHeight: 4,
+-                backgroundColor: p.surface3,
+-                valueColor: AlwaysStoppedAnimation(p.accent),
+-              ),
+-            ),
+-          ],
+-          const SizedBox(height: 8),
+-          Row(
+-            children: [
+-              Expanded(
+-                child: Text(
+-                  footLeft,
+-                  maxLines: 1,
+-                  overflow: TextOverflow.ellipsis,
+-                  style: TextStyle(fontSize: 10.5, color: p.textSecondary),
++          Padding(
++            padding: const EdgeInsets.only(top: 8),
++            child: Row(
++              children: [
++                Expanded(
++                  child: Text(
++                    footLeft,
++                    maxLines: 1,
++                    overflow: TextOverflow.ellipsis,
++                    style: TextStyle(fontSize: 10.5, color: p.textSecondary),
++                  ),
+                 ),
+-              ),
+-              const SizedBox(width: 4),
+-              Flexible(
+-                child: Text(
+-                  footRight,
+-                  maxLines: 1,
+-                  overflow: TextOverflow.ellipsis,
+-                  textAlign: TextAlign.right,
+-                  style: monoStyle(context, size: 10.5, color: p.textSecondary),
++                const SizedBox(width: 4),
++                Flexible(
++                  child: Text(
++                    footRight,
++                    maxLines: 1,
++                    overflow: TextOverflow.ellipsis,
++                    textAlign: TextAlign.right,
++                    style: monoStyle(context, size: 10.5, color: p.textSecondary),
++                  ),
+                 ),
+-              ),
+-            ],
++              ],
++            ),
+           ),
+         ],
+       ),
+diff --git a/lib/services/gps_track_matcher.dart b/lib/services/gps_track_matcher.dart
+index 786fcdb..e8adf01 100644
+--- a/lib/services/gps_track_matcher.dart
++++ b/lib/services/gps_track_matcher.dart
+@@ -68,6 +68,19 @@ class GpsTrackMatcher {
+             math.sin(dLon / 2) *
+             math.sin(dLon / 2);
+     return r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
++    }
++
++  static double pointToSegmentsDistanceM(
++    double lat,
++    double lon,
++    List<List<List<double>>> segments,
++  ) {
++    double best = double.infinity;
++    for (final seg in segments) {
++      final d = pointToPolylineDistanceM(lat, lon, seg);
++      if (d < best) best = d;
++    }
++    return best;
+   }
+ 
+   /// Exact shortest distance in meters from `(lat, lon)` to any segment of polyline
+@@ -187,7 +200,7 @@ class GpsTrackMatcher {
+     OsmPiste? bestPiste;
+     double bestPisteDist = double.infinity;
+     for (final p in pistes) {
+-      final d = pointToPolylineDistanceM(lat, lon, p.coords);
++      final d = pointToSegmentsDistanceM(lat, lon, p.segments);
+       if (d < bestPisteDist) {
+         bestPisteDist = d;
+         bestPiste = p;
+@@ -226,7 +239,7 @@ class GpsTrackMatcher {
+       final prevId = previousMatch!.piste!.id;
+       final found = pistes.where((p) => p.id == prevId).firstOrNull;
+       if (found != null) {
+-        final d = pointToPolylineDistanceM(lat, lon, found.coords);
++        final d = pointToSegmentsDistanceM(lat, lon, found.segments);
+         if (d <= pisteMatchThresholdM && d <= bestPisteDist + pisteHysteresisM) {
+           stickyPiste = found;
+           stickyPisteDist = d;
+diff --git a/lib/services/osm_map_service.dart b/lib/services/osm_map_service.dart
+index f94523c..d7fcd92 100644
+--- a/lib/services/osm_map_service.dart
++++ b/lib/services/osm_map_service.dart
+@@ -4,12 +4,29 @@ import 'dart:math' as math;
+ import 'package:flutter/services.dart';
+ import '../models/resort.dart';
+ 
++class _RawPistePart {
++  final String id;
++  final String name;
++  final String difficulty;
++  final double lengthKm;
++  final List<List<double>> coords;
++
++  const _RawPistePart({
++    required this.id,
++    required this.name,
++    required this.difficulty,
++    required this.lengthKm,
++    required this.coords,
++  });
++}
++
+ class OsmPiste {
+   final String id;
+   final String name;
+   final String difficulty; // green, blue, red, black
+   final double lengthKm;
+   final List<List<double>> coords; // [[lon, lat], ...]
++  final List<List<List<double>>> segments; // [[[lon, lat], ...], ...]
+   bool open;
+ 
+   OsmPiste({
+@@ -18,8 +35,11 @@ class OsmPiste {
+     required this.difficulty,
+     required this.lengthKm,
+     required this.coords,
++    List<List<List<double>>>? segments,
+     this.open = true,
+-  });
++  }) : segments = (segments != null && segments.isNotEmpty)
++            ? segments
++            : (coords.isNotEmpty ? [coords] : const []);
+ }
+ 
+ class OsmLift {
+@@ -147,12 +167,165 @@ class OsmMapService {
+ 
+   static Future<void> preload() => _ensureLoaded();
+ 
++  static String _normalizePisteName(String raw) {
++    final trimmed = raw.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
++    const replacements = {
++      'á': 'a', 'à': 'a', 'ä': 'a', 'â': 'a',
++      'é': 'e', 'è': 'e', 'ë': 'e', 'ê': 'e',
++      'í': 'i', 'ì': 'i', 'ï': 'i', 'î': 'i',
++      'ó': 'o', 'ò': 'o', 'ö': 'o', 'ô': 'o',
++      'ú': 'u', 'ù': 'u', 'ü': 'u', 'û': 'u',
++      'ñ': 'n', 'ç': 'c',
++    };
++    final buf = StringBuffer();
++    for (int i = 0; i < trimmed.length; i++) {
++      final ch = trimmed[i];
++      buf.write(replacements[ch] ?? ch);
++    }
++    return buf.toString();
++  }
++
++  static double _pointDistM(List<double> a, List<double> b) {
++    final latAvg = (a[1] + b[1]) * 0.5 * math.pi / 180.0;
++    final dx = (a[0] - b[0]) * 111320.0 * math.cos(latAvg).clamp(0.1, 1.0);
++    final dy = (a[1] - b[1]) * 111320.0;
++    return math.sqrt(dx * dx + dy * dy);
++  }
++
++  static double _minSegmentGapM(List<List<double>> a, List<List<double>> b) {
++    double best = double.infinity;
++    for (final pa in a) {
++      for (final pb in b) {
++        final d = _pointDistM(pa, pb);
++        if (d < best) {
++          best = d;
++          if (best <= 25.0) return best;
++        }
++      }
++    }
++    return best;
++  }
++
++  static List<List<_RawPistePart>> _clusterNearbyParts(
++    List<_RawPistePart> parts, {
++    double maxGapM = 1200.0,
++  }) {
++    final visited = List<bool>.filled(parts.length, false);
++    final clusters = <List<_RawPistePart>>[];
++    for (int i = 0; i < parts.length; i++) {
++      if (visited[i]) continue;
++      visited[i] = true;
++      final cluster = <_RawPistePart>[parts[i]];
++      final queue = <int>[i];
++      while (queue.isNotEmpty) {
++        final curIdx = queue.removeLast();
++        for (int j = 0; j < parts.length; j++) {
++          if (visited[j]) continue;
++          if (_minSegmentGapM(parts[curIdx].coords, parts[j].coords) <= maxGapM) {
++            visited[j] = true;
++            cluster.add(parts[j]);
++            queue.add(j);
++          }
++        }
++      }
++      clusters.add(cluster);
++    }
++    return clusters;
++  }
++
++  static List<List<List<double>>> _chainSegments(
++    List<List<List<double>>> rawSegments, {
++    double snapM = 25.0,
++  }) {
++    final remaining = <List<List<double>>>[
++      for (final s in rawSegments)
++        if (s.length >= 2) List<List<double>>.from(s),
++    ];
++    final chained = <List<List<double>>>[];
++
++    while (remaining.isNotEmpty) {
++      var cur = remaining.removeAt(0);
++      var changed = true;
++      while (changed) {
++        changed = false;
++        int bestIdx = -1;
++        int bestMode = 0; // 1: tail->head, 2: tail->tail, 3: head->tail, 4: head->head
++        double bestDist = snapM;
++
++        for (int i = 0; i < remaining.length; i++) {
++          final cand = remaining[i];
++          final dTH = _pointDistM(cur.last, cand.first);
++          if (dTH <= bestDist) {
++            bestDist = dTH;
++            bestIdx = i;
++            bestMode = 1;
++          }
++          final dTT = _pointDistM(cur.last, cand.last);
++          if (dTT <= bestDist) {
++            bestDist = dTT;
++            bestIdx = i;
++            bestMode = 2;
++          }
++          final dHT = _pointDistM(cur.first, cand.last);
++          if (dHT <= bestDist) {
++            bestDist = dHT;
++            bestIdx = i;
++            bestMode = 3;
++          }
++          final dHH = _pointDistM(cur.first, cand.first);
++          if (dHH <= bestDist) {
++            bestDist = dHH;
++            bestIdx = i;
++            bestMode = 4;
++          }
++        }
++
++        if (bestIdx != -1) {
++          final cand = remaining.removeAt(bestIdx);
++          final dropShared = bestDist <= 2.0;
++          if (bestMode == 1) {
++            cur = [...cur, ...(dropShared ? cand.sublist(1) : cand)];
++          } else if (bestMode == 2) {
++            final rev = cand.reversed.toList();
++            cur = [...cur, ...(dropShared ? rev.sublist(1) : rev)];
++          } else if (bestMode == 3) {
++            cur = [...cand, ...(dropShared ? cur.sublist(1) : cur)];
++          } else if (bestMode == 4) {
++            final rev = cand.reversed.toList();
++            cur = [...rev, ...(dropShared ? cur.sublist(1) : cur)];
++          }
++          changed = true;
++        }
++      }
++      chained.add(cur);
++    }
++    return chained;
++  }
++
++  static String _pickBestPisteName(List<_RawPistePart> cluster) {
++    var best = cluster.first.name;
++    int score(String s) {
++      int sc = 0;
++      if (RegExp(r'[ÁÉÍÓÚÀÈÒÄËÏÖÜÑÇáéíóúàèòäëïöüñç]').hasMatch(s)) sc += 2;
++      if (s != s.toLowerCase() && s != s.toUpperCase()) sc += 1;
++      return sc;
++    }
++    for (final p in cluster.skip(1)) {
++      if (score(p.name) > score(best)) best = p.name;
++    }
++    return best;
++  }
++
+   static List<OsmPiste> _buildPistesSync(Resort resort) {
+     final entry = _rawIndex?[resort.id] as Map<String, dynamic>?;
+     final pistes = <OsmPiste>[];
+     if (entry == null) return pistes;
+ 
+     final rawPistes = entry['pistes'] as List<dynamic>? ?? [];
++    final namedGroups = <String, List<_RawPistePart>>{};
++    final namedOrder = <String>[];
++    final unnamed = <OsmPiste>[];
++
+     for (int i = 0; i < rawPistes.length; i++) {
+       final p = rawPistes[i] as Map<String, dynamic>;
+       final diff = (p['d'] as String?) ?? 'blue';
+@@ -161,14 +334,61 @@ class OsmMapService {
+           .map((pt) => [(pt[0] as num).toDouble(), (pt[1] as num).toDouble()])
+           .toList();
+       if (coords.length < 2) continue;
+-      pistes.add(OsmPiste(
+-        id: (p['id'] ?? 'p$i').toString(),
+-        name: rawName.isEmpty ? _defaultPisteName(diff, i + 1) : rawName,
+-        difficulty: diff,
+-        lengthKm: (p['l'] as num?)?.toDouble() ?? 0.5,
+-        coords: coords,
+-      ));
++      final id = (p['id'] ?? 'p$i').toString();
++      final lenKm = (p['l'] as num?)?.toDouble() ?? _polylineLengthKm(coords);
++
++      if (rawName.isEmpty) {
++        unnamed.add(OsmPiste(
++          id: id,
++          name: _defaultPisteName(diff, unnamed.length + 1),
++          difficulty: diff,
++          lengthKm: lenKm,
++          coords: coords,
++        ));
++      } else {
++        final key = '${_normalizePisteName(rawName)}|$diff';
++        if (!namedGroups.containsKey(key)) {
++          namedGroups[key] = [];
++          namedOrder.add(key);
++        }
++        namedGroups[key]!.add(_RawPistePart(
++          id: id,
++          name: rawName,
++          difficulty: diff,
++          lengthKm: lenKm,
++          coords: coords,
++        ));
++      }
+     }
++
++    for (final key in namedOrder) {
++      final parts = namedGroups[key]!;
++      final clusters = parts.length == 1
++          ? [parts]
++          : _clusterNearbyParts(parts, maxGapM: 1200.0);
++
++      for (final cluster in clusters) {
++        final segments = cluster.length == 1
++            ? [cluster.first.coords]
++            : _chainSegments(cluster.map((e) => e.coords).toList());
++        final flatCoords = <List<double>>[
++          for (final seg in segments) ...seg,
++        ];
++        final totalKm = double.parse(
++          cluster.fold<double>(0.0, (sum, e) => sum + e.lengthKm).toStringAsFixed(2),
++        );
++        pistes.add(OsmPiste(
++          id: cluster.first.id,
++          name: _pickBestPisteName(cluster),
++          difficulty: cluster.first.difficulty,
++          lengthKm: totalKm,
++          coords: flatCoords,
++          segments: segments,
++        ));
++      }
++    }
++
++    pistes.addAll(unnamed);
+     return pistes;
+   }
+ 
+diff --git a/lib/services/traffic_service.dart b/lib/services/traffic_service.dart
+index 5873a0c..8527b07 100644
+--- a/lib/services/traffic_service.dart
++++ b/lib/services/traffic_service.dart
+@@ -238,7 +238,7 @@ class TrafficService {
+       final resp = await http.get(
+         Uri.parse(url),
+         headers: const {
+-          'User-Agent': 'COTA-Snow-App/1.3.11',
++          'User-Agent': 'COTA-Snow-App/1.3.12',
+           'Accept': 'application/xml, text/xml;q=0.9, */*;q=0.8',
+         },
+       ).timeout(const Duration(seconds: 12));
+diff --git a/lib/services/weather_service.dart b/lib/services/weather_service.dart
+index 2ca8ec0..44d8f06 100644
+--- a/lib/services/weather_service.dart
++++ b/lib/services/weather_service.dart
+@@ -773,7 +773,7 @@ class WeatherService {
+         'https://api.open-meteo.com/v1/forecast'
+         '?latitude=$latStr&longitude=$lonStr&elevation=${resort.elevationMid}'
+         '&current=temperature_2m,apparent_temperature,wind_speed_10m,wind_gusts_10m,cloud_cover,weather_code,snowfall'
+-        '&hourly=temperature_2m,apparent_temperature,snowfall,wind_speed_10m,wind_gusts_10m,cloud_cover,weather_code'
++        '&hourly=temperature_2m,apparent_temperature,snowfall,wind_speed_10m,wind_gusts_10m,cloud_cover,uv_index,weather_code'
+         '&forecast_days=2&timezone=Europe%2FMadrid',
+       );
+ 
+@@ -820,14 +820,14 @@ class WeatherService {
+     final latStr = resort.lat.toStringAsFixed(4);
+     final lonStr = resort.lon.toStringAsFixed(4);
+     final uri = Uri.parse(
+-      'https://api.met.no/weatherapi/locationforecast/2.0/compact'
+-      '?lat=$latStr&lon=$lonStr&altitude=${resort.elevationMid}',
+-    );
++  'https://api.met.no/weatherapi/locationforecast/2.0/complete'
++  '?lat=$latStr&lon=$lonStr&altitude=${resort.elevationMid}',
++);
+     try {
+       final resp = await http.get(
+         uri,
+         headers: const {
+-          'User-Agent': 'COTA-Snow-App/1.3.11 (https://github.com/Aisasii12/cota-snow-tracker)',
++          'User-Agent': 'COTA-Snow-App/1.3.12 (https://github.com/Aisasii12/cota-snow-tracker)',
+         },
+       ).timeout(const Duration(seconds: 12));
+       if (resp.statusCode != 200) return const {};
+@@ -863,8 +863,15 @@ class WeatherService {
+         final tempC = tempD.round();
+         final windMs = _parseNum(instant['wind_speed']) ?? 0.0;
+         final windKmh = (windMs * 3.6).round().clamp(0, 220);
+-        final gustsKmh = math.max(windKmh, (windKmh * 1.35).round().clamp(0, 260));
++        final gustMs = _parseNum(instant['wind_speed_of_gust']);
++        final gustsKmh = gustMs != null
++            ? math.max(windKmh, (gustMs * 3.6).round().clamp(0, 260))
++            : math.max(windKmh, (windKmh * 1.35).round().clamp(0, 260));
+         final cloudPct = (_parseNum(instant['cloud_area_fraction']) ?? 50.0).round().clamp(0, 100);
++        final uvClear = _parseNum(instant['ultraviolet_index_clear_sky']) ?? 0.0;
++        final uv = double.parse(
++          (uvClear * (1.0 - 0.6 * (cloudPct / 100.0))).clamp(0.0, 15.0).toStringAsFixed(1),
++        );
+         final precipMm = _parseNum(details?['precipitation_amount']) ?? 0.0;
+         final isSnow = symbol.toLowerCase().contains('snow') || (precipMm > 0 && tempD <= 1.2);
+         final snowCm = isSnow
+@@ -894,7 +901,7 @@ class WeatherService {
+           windGustsKmh: gustsKmh,
+           cloudCoverPct: cloudPct,
+           visibilityKm: visKm,
+-          uvIndex: 0.0,
++          uvIndex: uv,
+           weatherCode: wmo,
+           freezingLevelM: null,
+         ));
+@@ -912,7 +919,7 @@ class WeatherService {
+         windGustsKmh: first.windGustsKmh,
+         cloudCoverPct: first.cloudCoverPct,
+         visibilityKm: first.visibilityKm,
+-        uvIndex: 0.0,
++        uvIndex: first.uvIndex,
+         snowlineM: _estimateSnowlineStatic(first.tempC, resort.elevationMid),
+         freezingLevelM: null,
+         weatherCode: first.weatherCode,
+diff --git a/lib/widgets/ski_map_3d.dart b/lib/widgets/ski_map_3d.dart
+index 1139883..2bccab8 100644
+--- a/lib/widgets/ski_map_3d.dart
++++ b/lib/widgets/ski_map_3d.dart
+@@ -412,7 +412,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
+                 'd': p.difficulty,
+                 'l': p.lengthKm,
+                 'open': p.open,
+-                'c': p.coords,
++                's': p.segments,
+               })
+           .toList(),
+       'lifts': data.lifts
+diff --git a/pubspec.yaml b/pubspec.yaml
+index 099937d..3744ac5 100644
+--- a/pubspec.yaml
++++ b/pubspec.yaml
+@@ -1,7 +1,7 @@
+ name: cota_snow
+ description: COTA — Tracker minimalista de nevadas, mapas 3D de pistas, carreteras y webcams para estaciones de esquí de España y Andorra.
+ publish_to: 'none'
+-version: 1.3.11+16
++version: 1.3.12+17
+ 
+ environment:
+   sdk: ^3.10.0

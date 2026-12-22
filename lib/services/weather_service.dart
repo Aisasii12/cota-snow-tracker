@@ -773,7 +773,7 @@ class WeatherService {
         'https://api.open-meteo.com/v1/forecast'
         '?latitude=$latStr&longitude=$lonStr&elevation=${resort.elevationMid}'
         '&current=temperature_2m,apparent_temperature,wind_speed_10m,wind_gusts_10m,cloud_cover,weather_code,snowfall'
-        '&hourly=temperature_2m,apparent_temperature,snowfall,wind_speed_10m,wind_gusts_10m,cloud_cover,weather_code'
+        '&hourly=temperature_2m,apparent_temperature,snowfall,wind_speed_10m,wind_gusts_10m,cloud_cover,uv_index,weather_code'
         '&forecast_days=2&timezone=Europe%2FMadrid',
       );
 
@@ -820,14 +820,14 @@ class WeatherService {
     final latStr = resort.lat.toStringAsFixed(4);
     final lonStr = resort.lon.toStringAsFixed(4);
     final uri = Uri.parse(
-      'https://api.met.no/weatherapi/locationforecast/2.0/compact'
-      '?lat=$latStr&lon=$lonStr&altitude=${resort.elevationMid}',
-    );
+  'https://api.met.no/weatherapi/locationforecast/2.0/complete'
+  '?lat=$latStr&lon=$lonStr&altitude=${resort.elevationMid}',
+);
     try {
       final resp = await http.get(
         uri,
         headers: const {
-          'User-Agent': 'COTA-Snow-App/1.3.11 (https://github.com/Aisasii12/cota-snow-tracker)',
+          'User-Agent': 'COTA-Snow-App/1.3.12 (https://github.com/Aisasii12/cota-snow-tracker)',
         },
       ).timeout(const Duration(seconds: 12));
       if (resp.statusCode != 200) return const {};
@@ -863,8 +863,15 @@ class WeatherService {
         final tempC = tempD.round();
         final windMs = _parseNum(instant['wind_speed']) ?? 0.0;
         final windKmh = (windMs * 3.6).round().clamp(0, 220);
-        final gustsKmh = math.max(windKmh, (windKmh * 1.35).round().clamp(0, 260));
+        final gustMs = _parseNum(instant['wind_speed_of_gust']);
+        final gustsKmh = gustMs != null
+            ? math.max(windKmh, (gustMs * 3.6).round().clamp(0, 260))
+            : math.max(windKmh, (windKmh * 1.35).round().clamp(0, 260));
         final cloudPct = (_parseNum(instant['cloud_area_fraction']) ?? 50.0).round().clamp(0, 100);
+        final uvClear = _parseNum(instant['ultraviolet_index_clear_sky']) ?? 0.0;
+        final uv = double.parse(
+          (uvClear * (1.0 - 0.6 * (cloudPct / 100.0))).clamp(0.0, 15.0).toStringAsFixed(1),
+        );
         final precipMm = _parseNum(details?['precipitation_amount']) ?? 0.0;
         final isSnow = symbol.toLowerCase().contains('snow') || (precipMm > 0 && tempD <= 1.2);
         final snowCm = isSnow
@@ -894,7 +901,7 @@ class WeatherService {
           windGustsKmh: gustsKmh,
           cloudCoverPct: cloudPct,
           visibilityKm: visKm,
-          uvIndex: 0.0,
+          uvIndex: uv,
           weatherCode: wmo,
           freezingLevelM: null,
         ));
@@ -912,7 +919,7 @@ class WeatherService {
         windGustsKmh: first.windGustsKmh,
         cloudCoverPct: first.cloudCoverPct,
         visibilityKm: first.visibilityKm,
-        uvIndex: 0.0,
+        uvIndex: first.uvIndex,
         snowlineM: _estimateSnowlineStatic(first.tempC, resort.elevationMid),
         freezingLevelM: null,
         weatherCode: first.weatherCode,

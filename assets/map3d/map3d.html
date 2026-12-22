@@ -180,8 +180,11 @@
       function computeResortBounds(data) {
         const pts = [];
         for (const p of (data.pistes || [])) {
-          for (const c of (p.c || [])) {
-            if (Array.isArray(c) && isFinite(c[0]) && isFinite(c[1])) pts.push(c);
+          const segs = Array.isArray(p.s) ? p.s : (Array.isArray(p.c) ? [p.c] : []);
+          for (const seg of segs) {
+            for (const c of (seg || [])) {
+              if (Array.isArray(c) && isFinite(c[0]) && isFinite(c[1])) pts.push(c);
+            }
           }
         }
         for (const l of (data.lifts || [])) {
@@ -288,11 +291,19 @@
         });
         return {
           type: 'FeatureCollection',
-          features: filteredPistes.map(p => ({
-            type: 'Feature',
-            properties: { id: p.id, n: p.n, d: p.d, l: p.l, open: !!p.open },
-            geometry: { type: 'LineString', coordinates: p.c }
-          }))
+          features: filteredPistes.map(p => {
+            const segs = Array.isArray(p.s) && p.s.length
+              ? p.s
+              : (Array.isArray(p.c) ? [p.c] : []);
+            const geometry = segs.length > 1
+              ? { type: 'MultiLineString', coordinates: segs }
+              : { type: 'LineString', coordinates: segs[0] || [] };
+            return {
+              type: 'Feature',
+              properties: { id: p.id, n: p.n, d: p.d, l: p.l, open: !!p.open },
+              geometry
+            };
+          })
         };
       }
 
@@ -962,7 +973,17 @@
       window.focusPiste = function (pisteId) {
         if (!map || !currentData) return;
         const p = (currentData.pistes || []).find(x => x.id === pisteId);
-        if (!p || !p.c || !p.c.length) return;
+        if (!p) return;
+        const segs = Array.isArray(p.s) && p.s.length
+          ? p.s
+          : (Array.isArray(p.c) && p.c.length ? [p.c] : []);
+        const allPts = [];
+        for (const seg of segs) {
+          for (const pt of (seg || [])) {
+            if (Array.isArray(pt) && isFinite(pt[0]) && isFinite(pt[1])) allPts.push(pt);
+          }
+        }
+        if (!allPts.length) return;
         selectedPisteId = pisteId;
         selectedLiftId = null;
         selectedPoiId = null;
@@ -973,9 +994,16 @@
           map.setFilter('lifts-selected', ['==', ['get', 'id'], '__none__']);
         }
         rebuildPoiMarkers();
-        const mid = p.c[Math.floor(p.c.length / 2)];
+        let minX = 180, maxX = -180, minY = 90, maxY = -90;
+        for (const [x, y] of allPts) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+        const center = [(minX + maxX) / 2, (minY + maxY) / 2];
         map.easeTo({
-          center: mid,
+          center,
           zoom: Math.max(map.getZoom(), Math.max(computedFitZoom + 0.8, 14.3)),
           pitch: is3DMode ? 60 : 0,
           duration: 500

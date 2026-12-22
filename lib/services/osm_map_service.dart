@@ -4,12 +4,29 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import '../models/resort.dart';
 
+class _RawPistePart {
+  final String id;
+  final String name;
+  final String difficulty;
+  final double lengthKm;
+  final List<List<double>> coords;
+
+  const _RawPistePart({
+    required this.id,
+    required this.name,
+    required this.difficulty,
+    required this.lengthKm,
+    required this.coords,
+  });
+}
+
 class OsmPiste {
   final String id;
   final String name;
   final String difficulty; // green, blue, red, black
   final double lengthKm;
   final List<List<double>> coords; // [[lon, lat], ...]
+  final List<List<List<double>>> segments; // [[[lon, lat], ...], ...]
   bool open;
 
   OsmPiste({
@@ -18,8 +35,11 @@ class OsmPiste {
     required this.difficulty,
     required this.lengthKm,
     required this.coords,
+    List<List<List<double>>>? segments,
     this.open = true,
-  });
+  }) : segments = (segments != null && segments.isNotEmpty)
+            ? segments
+            : (coords.isNotEmpty ? [coords] : const []);
 }
 
 class OsmLift {
@@ -147,12 +167,165 @@ class OsmMapService {
 
   static Future<void> preload() => _ensureLoaded();
 
+  static String _normalizePisteName(String raw) {
+    final trimmed = raw.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+    const replacements = {
+      'á': 'a', 'à': 'a', 'ä': 'a', 'â': 'a',
+      'é': 'e', 'è': 'e', 'ë': 'e', 'ê': 'e',
+      'í': 'i', 'ì': 'i', 'ï': 'i', 'î': 'i',
+      'ó': 'o', 'ò': 'o', 'ö': 'o', 'ô': 'o',
+      'ú': 'u', 'ù': 'u', 'ü': 'u', 'û': 'u',
+      'ñ': 'n', 'ç': 'c',
+    };
+    final buf = StringBuffer();
+    for (int i = 0; i < trimmed.length; i++) {
+      final ch = trimmed[i];
+      buf.write(replacements[ch] ?? ch);
+    }
+    return buf.toString();
+  }
+
+  static double _pointDistM(List<double> a, List<double> b) {
+    final latAvg = (a[1] + b[1]) * 0.5 * math.pi / 180.0;
+    final dx = (a[0] - b[0]) * 111320.0 * math.cos(latAvg).clamp(0.1, 1.0);
+    final dy = (a[1] - b[1]) * 111320.0;
+    return math.sqrt(dx * dx + dy * dy);
+  }
+
+  static double _minSegmentGapM(List<List<double>> a, List<List<double>> b) {
+    double best = double.infinity;
+    for (final pa in a) {
+      for (final pb in b) {
+        final d = _pointDistM(pa, pb);
+        if (d < best) {
+          best = d;
+          if (best <= 25.0) return best;
+        }
+      }
+    }
+    return best;
+  }
+
+  static List<List<_RawPistePart>> _clusterNearbyParts(
+    List<_RawPistePart> parts, {
+    double maxGapM = 1200.0,
+  }) {
+    final visited = List<bool>.filled(parts.length, false);
+    final clusters = <List<_RawPistePart>>[];
+    for (int i = 0; i < parts.length; i++) {
+      if (visited[i]) continue;
+      visited[i] = true;
+      final cluster = <_RawPistePart>[parts[i]];
+      final queue = <int>[i];
+      while (queue.isNotEmpty) {
+        final curIdx = queue.removeLast();
+        for (int j = 0; j < parts.length; j++) {
+          if (visited[j]) continue;
+          if (_minSegmentGapM(parts[curIdx].coords, parts[j].coords) <= maxGapM) {
+            visited[j] = true;
+            cluster.add(parts[j]);
+            queue.add(j);
+          }
+        }
+      }
+      clusters.add(cluster);
+    }
+    return clusters;
+  }
+
+  static List<List<List<double>>> _chainSegments(
+    List<List<List<double>>> rawSegments, {
+    double snapM = 25.0,
+  }) {
+    final remaining = <List<List<double>>>[
+      for (final s in rawSegments)
+        if (s.length >= 2) List<List<double>>.from(s),
+    ];
+    final chained = <List<List<double>>>[];
+
+    while (remaining.isNotEmpty) {
+      var cur = remaining.removeAt(0);
+      var changed = true;
+      while (changed) {
+        changed = false;
+        int bestIdx = -1;
+        int bestMode = 0; // 1: tail->head, 2: tail->tail, 3: head->tail, 4: head->head
+        double bestDist = snapM;
+
+        for (int i = 0; i < remaining.length; i++) {
+          final cand = remaining[i];
+          final dTH = _pointDistM(cur.last, cand.first);
+          if (dTH <= bestDist) {
+            bestDist = dTH;
+            bestIdx = i;
+            bestMode = 1;
+          }
+          final dTT = _pointDistM(cur.last, cand.last);
+          if (dTT <= bestDist) {
+            bestDist = dTT;
+            bestIdx = i;
+            bestMode = 2;
+          }
+          final dHT = _pointDistM(cur.first, cand.last);
+          if (dHT <= bestDist) {
+            bestDist = dHT;
+            bestIdx = i;
+            bestMode = 3;
+          }
+          final dHH = _pointDistM(cur.first, cand.first);
+          if (dHH <= bestDist) {
+            bestDist = dHH;
+            bestIdx = i;
+            bestMode = 4;
+          }
+        }
+
+        if (bestIdx != -1) {
+          final cand = remaining.removeAt(bestIdx);
+          final dropShared = bestDist <= 2.0;
+          if (bestMode == 1) {
+            cur = [...cur, ...(dropShared ? cand.sublist(1) : cand)];
+          } else if (bestMode == 2) {
+            final rev = cand.reversed.toList();
+            cur = [...cur, ...(dropShared ? rev.sublist(1) : rev)];
+          } else if (bestMode == 3) {
+            cur = [...cand, ...(dropShared ? cur.sublist(1) : cur)];
+          } else if (bestMode == 4) {
+            final rev = cand.reversed.toList();
+            cur = [...rev, ...(dropShared ? cur.sublist(1) : cur)];
+          }
+          changed = true;
+        }
+      }
+      chained.add(cur);
+    }
+    return chained;
+  }
+
+  static String _pickBestPisteName(List<_RawPistePart> cluster) {
+    var best = cluster.first.name;
+    int score(String s) {
+      int sc = 0;
+      if (RegExp(r'[ÁÉÍÓÚÀÈÒÄËÏÖÜÑÇáéíóúàèòäëïöüñç]').hasMatch(s)) sc += 2;
+      if (s != s.toLowerCase() && s != s.toUpperCase()) sc += 1;
+      return sc;
+    }
+    for (final p in cluster.skip(1)) {
+      if (score(p.name) > score(best)) best = p.name;
+    }
+    return best;
+  }
+
   static List<OsmPiste> _buildPistesSync(Resort resort) {
     final entry = _rawIndex?[resort.id] as Map<String, dynamic>?;
     final pistes = <OsmPiste>[];
     if (entry == null) return pistes;
 
     final rawPistes = entry['pistes'] as List<dynamic>? ?? [];
+    final namedGroups = <String, List<_RawPistePart>>{};
+    final namedOrder = <String>[];
+    final unnamed = <OsmPiste>[];
+
     for (int i = 0; i < rawPistes.length; i++) {
       final p = rawPistes[i] as Map<String, dynamic>;
       final diff = (p['d'] as String?) ?? 'blue';
@@ -161,14 +334,61 @@ class OsmMapService {
           .map((pt) => [(pt[0] as num).toDouble(), (pt[1] as num).toDouble()])
           .toList();
       if (coords.length < 2) continue;
-      pistes.add(OsmPiste(
-        id: (p['id'] ?? 'p$i').toString(),
-        name: rawName.isEmpty ? _defaultPisteName(diff, i + 1) : rawName,
-        difficulty: diff,
-        lengthKm: (p['l'] as num?)?.toDouble() ?? 0.5,
-        coords: coords,
-      ));
+      final id = (p['id'] ?? 'p$i').toString();
+      final lenKm = (p['l'] as num?)?.toDouble() ?? _polylineLengthKm(coords);
+
+      if (rawName.isEmpty) {
+        unnamed.add(OsmPiste(
+          id: id,
+          name: _defaultPisteName(diff, unnamed.length + 1),
+          difficulty: diff,
+          lengthKm: lenKm,
+          coords: coords,
+        ));
+      } else {
+        final key = '${_normalizePisteName(rawName)}|$diff';
+        if (!namedGroups.containsKey(key)) {
+          namedGroups[key] = [];
+          namedOrder.add(key);
+        }
+        namedGroups[key]!.add(_RawPistePart(
+          id: id,
+          name: rawName,
+          difficulty: diff,
+          lengthKm: lenKm,
+          coords: coords,
+        ));
+      }
     }
+
+    for (final key in namedOrder) {
+      final parts = namedGroups[key]!;
+      final clusters = parts.length == 1
+          ? [parts]
+          : _clusterNearbyParts(parts, maxGapM: 1200.0);
+
+      for (final cluster in clusters) {
+        final segments = cluster.length == 1
+            ? [cluster.first.coords]
+            : _chainSegments(cluster.map((e) => e.coords).toList());
+        final flatCoords = <List<double>>[
+          for (final seg in segments) ...seg,
+        ];
+        final totalKm = double.parse(
+          cluster.fold<double>(0.0, (sum, e) => sum + e.lengthKm).toStringAsFixed(2),
+        );
+        pistes.add(OsmPiste(
+          id: cluster.first.id,
+          name: _pickBestPisteName(cluster),
+          difficulty: cluster.first.difficulty,
+          lengthKm: totalKm,
+          coords: flatCoords,
+          segments: segments,
+        ));
+      }
+    }
+
+    pistes.addAll(unnamed);
     return pistes;
   }
 

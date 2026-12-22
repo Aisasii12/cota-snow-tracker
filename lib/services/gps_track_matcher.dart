@@ -68,6 +68,19 @@ class GpsTrackMatcher {
             math.sin(dLon / 2) *
             math.sin(dLon / 2);
     return r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+    }
+
+  static double pointToSegmentsDistanceM(
+    double lat,
+    double lon,
+    List<List<List<double>>> segments,
+  ) {
+    double best = double.infinity;
+    for (final seg in segments) {
+      final d = pointToPolylineDistanceM(lat, lon, seg);
+      if (d < best) best = d;
+    }
+    return best;
   }
 
   /// Exact shortest distance in meters from `(lat, lon)` to any segment of polyline
@@ -187,7 +200,7 @@ class GpsTrackMatcher {
     OsmPiste? bestPiste;
     double bestPisteDist = double.infinity;
     for (final p in pistes) {
-      final d = pointToPolylineDistanceM(lat, lon, p.coords);
+      final d = pointToSegmentsDistanceM(lat, lon, p.segments);
       if (d < bestPisteDist) {
         bestPisteDist = d;
         bestPiste = p;
@@ -226,7 +239,7 @@ class GpsTrackMatcher {
       final prevId = previousMatch!.piste!.id;
       final found = pistes.where((p) => p.id == prevId).firstOrNull;
       if (found != null) {
-        final d = pointToPolylineDistanceM(lat, lon, found.coords);
+        final d = pointToSegmentsDistanceM(lat, lon, found.segments);
         if (d <= pisteMatchThresholdM && d <= bestPisteDist + pisteHysteresisM) {
           stickyPiste = found;
           stickyPisteDist = d;
