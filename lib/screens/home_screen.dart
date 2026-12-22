@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../models/resort.dart';
 import '../services/app_controller.dart';
+import '../services/native_bridge.dart';
 import '../services/update_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/resort_card.dart';
@@ -30,6 +31,7 @@ class _HomeScreenState extends State<HomeScreen> {
   StreamSubscription<AlertRecord>? _inAppAlertSub;
   StreamSubscription<String>? _openResortSub;
   StreamSubscription<void>? _openUpdateSub;
+  StreamSubscription<void>? _nativeOpenUpdateSub;
   AlertRecord? _activeBanner;
   Timer? _bannerTimer;
   String? _promptedUpdateTag;
@@ -70,6 +72,10 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!mounted) return;
       _handleOpenUpdateNotification();
     });
+    _nativeOpenUpdateSub = NativeBridge.openUpdateStream.listen((_) {
+      if (!mounted) return;
+      _handleOpenUpdateNotification();
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (widget.controller.notificationService.pendingOpenUpdate) {
@@ -87,6 +93,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _openResortSub?.cancel();
     _openUpdateSub?.cancel();
     _bannerTimer?.cancel();
+    _nativeOpenUpdateSub?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }

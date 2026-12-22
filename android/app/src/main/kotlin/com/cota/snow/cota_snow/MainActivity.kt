@@ -22,6 +22,8 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import com.google.firebase.FirebaseApp
+import com.google.firebase.messaging.FirebaseMessaging
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -48,6 +50,13 @@ class MainActivity : FlutterActivity() {
 
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
         methodChannel = channel
+
+        try {
+            if (FirebaseApp.getApps(applicationContext).isNotEmpty()) {
+                FirebaseMessaging.getInstance().subscribeToTopic("cota_updates")
+            }
+        } catch (_: Exception) {
+        }
 
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
@@ -102,6 +111,15 @@ class MainActivity : FlutterActivity() {
                 }
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra("cota_open_update", false)) {
+            intent.removeExtra("cota_open_update")
+            methodChannel?.invokeMethod("onOpenUpdateRequested", null)
         }
     }
 

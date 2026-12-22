@@ -354,7 +354,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
 
       map[iso] = {
         'depth': bestDepth,
-        if (bestKm != null) 'km': bestKm,
+        'km': ?bestKm,
         'pistes': bestPistes,
         'kmEstimated': kmEstimatedNow,
         'closed': isClosed && bestPistes == 0 && (bestKm ?? 0.0) <= 0.0,

@@ -30,9 +30,16 @@ class NativeBridge {
       StreamController<GpsPosition>.broadcast();
   static final StreamController<String> _locationErrorController =
       StreamController<String>.broadcast();
+  static final StreamController<void> _openUpdateController =
+      StreamController<void>.broadcast();
 
   static Stream<GpsPosition> get locationStream => _locationController.stream;
   static Stream<String> get locationErrorStream => _locationErrorController.stream;
+  static Stream<void> get openUpdateStream {
+    _ensureHandlerRegistered();
+    return _openUpdateController.stream;
+  }
+
 
   static void _ensureHandlerRegistered() {
     if (_handlerRegistered) return;
@@ -62,6 +69,8 @@ class NativeBridge {
       } else if (call.method == 'onLocationError') {
         final code = call.arguments?.toString() ?? 'ERROR';
         _locationErrorController.add(code);
+      } else if (call.method == 'onOpenUpdateRequested') {
+        _openUpdateController.add(null);
       }
     });
   }

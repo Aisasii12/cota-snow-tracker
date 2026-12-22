@@ -59,6 +59,17 @@ jobs:
           else
             echo "No release keystore secret found; using debug signing."
           fi
+      
+      - name: Configure Firebase google-services.json (if secret provided)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+            echo "Firebase google-services.json configured."
+          else
+            echo "No FIREBASE_GOOGLE_SERVICES_JSON secret found; building without FCM."
+          fi
 
       - run: flutter pub get
       - run: flutter analyze
@@ -146,3 +157,59 @@ jobs:
               --title "COTA $TAG" \
               --notes "$NOTES"
           fi
+
+      - name: Send instant FCM update notification (Android)
+        env:
+          FIREBASE_SA_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          INPUT_TAG: ${{ github.event.inputs.release_tag }}
+        run: |
+          if [ -z "$FIREBASE_SA_JSON" ]; then
+            echo "No FIREBASE_SERVICE_ACCOUNT_JSON secret found; skipping FCM push."
+            exit 0
+          fi
+          export RELEASE_TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          python3 -m venv /tmp/fcm-venv
+          /tmp/fcm-venv/bin/pip install -q google-auth requests
+          /tmp/fcm-venv/bin/python - <<'PY'
+          import json, os, requests
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import Request
+
+          sa_info = json.loads(os.environ["FIREBASE_SA_JSON"])
+          project_id = sa_info["project_id"]
+          tag = os.environ["RELEASE_TAG"].strip()
+          version = tag.lstrip("vV")
+
+          creds = service_account.Credentials.from_service_account_info(
+              sa_info,
+              scopes=["https://www.googleapis.com/auth/firebase.messaging"],
+          )
+          creds.refresh(Request())
+
+          payload = {
+              "message": {
+                  "topic": "cota_updates",
+                  "android": {
+                      "priority": "HIGH",
+                      "ttl": "86400s",
+                  },
+                  "data": {
+                      "type": "app_update",
+                      "tag": tag,
+                      "version": version,
+                  },
+              }
+          }
+
+          resp = requests.post(
+              f"https://fcm.googleapis.com/v1/projects/{project_id}/messages:send",
+              headers={
+                  "Authorization": f"Bearer {creds.token}",
+                  "Content-Type": "application/json; charset=UTF-8",
+              },
+              json=payload,
+              timeout=15,
+          )
+          print("FCM HTTP", resp.status_code, resp.text)
+          resp.raise_for_status()
+          PY
