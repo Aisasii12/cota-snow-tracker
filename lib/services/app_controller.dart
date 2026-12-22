@@ -53,6 +53,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   double updateDownloadProgress = 0.0;
   String? updateDownloadError;
   bool updateBannerDismissed = false;
+  bool updateDownloadCompleted = false;
   DateTime? _lastUpdateCheckAt;
   String _lastNotifiedUpdateTag = '';
   String _lastBannerUpdateTag = '';
@@ -64,6 +65,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
 
   final Map<String, Map<String, dynamic>> _snowSnapshots = {};
   final Map<String, Map<String, Map<String, dynamic>>> _dailyHistoryLog = {};
+  final Map<String, LastSnowfall> _savedLastSnowfalls = {};
   DateTime? _lastRemoteHistorySyncAt;
 
   ThemeMode get themeMode {
@@ -190,6 +192,19 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
         });
       } catch (_) {}
     }
+
+    final savedSnowfallsRaw = p.getString('cota_last_snowfalls');
+    if (savedSnowfallsRaw != null) {
+      try {
+        final map = jsonDecode(savedSnowfallsRaw) as Map<String, dynamic>;
+        map.forEach((resortId, entry) {
+          if (entry is Map<String, dynamic>) {
+            _savedLastSnowfalls[resortId] = LastSnowfall.fromJson(entry);
+          }
+        });
+      } catch (_) {}
+    }
+    _applySavedLastSnowfalls();
   }
 
   List<AlertRecord> _seedAlerts() {
@@ -244,6 +259,8 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     await p.setString('cota_alerts_inbox', jsonEncode(alerts.map((a) => a.toJson()).toList()));
     await p.setString('cota_bg_snow_states', jsonEncode(_snowSnapshots));
     await p.setString('cota_daily_history_log', jsonEncode(_dailyHistoryLog));
+    await p.setString('cota_last_snowfalls', jsonEncode(_savedLastSnowfalls.map((k, v) => MapEntry(k, v.toJson()))),
+    );
 
     final watchedList = resorts
         .where((r) => subscribedResorts.contains(r.id))
@@ -349,6 +366,21 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
         }
       });
 
+      final remoteSnowfalls = decoded['lastSnowfalls'];
+      if (remoteSnowfalls is Map<String, dynamic>) {
+        remoteSnowfalls.forEach((resortId, raw) {
+          if (raw is! Map<String, dynamic>) return;
+          try {
+            final remoteLs = LastSnowfall.fromJson({...raw, 'isRealData': true});
+            final prev = _savedLastSnowfalls[resortId];
+            if (prev == null || remoteLs.isNewerOrMoreDetailedThan(prev)) {
+              _savedLastSnowfalls[resortId] = remoteLs;
+            }
+          } catch (_) {}
+        });
+        _applySavedLastSnowfalls();
+      }
+
       _lastRemoteHistorySyncAt = now;
     } catch (_) {
       // Si no hay conexión o aún no existe el archivo en el repo, sigue con el log local
@@ -370,6 +402,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
 
     if (res.live) {
       _recordTodaySnapshots();
+      _captureRealLastSnowfalls();
       await _evaluateAlertTransitions();
     }
 
@@ -428,6 +461,27 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  void _applySavedLastSnowfalls() {
+    for (final r in resorts) {
+      final saved = _savedLastSnowfalls[r.id];
+      if (saved != null && saved.isNewerOrMoreDetailedThan(r.lastSnowfall)) {
+        r.lastSnowfall = saved;
+      }
+    }
+  }
+
+  void _captureRealLastSnowfalls() {
+    for (final r in resorts) {
+      final cur = r.lastSnowfall;
+      final saved = _savedLastSnowfalls[r.id];
+      if (cur.isRealData && (saved == null || cur.isNewerOrMoreDetailedThan(saved))) {
+        _savedLastSnowfalls[r.id] = cur;
+      } else if (saved != null && saved.isNewerOrMoreDetailedThan(cur)) {
+        r.lastSnowfall = saved;
+      }
+    }
+  }
+
   /// Fetches live per-color pistes breakdown (Verdes/Azules/Rojas/Negras), avalanche danger,
   /// and real 30-day Open-Meteo snow_depth history when opening a resort detail screen.
   Future<void> refreshResortDetail(String resortId, {bool forceRefresh = false}) async {
@@ -440,6 +494,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       onPartialUpdate: notifyListeners,
     );
     _recordTodaySnapshots();
+    _captureRealLastSnowfalls();
     await _persist();
     notifyListeners();
   }
@@ -887,6 +942,9 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     if (res.status == UpdateStatus.updateAvailable && rel != null) {
       if (!silent || rel.tagName != _lastBannerUpdateTag) {
         updateBannerDismissed = false;
+        if (rel.tagName != _lastBannerUpdateTag) {
+          updateDownloadCompleted = false;
+        }
         _lastBannerUpdateTag = rel.tagName;
       }
       try {
@@ -902,6 +960,8 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
         _lastNotifiedUpdateTag = rel.tagName;
         await _prefs?.setString('cota_last_notified_update_tag', _lastNotifiedUpdateTag);
       }
+    } else {
+      updateDownloadCompleted = false;
     }
     notifyListeners();
     return res;
@@ -920,6 +980,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     isDownloadingUpdate = true;
+    updateDownloadCompleted = false;
     updateDownloadProgress = 0.0;
     updateDownloadError = null;
     notifyListeners();
@@ -937,6 +998,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       );
       isDownloadingUpdate = false;
       updateDownloadProgress = 1.0;
+      updateDownloadCompleted = true;
       notifyListeners();
       return true;
     } catch (e) {

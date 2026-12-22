@@ -10,7 +10,6 @@ import '../theme/app_theme.dart';
 import '../widgets/resort_card.dart';
 import '../widgets/resort_logo.dart';
 import 'alerts_sheet.dart';
-import 'peninsula_map_screen.dart';
 import 'resort_detail_screen.dart';
 import 'settings_screen.dart';
 
@@ -210,18 +209,6 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  void _openPeninsulaMap() {
-    widget.controller.triggerTapFeedback();
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => PeninsulaMapScreen(
-          controller: widget.controller,
-          onOpenResort: (resort) => _openResortById(resort.id),
-        ),
-      ),
-    );
-  }
-
   void _openAlertsSheet() {
     widget.controller.triggerTapFeedback();
     widget.controller.markAllAlertsRead();
@@ -347,34 +334,6 @@ class _HomeScreenState extends State<HomeScreen> {
               ],
             ),
             actions: [
-              GestureDetector(
-                onTap: _openPeninsulaMap,
-                child: Container(
-                  height: 34,
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  decoration: BoxDecoration(
-                    color: p.surface,
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: p.borderStrong),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.map_outlined, size: 15, color: p.textPrimary),
-                      const SizedBox(width: 5),
-                      Text(
-                        'Mapa',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: p.textPrimary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
               Stack(
                 clipBehavior: Clip.none,
                 children: [
@@ -546,6 +505,28 @@ class _HomeScreenState extends State<HomeScreen> {
                                       backgroundColor: p.surface3,
                                       valueColor: AlwaysStoppedAnimation(p.accent),
                                     ),
+                                  ),
+                                ] else if (c.updateDownloadCompleted) ...[
+                                  Row(
+                                    children: [
+                                      Icon(
+                                        Icons.check_circle_outline_rounded,
+                                        size: 16,
+                                        color: p.accent,
+                                      ),
+                                      const SizedBox(width: 7),
+                                      Expanded(
+                                        child: Text(
+                                          'Descarga terminada · Abre el instalador para completar la actualización.',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                            color: p.textPrimary,
+                                            height: 1.35,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ] else ...[
                                   Text(

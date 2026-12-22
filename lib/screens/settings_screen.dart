@@ -584,6 +584,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 valueColor: AlwaysStoppedAnimation(p.accent),
                               ),
                             ),
+                          ] else if (c.updateDownloadCompleted) ...[
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.check_circle_outline_rounded,
+                                  size: 16,
+                                  color: p.accent,
+                                ),
+                                const SizedBox(width: 7),
+                                Expanded(
+                                  child: Text(
+                                    'Descarga terminada · Completa la instalación desde el instalador de Android.',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: p.textPrimary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ] else if (c.updateResult?.status == UpdateStatus.updateAvailable &&
                               c.updateResult?.release != null) ...[
                             const SizedBox(height: 10),

@@ -187,20 +187,84 @@ class LastSnowfall {
     this.endTimeIso,
   });
 
+  /// Calcula los días transcurridos respecto a hoy usando endTimeIso para que nunca quede obsoleto.
+  int get effectiveDaysAgo {
+    if (endTimeIso != null && endTimeIso!.isNotEmpty) {
+      final dt = DateTime.tryParse(endTimeIso!);
+      if (dt != null) {
+        final now = DateTime.now();
+        final today = DateTime(now.year, now.month, now.day);
+        final endDay = DateTime(dt.year, dt.month, dt.day);
+        final diff = today.difference(endDay).inDays;
+        return diff < 0 ? 0 : diff;
+      }
+    }
+    return daysAgo;
+  }
+
+  /// Devuelve true solo si esta nevada es más reciente o tiene mayor precisión horaria que [other].
+  bool isNewerOrMoreDetailedThan(LastSnowfall other) {
+    if (isRealData && !other.isRealData) return true;
+    if (!isRealData && other.isRealData) return false;
+
+    final aEnd = endTimeIso ?? '';
+    final bEnd = other.endTimeIso ?? '';
+    if (aEnd.isNotEmpty && bEnd.isEmpty) return true;
+    if (aEnd.isEmpty && bEnd.isNotEmpty) return false;
+
+    if (aEnd.isNotEmpty && bEnd.isNotEmpty) {
+      final aDay = aEnd.length >= 10 ? aEnd.substring(0, 10) : aEnd;
+      final bDay = bEnd.length >= 10 ? bEnd.substring(0, 10) : bEnd;
+      final dayCmp = aDay.compareTo(bDay);
+      if (dayCmp != 0) return dayCmp > 0;
+
+      // Mismo día: priorizamos el dato con hora exacta ("T") frente al diario
+      final aHasTime = aEnd.contains('T');
+      final bHasTime = bEnd.contains('T');
+      if (aHasTime != bHasTime) return aHasTime;
+
+      final fullCmp = aEnd.compareTo(bEnd);
+      if (fullCmp != 0) return fullCmp > 0;
+      return newSnowCm > other.newSnowCm;
+    }
+
+    return effectiveDaysAgo < other.effectiveDaysAgo;
+  }
+
+  Map<String, dynamic> toJson() => {
+        'daysAgo': effectiveDaysAgo,
+        'peakHour': peakHour,
+        'durationHours': durationHours,
+        'newSnowCm': newSnowCm,
+        'depthBeforeCm': depthBeforeCm,
+        'depthAfterCm': depthAfterCm,
+        'pistesBefore': pistesBefore,
+        'pistesAfter': pistesAfter,
+        'pistesGained': pistesGained,
+        'kmBefore': kmBefore,
+        'kmAfter': kmAfter,
+        'kmGained': kmGained,
+        'resultingQuality': resultingQuality,
+        'isRealData': isRealData,
+        if (startTimeIso != null) 'startTimeIso': startTimeIso,
+        if (endTimeIso != null) 'endTimeIso': endTimeIso,
+      };
+
   factory LastSnowfall.fromJson(Map<String, dynamic> j) => LastSnowfall(
-        daysAgo: (j['daysAgo'] as num).toInt(),
-        peakHour: (j['peakHour'] as num).toInt(),
-        durationHours: (j['durationHours'] as num).toInt(),
-        newSnowCm: (j['newSnowCm'] as num).toInt(),
-        depthBeforeCm: (j['depthBeforeCm'] as num).toInt(),
-        depthAfterCm: (j['depthAfterCm'] as num).toInt(),
-        pistesBefore: (j['pistesBefore'] as num).toInt(),
-        pistesAfter: (j['pistesAfter'] as num).toInt(),
-        pistesGained: (j['pistesGained'] as num).toInt(),
-        kmBefore: (j['kmBefore'] as num).toDouble(),
-        kmAfter: (j['kmAfter'] as num).toDouble(),
-        kmGained: (j['kmGained'] as num).toDouble(),
-        resultingQuality: j['resultingQuality'] as String,
+        daysAgo: (j['daysAgo'] as num?)?.toInt() ?? 0,
+        peakHour: (j['peakHour'] as num?)?.toInt() ?? 12,
+        durationHours: (j['durationHours'] as num?)?.toInt() ?? 6,
+        newSnowCm: (j['newSnowCm'] as num?)?.toInt() ?? 0,
+        depthBeforeCm: (j['depthBeforeCm'] as num?)?.toInt() ?? 0,
+        depthAfterCm: (j['depthAfterCm'] as num?)?.toInt() ?? 0,
+        pistesBefore: (j['pistesBefore'] as num?)?.toInt() ?? 0,
+        pistesAfter: (j['pistesAfter'] as num?)?.toInt() ?? 0,
+        pistesGained: (j['pistesGained'] as num?)?.toInt() ?? 0,
+        kmBefore: (j['kmBefore'] as num?)?.toDouble() ?? 0.0,
+        kmAfter: (j['kmAfter'] as num?)?.toDouble() ?? 0.0,
+        kmGained: (j['kmGained'] as num?)?.toDouble() ?? 0.0,
+        resultingQuality: (j['resultingQuality'] as String?) ?? 'Polvo',
+        isRealData: j['isRealData'] == true,
         startTimeIso: j['startTimeIso'] as String?,
         endTimeIso: j['endTimeIso'] as String?,
       );
@@ -609,7 +673,7 @@ class Resort {
 
   bool get hasLiveElevationWeather =>
       elevationWeather.length == 3 &&
-      elevationWeather.values.any((b) => b.isLive);
+      elevationWeather.values.any((b) => b.isLive && b.hourly.isNotEmpty);
 
   /// Returns live 3-elevation Open-Meteo data for [band] ('base' | 'mid' | 'summit'),
   /// or a physically consistent lapse-rate estimate (-0.65 °C / 100 m) before live detail loads.

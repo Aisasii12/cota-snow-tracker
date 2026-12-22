@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:cota_snow/main.dart';
 import 'package:cota_snow/models/resort.dart';
-import 'package:cota_snow/screens/peninsula_map_screen.dart';
 import 'package:cota_snow/screens/resort_detail_screen.dart';
 import 'package:cota_snow/screens/settings_screen.dart';
 import 'package:cota_snow/services/app_controller.dart';
@@ -359,7 +358,7 @@ void main() {
     expect(txt, contains('Previsión:'));
   });
 
-  testWidgets('HomeScreen, DetailScreen, ElevationWeatherCard, PeninsulaMap, Settings, SkiMap3D and ShareReportSheet render with zero overflows on 360dp phone',
+  testWidgets('HomeScreen, DetailScreen, ElevationWeatherCard, Settings, SkiMap3D and ShareReportSheet render with zero overflows on 360dp phone',
       (tester) async {
     tester.view.physicalSize = const Size(360, 740);
     tester.view.devicePixelRatio = 1.0;
@@ -545,20 +544,6 @@ void main() {
       await tester.drag(find.byType(SingleChildScrollView).first, const Offset(0, -420));
       await tester.pump(const Duration(milliseconds: 100));
     }
-    expect(tester.takeException(), isNull);
-
-    // PeninsulaMapScreen
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.build(CotaPalette.dark),
-        home: PeninsulaMapScreen(
-          controller: controller,
-          onOpenResort: (_) {},
-        ),
-      ),
-    );
-    await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('Andorra'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     // SettingsScreen

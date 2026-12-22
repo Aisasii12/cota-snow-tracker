@@ -181,15 +181,11 @@ class _SkiMap3DState extends State<SkiMap3D> {
   }
 
   Future<void> _centerOnUserLocation() async {
-    widget.onTapHaptic?.call();
-    if (_gpsEnabled) {
-      if (_userPos != null) {
-        _pushGpsToWebView(_userPos!, recenter: true);
-      } else {
-        _recenterNextFix = true;
-      }
+    if (_gpsEnabled || _gpsError != null) {
+      await _disableGps();
       return;
     }
+    widget.onTapHaptic?.call();
 
     setState(() {
       _gpsEnabled = true;
@@ -714,7 +710,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
                   _camCtrlBtn(
                     _gpsEnabled ? Icons.gps_fixed_rounded : Icons.my_location_rounded,
                     _centerOnUserLocation,
-                    tooltip: 'Centrar en mi ubicación',
+                    tooltip: _gpsEnabled ? 'Ocultar mi ubicación' : 'Mostrar mi ubicación',
                     highlighted: _gpsEnabled,
                   ),
                   if (!widget.fullscreen) ...[
@@ -1102,13 +1098,6 @@ class _SkiMap3DState extends State<SkiMap3D> {
                     ),
                 ],
               ),
-            ),
-            const SizedBox(width: 6),
-            GestureDetector(
-              onTap: _gpsEnabled
-                  ? _disableGps
-                  : () => setState(() => _gpsError = null),
-              child: Icon(Icons.close_rounded, size: 13, color: p.textMuted),
             ),
           ],
         ),
