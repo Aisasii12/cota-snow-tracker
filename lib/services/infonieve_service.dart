@@ -10,7 +10,7 @@ class OfficialSnowReport {
   final int? liftsTotal;
   final int pistesOpen;
   final int? pistesTotal;
-  final double kmOpen;
+  final double? kmOpen;
   final double? kmTotal;
   final int? snowDepthMin;
   final int? snowDepthMax;
@@ -46,6 +46,7 @@ class DetailedSnowReport {
   final int? pistesTotal;
   final double? kmOpen;
   final double? kmTotal;
+  final bool kmOpenMissing;
   final int? liftsOpen;
   final int? liftsTotal;
 
@@ -63,6 +64,7 @@ class DetailedSnowReport {
     this.pistesTotal,
     this.kmOpen,
     this.kmTotal,
+    this.kmOpenMissing = false,
     this.liftsOpen,
     this.liftsTotal,
   });
@@ -161,15 +163,27 @@ class InfonieveService {
     return null;
   }
 
-  /// Fetches live official snow reports for Spain and Andorra in one request.
+  /// Fetches live official snow reports for Spain and Andorra (alpine + Nordic) in one request.
   Future<Map<String, OfficialSnowReport>> fetchSnowReports() async {
     final uri = Uri.parse('https://www.infonieve.es/parte-de-nieve/espana/');
-    try {
-      final resp = await http
-          .get(uri, headers: defaultHeaders)
-          .timeout(const Duration(seconds: 10));
-      if (resp.statusCode != 200) return {};
+    http.Response? resp;
+    for (int attempt = 0; attempt < 2; attempt++) {
+      try {
+        final r = await http
+            .get(uri, headers: defaultHeaders)
+            .timeout(const Duration(seconds: 12));
+        if (r.statusCode == 200) {
+          resp = r;
+          break;
+        }
+      } catch (_) {}
+      if (attempt == 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+    }
+    if (resp == null) return {};
 
+    try {
       final html = resp.body;
       final results = <String, OfficialSnowReport>{};
 
@@ -180,7 +194,9 @@ class InfonieveService {
 
       for (final m in rowRegex.allMatches(html)) {
         final chunk = m.group(1) ?? '';
-        final slugMatch = RegExp(r'estacion-esqui/([a-z0-9\-]+)/parte-de-nieve/').firstMatch(chunk);
+        final slugMatch =
+            RegExp(r'(?:estacion-esqui|espacio-nordico)/([a-z0-9\-]+)/parte-de-nieve/')
+                .firstMatch(chunk);
         if (slugMatch == null) continue;
         final slug = slugMatch.group(1)!;
         if (results.containsKey(slug)) continue;
@@ -206,20 +222,20 @@ class InfonieveService {
             ? 'Abierta'
             : (statusLower.contains('cerrada') ? 'Cerrada' : 'Cerrada');
 
-        // Helper for open/total numeric cells
-        (double, double?) parsePair(String cellHtml) {
+        // Helper for open/total numeric cells (preserves null when Infonieve reports "-")
+        (double?, double?) parsePair(String cellHtml) {
           final txt = _stripTags(cellHtml).replaceAll(',', '.');
           final pair = RegExp(r'([\d.]+|-)\s*/\s*([\d.]+)').firstMatch(txt);
           if (pair != null) {
-            final openVal = pair.group(1) == '-' ? 0.0 : (double.tryParse(pair.group(1)!) ?? 0.0);
+            final openVal = pair.group(1) == '-' ? null : double.tryParse(pair.group(1)!);
             final totVal = double.tryParse(pair.group(2)!);
             return (openVal, totVal);
           }
           final single = RegExp(r'([\d.]+)').firstMatch(txt);
           if (single != null) {
-            return (double.tryParse(single.group(1)!) ?? 0.0, null);
+            return (double.tryParse(single.group(1)!), null);
           }
-          return (0.0, null);
+          return (null, null);
         }
 
         final (liftsOpenD, liftsTotalD) = parsePair(tdx3);
@@ -254,11 +270,11 @@ class InfonieveService {
           slug: slug,
           status: status,
           reportDate: reportDate,
-          liftsOpen: liftsOpenD.round(),
+          liftsOpen: (liftsOpenD ?? 0.0).round(),
           liftsTotal: liftsTotalD?.round(),
-          pistesOpen: pistesOpenD.round(),
+          pistesOpen: (pistesOpenD ?? 0.0).round(),
           pistesTotal: pistesTotalD?.round(),
-          kmOpen: double.parse(kmOpenD.toStringAsFixed(1)),
+          kmOpen: kmOpenD != null ? double.parse(kmOpenD.toStringAsFixed(1)) : null,
           kmTotal: kmTotalD != null ? double.parse(kmTotalD.toStringAsFixed(1)) : null,
           snowDepthMin: snowMin,
           snowDepthMax: snowMax,
@@ -285,13 +301,25 @@ class InfonieveService {
       return cached.report;
     }
 
-    final uri = Uri.parse('https://www.infonieve.es/estacion-esqui/$slug/parte-de-nieve/');
+    final primarySection = resort.isNordicInfonieve ? 'espacio-nordico' : 'estacion-esqui';
+    final fallbackSection = resort.isNordicInfonieve ? 'estacion-esqui' : 'espacio-nordico';
+
+    Future<String?> fetchHtml(String section) async {
+      final uri = Uri.parse('https://www.infonieve.es/$section/$slug/parte-de-nieve/');
+      try {
+        final resp = await http
+            .get(uri, headers: defaultHeaders)
+            .timeout(const Duration(seconds: 9));
+        if (resp.statusCode == 200 && resp.body.contains('parte')) {
+          return resp.body;
+        }
+      } catch (_) {}
+      return null;
+    }
+
     try {
-      final resp = await http
-          .get(uri, headers: defaultHeaders)
-          .timeout(const Duration(seconds: 9));
-      if (resp.statusCode != 200) return null;
-      final html = resp.body;
+      final html = await fetchHtml(primarySection) ?? await fetchHtml(fallbackSection);
+      if (html == null) return null;
 
       int? parseSingleInt(String pattern) {
         final m = RegExp(pattern, dotAll: true, caseSensitive: false).firstMatch(html);
@@ -345,7 +373,7 @@ class InfonieveService {
       final red = parseCirclePair('rojas');
       final black = parseCirclePair('negras');
 
-      (double, double)? parseGeneralMetric(String title) {
+      (double?, double, bool)? parseGeneralMetric(String title) {
         final m = RegExp(
           '<strong>$title</strong>.*?dato_circulo_dato[^>]*>([^<]+)<.*?dato_circulo_leyenda[^>]*>/([^<]+)<',
           dotAll: true,
@@ -353,9 +381,10 @@ class InfonieveService {
         if (m == null) return null;
         final aStr = m.group(1)!.trim().replaceAll(',', '.');
         final bStr = m.group(2)!.trim().replaceAll(',', '.');
-        final a = aStr == '-' ? 0.0 : (double.tryParse(aStr) ?? 0.0);
+        final isMissing = aStr == '-' || aStr.isEmpty;
+        final a = isMissing ? null : double.tryParse(aStr);
         final b = double.tryParse(bStr) ?? 0.0;
-        return (a, b);
+        return (a, b, isMissing);
       }
 
       final lifts = parseGeneralMetric('Remontes');
@@ -372,12 +401,13 @@ class InfonieveService {
         blue: blue,
         red: red,
         black: black,
-        liftsOpen: lifts?.$1.round(),
+        liftsOpen: lifts?.$1?.round(),
         liftsTotal: lifts != null && lifts.$2 > 0 ? lifts.$2.round() : null,
-        pistesOpen: pistes?.$1.round(),
+        pistesOpen: pistes?.$1?.round(),
         pistesTotal: pistes != null && pistes.$2 > 0 ? pistes.$2.round() : null,
         kmOpen: kms?.$1,
         kmTotal: kms != null && kms.$2 > 0 ? kms.$2 : null,
+        kmOpenMissing: kms?.$3 ?? false,
       );
 
       _detailCache[slug] = (fetchedAt: DateTime.now(), report: report);

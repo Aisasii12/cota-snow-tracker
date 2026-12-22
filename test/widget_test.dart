@@ -93,6 +93,11 @@ void main() {
     expect(html, contains('window.set3DMode'));
     expect(html, contains('attributionControl: false'));
     expect(html, contains('reloadStylePreservingOverlays'));
+    expect(html, contains('pistes-closed-black'));
+    expect(html, contains('lifts-hit'));
+    expect(html, contains('lifts-selected'));
+    expect(html, contains("type: 'lift'"));
+    expect(html, isNot(contains('opentopomap')));
   });
 
   test('GpsTrackMatcher computes exact segment distance, lift priority, crossing hysteresis, and Nordic fallback', () async {
@@ -330,6 +335,11 @@ void main() {
       'valle-laciana-leitariegos',
       'guils-fontanera',
       'baqueira-beret',
+      'lunada',
+      'punto-nieve-santa-ines',
+      'pineta',
+      'navafria',
+      'sierra-nevada',
     ];
     for (final id in sampleIds) {
       final bd = await rootBundle.load('assets/logos_png/$id.png');
@@ -592,6 +602,8 @@ void main() {
     expect(find.byIcon(Icons.remove_rounded), findsNothing);
     expect(find.byIcon(Icons.rotate_right_rounded), findsNothing);
     expect(find.byIcon(Icons.center_focus_strong_rounded), findsNothing);
+    expect(find.byIcon(Icons.fullscreen_rounded), findsOneWidget);
+    expect(find.text('RELIEVE'), findsNothing);
     expect(find.textContaining('Baños'), findsOneWidget);
     expect(find.textContaining('Cafeterías'), findsOneWidget);
     expect(find.textContaining('Alquiler'), findsOneWidget);

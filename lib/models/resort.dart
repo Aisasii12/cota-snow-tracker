@@ -165,6 +165,8 @@ class LastSnowfall {
   final double kmGained;
   final String resultingQuality;
   final bool isRealData;
+  final String? startTimeIso;
+  final String? endTimeIso;
 
   LastSnowfall({
     required this.daysAgo,
@@ -181,6 +183,8 @@ class LastSnowfall {
     required this.kmGained,
     required this.resultingQuality,
     this.isRealData = false,
+    this.startTimeIso,
+    this.endTimeIso,
   });
 
   factory LastSnowfall.fromJson(Map<String, dynamic> j) => LastSnowfall(
@@ -197,6 +201,8 @@ class LastSnowfall {
         kmAfter: (j['kmAfter'] as num).toDouble(),
         kmGained: (j['kmGained'] as num).toDouble(),
         resultingQuality: j['resultingQuality'] as String,
+        startTimeIso: j['startTimeIso'] as String?,
+        endTimeIso: j['endTimeIso'] as String?,
       );
 }
 
@@ -518,6 +524,11 @@ class Resort {
   bool hasLiveWeather;
   bool hasRealBreakdown;
   bool hasRealHistory30d;
+  bool kmOpenAvailable;
+  bool kmOpenEstimated;
+  bool elevationWeatherLoading;
+  bool elevationWeatherFailed;
+  DateTime? elevationWeatherFetchedAt;
   int? avalancheLevel;
   String? avalancheText;
 
@@ -561,6 +572,11 @@ class Resort {
     this.hasLiveWeather = false,
     this.hasRealBreakdown = false,
     this.hasRealHistory30d = false,
+    this.kmOpenAvailable = true,
+    this.kmOpenEstimated = false,
+    this.elevationWeatherLoading = false,
+    this.elevationWeatherFailed = false,
+    this.elevationWeatherFetchedAt,
     this.avalancheLevel,
     this.avalancheText,
     required this.isSnowingNow,
@@ -690,13 +706,27 @@ class Resort {
     'llanos-del-hospital': 'llanos-del-hospital',
     'tuixent-la-vansa': 'tuixent-la-vansa',
     'aransa': 'aransa',
-    'llessui-lles': 'lles',
+    'llessui-lles': 'lles-de-cerdanya',
     'guils-fontanera': 'guils-fontanera',
     'puerto-la-ragua': 'puerto-de-la-ragua',
-    'somport-candanchu': 'candanchu',
-    'balneario-panticosa': 'panticosa',
+    'somport-candanchu': 'le-somport',
+    'balneario-panticosa': 'balneario-de-panticosa',
     'pineta': 'pineta',
-    'navafria': 'navafria',
+    'navafria': 'puerto-de-navafria',
+  };
+
+  static const Set<String> _nordicResortIds = {
+    'larra-belagua',
+    'llanos-del-hospital',
+    'tuixent-la-vansa',
+    'aransa',
+    'llessui-lles',
+    'guils-fontanera',
+    'puerto-la-ragua',
+    'somport-candanchu',
+    'balneario-panticosa',
+    'pineta',
+    'navafria',
   };
 
   static const Map<String, String> _fallbackWebcamSlugs = {
@@ -706,6 +736,7 @@ class Resort {
   };
 
   String get infonieveSlug => _infonieveSlugs[id] ?? id;
+  bool get isNordicInfonieve => _nordicResortIds.contains(id);
   String? get fallbackWebcamSlug => _fallbackWebcamSlugs[id];
 
   String get monogram {
@@ -728,6 +759,8 @@ class Resort {
     final src = significant.length >= 2 ? significant : words;
     return '${src[0][0]}${src[1][0]}'.toUpperCase();
   }
+
+  int get forecastNext24hCm => forecast.isNotEmpty ? forecast.first.snowCm : 0;
 
   int get forecastNext48hCm {
     int sum = 0;

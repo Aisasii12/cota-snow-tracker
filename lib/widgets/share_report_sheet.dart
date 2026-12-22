@@ -22,9 +22,9 @@ class ShareReportSheet extends StatefulWidget {
 
   /// Builds a concise, WhatsApp-ready text summary of the resort snow report.
   static String buildShareText(Resort r) {
-    final kmOpen = r.kmOpen == r.kmOpen.roundToDouble()
-        ? r.kmOpen.toInt().toString()
-        : r.kmOpen.toStringAsFixed(1);
+    final kmOpen = !r.kmOpenAvailable
+        ? '—'
+        : '${r.kmOpenEstimated ? '~' : ''}${r.kmOpen == r.kmOpen.roundToDouble() ? r.kmOpen.toInt().toString() : r.kmOpen.toStringAsFixed(1)}';
     final kmTot = r.kmTotal == r.kmTotal.roundToDouble()
         ? r.kmTotal.toInt().toString()
         : r.kmTotal.toStringAsFixed(1);
@@ -43,7 +43,7 @@ class ShareReportSheet extends StatefulWidget {
         'Espesor: ${r.snowDepthMin}–${r.snowDepthMax} cm (${r.snowQuality})\n'
         'Pistas: ${r.pistesOpen}/${r.pistesTotal} · $kmOpen/$kmTot km\n'
         'Temp: ${r.temp.current}°C · Viento ${r.temp.windKmh} km/h · Cota ${r.temp.snowline} m\n'
-        'Previsión: +${r.forecastNext48hCm} cm (48 h) · +${r.forecastNext7dCm} cm (7 d)\n'
+        'Previsión: +${r.forecastNext24hCm} cm (24 h) · +${r.forecastNext7dCm} cm (7 d)\n'
         'Carreteras: $roadStr';
   }
 
@@ -620,7 +620,9 @@ class _ShareReportSheetState extends State<ShareReportSheet> {
                               fit: BoxFit.scaleDown,
                               alignment: Alignment.centerLeft,
                               child: Text(
-                                '${_formatKm(r.kmOpen)} / ${_formatKm(r.kmTotal)}',
+                                r.kmOpenAvailable
+                                    ? '${r.kmOpenEstimated ? '~' : ''}${_formatKm(r.kmOpen)} / ${_formatKm(r.kmTotal)}'
+                                    : '— / ${_formatKm(r.kmTotal)}',
                                 style: mono(14, w: FontWeight.w700),
                               ),
                             ),
@@ -628,7 +630,7 @@ class _ShareReportSheetState extends State<ShareReportSheet> {
                             ClipRRect(
                               borderRadius: BorderRadius.circular(99),
                               child: LinearProgressIndicator(
-                                value: kmPct,
+                                value: r.kmOpenAvailable ? kmPct : 0.0,
                                 minHeight: 3.5,
                                 backgroundColor: palette.surface3,
                                 valueColor: AlwaysStoppedAnimation(palette.accent),
@@ -721,7 +723,7 @@ class _ShareReportSheetState extends State<ShareReportSheet> {
                             const SizedBox(width: 6),
                             Expanded(
                               child: Text(
-                                '+${r.forecastNext48hCm} cm (48h) · +${r.forecastNext7dCm} cm (7d)',
+                                '+${r.forecastNext24hCm} cm (24h) · +${r.forecastNext7dCm} cm (7d)',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 textAlign: TextAlign.right,
