@@ -38,8 +38,6 @@ class SnowCheckWorker(
         if (!globalEnabled) return Result.success()
 
         val vibrationEnabled = prefs.getBoolean("flutter.cota_vibration_enabled", true)
-        val forecastAlertsEnabled = prefs.getBoolean("flutter.cota_forecast_alerts_enabled", true)
-        val forecastThresholdCm = prefs.getLong("flutter.cota_forecast_threshold_cm", 15L).toInt()
 
         // Periodically check GitHub Releases for a newer COTA app version even if no resorts are subscribed
         checkForAppUpdate(prefs, vibrationEnabled)
@@ -104,7 +102,6 @@ class SnowCheckWorker(
         }
 
         val nowMs = System.currentTimeMillis()
-        val todayEpochDay = nowMs / 86_400_000L
         val minDryDurationMs = 45L * 60_000L // 45 min reales sin nieve
 
         for (i in 0 until minOf(resorts.size, entries.length())) {
@@ -167,7 +164,6 @@ class SnowCheckWorker(
                     put("depthBefore", liveDepthCm)
                     put("pistesBefore", resort.optInt("pistesOpen", 20))
                     put("kmBefore", resort.optDouble("kmOpen", 25.0))
-                    put("lastForecastAlertDay", todayEpochDay)
                 }
                 stateMap.put(id, init)
                 continue
@@ -181,7 +177,6 @@ class SnowCheckWorker(
             var depthBefore = prev.optInt("depthBefore", liveDepthCm)
             val pistesBefore = prev.optInt("pistesBefore", resort.optInt("pistesOpen", 20))
             val kmBefore = prev.optDouble("kmBefore", resort.optDouble("kmOpen", 25.0))
-            val lastForecastAlertDay = prev.optLong("lastForecastAlertDay", 0L)
 
             val elapsedHours = ((nowMs - lastCheckMs).toDouble() / 3_600_000.0).coerceIn(0.15, 2.0)
 
@@ -237,15 +232,6 @@ class SnowCheckWorker(
                 depthBefore = liveDepthCm
             }
 
-            if (forecastAlertsEnabled && next48h >= forecastThresholdCm && lastForecastAlertDay != todayEpochDay) {
-                sendNotification(
-                    id = id.hashCode() + 303,
-                    title = "Previsión de nevada · $name (+$next48h cm)",
-                    body = "Se esperan +$next48h cm en las próximas 48 h en $loc (supera tu umbral de $forecastThresholdCm cm).",
-                    vibrate = vibrationEnabled
-                )
-            }
-
             val updated = JSONObject().apply {
                 put("wasSnowing", wasSnowing)
                 put("dryStreak", dryStreak)
@@ -255,10 +241,6 @@ class SnowCheckWorker(
                 put("depthBefore", depthBefore)
                 put("pistesBefore", pistesBefore)
                 put("kmBefore", kmBefore)
-                put(
-                    "lastForecastAlertDay",
-                    if (forecastAlertsEnabled && next48h >= forecastThresholdCm) todayEpochDay else lastForecastAlertDay
-                )
             }
             stateMap.put(id, updated)
         }

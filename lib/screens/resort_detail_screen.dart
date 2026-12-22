@@ -168,8 +168,7 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
         final isFav = widget.controller.isFavorite(resort.id);
         final isSub = widget.controller.isSubscribed(resort.id);
         final globalNotif = widget.controller.notificationsEnabled;
-        final statusLower = resort.status.toLowerCase();
-        final isOpen = statusLower != 'cerrada' && statusLower != 'closed';
+        final isOpen = resort.isOpenStatus;
         const openGreen = Color(0xFF22C55E);
         const closedRed = Color(0xFFEF4444);
         final statusTone = isOpen ? openGreen : closedRed;
@@ -186,11 +185,13 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
 
         final ls = resort.lastSnowfall;
         final isOngoingStorm = _isSnowfallOngoing(resort, ls);
-        final maxBar = math.max(ls.depthAfterCm, 50);
-        final beforeFrac = (ls.depthBeforeCm / maxBar).clamp(0.0, 1.0);
+        final shownDepthAfter = math.max(ls.depthAfterCm, ls.newSnowCm);
+        final shownDepthBefore = math.max(0, shownDepthAfter - ls.newSnowCm);
+        final maxBar = math.max(shownDepthAfter, 50);
+        final beforeFrac = (shownDepthBefore / maxBar).clamp(0.0, 1.0);
         final rawGainFrac =
-            ((ls.depthAfterCm - ls.depthBeforeCm) / maxBar).clamp(0.0, 1.0 - beforeFrac);
-        final gainFrac = ls.depthAfterCm > ls.depthBeforeCm
+            ((shownDepthAfter - shownDepthBefore) / maxBar).clamp(0.0, 1.0 - beforeFrac);
+        final gainFrac = shownDepthAfter > shownDepthBefore
             ? math.min(1.0 - beforeFrac, math.max(0.04, rawGainFrac))
             : 0.0;
 
@@ -204,6 +205,7 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
             ? 4
             : resort.forecast.map((e) => e.tempMax).reduce(math.max);
         final weekSpan = math.max(1, weekMaxT - weekMinT);
+        final hasOfficialTraffic = resort.roads.any((r) => r.isLiveOfficial);
 
         return Scaffold(
           appBar: AppBar(
@@ -305,7 +307,7 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                                     ),
                                     const SizedBox(width: 4),
                                     Text(
-                                      isOpen ? 'ABIERTA' : 'CERRADA',
+                                      resort.statusBadgeLabel,
                                       style: monoStyle(
                                         context,
                                         size: 8.5,
@@ -564,7 +566,13 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                   ),
                 ),
                 const SizedBox(height: 22),
-                _sectionHeader(context, 'CARRETERAS Y ACCESOS', '${resort.roads.length} accesos'),
+                _sectionHeader(
+                  context,
+                  'CARRETERAS Y ACCESOS',
+                  resort.roads.any((r) => r.isLiveOfficial)
+                      ? '${resort.roads.firstWhere((r) => r.isLiveOfficial).source.toUpperCase()} oficial'
+                      : 'Estimado meteo',
+                ),
                 RoadStatusCard(
                   roads: resort.roads,
                   lastSyncedAt: widget.controller.lastSyncedAt,
@@ -710,7 +718,7 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                                   ),
                                   const SizedBox(width: 8),
                                   Text(
-                                    '${ls.depthBeforeCm} → ${ls.depthAfterCm} cm',
+                                    '$shownDepthBefore → $shownDepthAfter cm',
                                     style: monoStyle(context, size: 12, weight: FontWeight.w700),
                                   ),
                                 ],
@@ -752,20 +760,38 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                             Expanded(
                               child: _gainTile(
                                 context,
-                                delta: '+${ls.pistesGained} pistas',
-                                label: 'Nuevas pistas abiertas',
-                                range: '${ls.pistesBefore} → ${ls.pistesAfter} pistas',
+                                delta: ls.pistesGained > 0
+                                    ? '+${ls.pistesGained} pistas'
+                                    : 'Sin cambios',
+                                label: ls.pistesGained > 0
+                                    ? 'Nuevas pistas abiertas'
+                                    : 'Mismas pistas que antes',
+                                range: ls.pistesGained > 0
+                                    ? '${ls.pistesBefore} → ${ls.pistesAfter} pistas'
+                                    : (ls.pistesAfter > 0
+                                        ? '${ls.pistesAfter} pistas abiertas'
+                                        : 'Sin pistas abiertas'),
                               ),
                             ),
                             const SizedBox(width: 8),
                             Expanded(
                               child: _gainTile(
                                 context,
-                                delta: resort.kmOpenAvailable ? '+${_formatKm(ls.kmGained)} km' : '—',
-                                label: 'Más km esquiables',
-                                range: resort.kmOpenAvailable
-                                    ? '${_formatKm(ls.kmBefore)} → ${_formatKm(ls.kmAfter)} km'
-                                    : 'Sin datos de km',
+                                delta: !resort.kmOpenAvailable
+                                    ? '—'
+                                    : (ls.kmGained > 0
+                                        ? '+${_formatKm(ls.kmGained)} km'
+                                        : 'Sin cambios'),
+                                label: !resort.kmOpenAvailable
+                                    ? 'Más km esquiables'
+                                    : (ls.kmGained > 0
+                                        ? 'Más km esquiables'
+                                        : 'Mismos km que antes'),
+                                range: !resort.kmOpenAvailable
+                                    ? 'Sin datos de km'
+                                    : (ls.kmGained > 0
+                                        ? '${_formatKm(ls.kmBefore)} → ${_formatKm(ls.kmAfter)} km'
+                                        : '${_formatKm(ls.kmAfter)} km abiertos'),
                               ),
                             ),
                           ],
@@ -881,8 +907,8 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                         const SizedBox(height: 4),
                         Text(
                           resort.hasLiveSnowReport
-                              ? 'Parte oficial: Infonieve (${resort.reportDateLabel ?? 'hoy'}) · Desglose colores: ${resort.hasRealBreakdown ? 'oficial' : 'sincronizado'} · Meteo y gráfica 30d: Open-Meteo'
-                              : 'Meteo y nieve 30d: Open-Meteo (ECMWF/ICON) · Parte oficial sin cobertura para esta estación',
+                              ? 'Parte oficial: Infonieve (${resort.reportDateLabel ?? 'hoy'}) · Desglose colores: ${resort.hasRealBreakdown ? 'Oficial' : 'Sincronizado'} · Meteo y gráfica 30d: Open-Meteo · Tráfico: ${hasOfficialTraffic ? 'DGT/SCT oficial' : 'Estimado meteo'}'
+                              : 'Meteo y nieve 30d: Open-Meteo (ECMWF/ICON) · Parte oficial sin cobertura para esta estación · Tráfico: ${hasOfficialTraffic ? 'DGT/SCT oficial' : 'Estimado meteo'}',
                           style: TextStyle(fontSize: 11, color: p.textSecondary, height: 1.35),
                         ),
                       ],

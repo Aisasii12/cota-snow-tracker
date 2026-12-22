@@ -36,8 +36,6 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
 
   bool notificationsEnabled = true;
   bool vibrationEnabled = true;
-  bool forecastAlertsEnabled = true;
-  int forecastThresholdCm = 15;
   int livePollSeconds = 60;
   bool backgroundSyncEnabled = true;
   AppThemePreference themePreference = AppThemePreference.dark;
@@ -66,6 +64,8 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   final Map<String, Map<String, dynamic>> _snowSnapshots = {};
   final Map<String, Map<String, Map<String, dynamic>>> _dailyHistoryLog = {};
   final Map<String, LastSnowfall> _savedLastSnowfalls = {};
+  final Map<String, Map<String, String>> _seasonDates = {};
+  final Map<String, Map<String, String>> _savedResortStatuses = {};
   DateTime? _lastRemoteHistorySyncAt;
 
   ThemeMode get themeMode {
@@ -126,8 +126,6 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
 
     notificationsEnabled = p.getBool('cota_notifications_enabled') ?? true;
     vibrationEnabled = p.getBool('cota_vibration_enabled') ?? true;
-    forecastAlertsEnabled = p.getBool('cota_forecast_alerts_enabled') ?? true;
-    forecastThresholdCm = p.getInt('cota_forecast_threshold_cm') ?? 15;
     livePollSeconds = p.getInt('cota_live_poll_seconds') ?? 60;
     backgroundSyncEnabled = p.getBool('cota_bg_sync_enabled') ?? true;
     autoCheckUpdates = p.getBool('cota_auto_check_updates') ?? true;
@@ -205,6 +203,30 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       } catch (_) {}
     }
     _applySavedLastSnowfalls();
+
+    final savedSeasonRaw = p.getString('cota_season_dates');
+    if (savedSeasonRaw != null) {
+      try {
+        final map = jsonDecode(savedSeasonRaw) as Map<String, dynamic>;
+        map.forEach((id, val) {
+          if (val is Map<String, dynamic>) {
+            _seasonDates[id] = val.map((k, v) => MapEntry(k, v.toString()));
+          }
+        });
+      } catch (_) {}
+    }
+    final savedStatusesRaw = p.getString('cota_last_resort_statuses');
+    if (savedStatusesRaw != null) {
+      try {
+        final map = jsonDecode(savedStatusesRaw) as Map<String, dynamic>;
+        map.forEach((id, val) {
+          if (val is Map<String, dynamic>) {
+            _savedResortStatuses[id] = val.map((k, v) => MapEntry(k, v.toString()));
+          }
+        });
+      } catch (_) {}
+    }
+    _applySavedSeasonAndStatuses();
   }
 
   List<AlertRecord> _seedAlerts() {
@@ -222,18 +244,6 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
         timestampMs: now - 1000 * 60 * 60 * 4,
         read: false,
       ),
-      AlertRecord(
-        id: 'seed-forecast-grandvalira',
-        kind: 'forecast',
-        resortId: 'grandvalira',
-        resortName: 'Grandvalira',
-        title: 'Previsión de nevada · Grandvalira (+25 cm en 48 h)',
-        body:
-            'Ejemplo de aviso anticipado: recibirás una notificación cuando la previsión en 48 h supere tu umbral configurado ($forecastThresholdCm cm).',
-        metrics: ['+25 cm / 48 h', 'Cota 1.400 m', 'Mín -9°C'],
-        timestampMs: now - 1000 * 60 * 45,
-        read: false,
-      ),
     ];
   }
 
@@ -244,8 +254,6 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     await p.setStringList('cota_subscribed_resorts', subscribedResorts.toList());
     await p.setBool('cota_notifications_enabled', notificationsEnabled);
     await p.setBool('cota_vibration_enabled', vibrationEnabled);
-    await p.setBool('cota_forecast_alerts_enabled', forecastAlertsEnabled);
-    await p.setInt('cota_forecast_threshold_cm', forecastThresholdCm);
     await p.setInt('cota_live_poll_seconds', livePollSeconds);
     await p.setBool('cota_bg_sync_enabled', backgroundSyncEnabled);
     await p.setBool('cota_auto_check_updates', autoCheckUpdates);
@@ -259,8 +267,12 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     await p.setString('cota_alerts_inbox', jsonEncode(alerts.map((a) => a.toJson()).toList()));
     await p.setString('cota_bg_snow_states', jsonEncode(_snowSnapshots));
     await p.setString('cota_daily_history_log', jsonEncode(_dailyHistoryLog));
-    await p.setString('cota_last_snowfalls', jsonEncode(_savedLastSnowfalls.map((k, v) => MapEntry(k, v.toJson()))),
+    await p.setString(
+      'cota_last_snowfalls',
+      jsonEncode(_savedLastSnowfalls.map((k, v) => MapEntry(k, v.toJson()))),
     );
+    await p.setString('cota_season_dates', jsonEncode(_seasonDates));
+    await p.setString('cota_last_resort_statuses', jsonEncode(_savedResortStatuses));
 
     final watchedList = resorts
         .where((r) => subscribedResorts.contains(r.id))
@@ -381,6 +393,18 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
         _applySavedLastSnowfalls();
       }
 
+      final remoteSeasons = decoded['seasonDates'];
+      if (remoteSeasons is Map<String, dynamic>) {
+        remoteSeasons.forEach((resortId, raw) {
+          if (raw is! Map<String, dynamic>) return;
+          final clean = <String, String>{};
+          if (raw['open'] != null) clean['open'] = raw['open'].toString();
+          if (raw['close'] != null) clean['close'] = raw['close'].toString();
+          if (clean.isNotEmpty) _seasonDates[resortId] = clean;
+        });
+        _applySavedSeasonAndStatuses();
+      }
+
       _lastRemoteHistorySyncAt = now;
     } catch (_) {
       // Si no hay conexión o aún no existe el archivo en el repo, sigue con el log local
@@ -393,7 +417,11 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     if (!silent) notifyListeners();
 
     await _syncRemoteDailyHistory();
-    final res = await weatherService.refreshAll(resorts, allDailyLogs: _dailyHistoryLog);
+    final res = await weatherService.refreshAll(
+      resorts,
+      allDailyLogs: _dailyHistoryLog,
+      forceWeather: !silent,
+    );
     isSyncing = false;
     isLiveConnected = res.live;
     isSnowReportsLive = res.snowReportsLive;
@@ -403,6 +431,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     if (res.live) {
       _recordTodaySnapshots();
       _captureRealLastSnowfalls();
+      _captureResortStatuses();
       await _evaluateAlertTransitions();
     }
 
@@ -482,6 +511,36 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  void _applySavedSeasonAndStatuses() {
+    for (final r in resorts) {
+      final dates = _seasonDates[r.id];
+      if (dates != null) {
+        r.seasonOpenIso = dates['open'];
+        r.seasonCloseIso = dates['close'];
+      }
+      final st = _savedResortStatuses[r.id];
+      if (st != null && !r.hasLiveSnowReport) {
+        final savedStatus = st['status'];
+        if (savedStatus != null && savedStatus.isNotEmpty) {
+          r.status = savedStatus;
+          r.reportDateLabel = st['reportDate'];
+          r.hasSavedStatus = true;
+        }
+      }
+    }
+  }
+
+  void _captureResortStatuses() {
+    for (final r in resorts) {
+      if (!r.hasLiveSnowReport) continue;
+      _savedResortStatuses[r.id] = {
+        'status': r.status,
+        if (r.reportDateLabel != null && r.reportDateLabel!.isNotEmpty)
+          'reportDate': r.reportDateLabel!,
+      };
+    }
+  }
+
   /// Fetches live per-color pistes breakdown (Verdes/Azules/Rojas/Negras), avalanche danger,
   /// and real 30-day Open-Meteo snow_depth history when opening a resort detail screen.
   Future<void> refreshResortDetail(String resortId, {bool forceRefresh = false}) async {
@@ -495,6 +554,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     );
     _recordTodaySnapshots();
     _captureRealLastSnowfalls();
+    _captureResortStatuses();
     await _persist();
     notifyListeners();
   }
@@ -504,7 +564,6 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _evaluateAlertTransitions() async {
     if (!notificationsEnabled) return;
     final nowMs = DateTime.now().millisecondsSinceEpoch;
-    final todayEpochDay = nowMs ~/ 86400000;
     const minDryDurationMs = 45 * 60 * 1000; // 45 min reales sin nieve
 
     // 1. Recarga desde disco lo que haya escrito SnowCheckWorker.kt en segundo plano
@@ -551,7 +610,6 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
           'depthBefore': resort.snowDepthMax,
           'pistesBefore': resort.pistesOpen,
           'kmBefore': resort.kmOpen,
-          'lastForecastAlertDay': todayEpochDay,
         };
         continue;
       }
@@ -564,7 +622,6 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       var depthBefore = (prev['depthBefore'] as num?)?.toInt() ?? resort.snowDepthMax;
       var pistesBefore = (prev['pistesBefore'] as num?)?.toInt() ?? resort.pistesOpen;
       var kmBefore = (prev['kmBefore'] as num?)?.toDouble() ?? resort.kmOpen;
-      final lastForecastDay = (prev['lastForecastAlertDay'] as num?)?.toInt() ?? 0;
 
       final elapsedHours = ((nowMs - lastCheckMs) / 3600000.0).clamp(0.01, 2.0);
 
@@ -636,15 +693,6 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
         kmBefore = resort.kmOpen;
       }
 
-      var sendForecast = false;
-      int updatedForecastDay = lastForecastDay;
-      if (forecastAlertsEnabled &&
-          resort.forecastNext48hCm >= forecastThresholdCm &&
-          lastForecastDay != todayEpochDay) {
-        sendForecast = true;
-        updatedForecastDay = todayEpochDay;
-      }
-
       // Guarda el nuevo estado ANTES de despachar (porque _storeAndDeliver llama a _persist)
       _snowSnapshots[resort.id] = {
         'wasSnowing': wasSnowing,
@@ -655,7 +703,6 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
         'depthBefore': depthBefore,
         'pistesBefore': pistesBefore,
         'kmBefore': kmBefore,
-        'lastForecastAlertDay': updatedForecastDay,
       };
 
       if (sendStart) {
@@ -669,9 +716,6 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
           pistesGained: endPistesGained,
           kmGained: endKmGained,
         );
-      }
-      if (sendForecast) {
-        await _dispatchForecastAlert(resort);
       }
     }
   }
@@ -696,11 +740,6 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     return true;
   }
 
-  Future<bool> simulateForecastAlert(Resort resort) async {
-    if (!notificationsEnabled) return false;
-    await _dispatchForecastAlert(resort);
-    return true;
-  }
 
   Future<void> _dispatchSnowStart(Resort resort) async {
     final rate = resort.currentSnowRateCmH > 0 ? resort.currentSnowRateCmH : 2.2;
@@ -754,27 +793,6 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     await _storeAndDeliver(rec, [0, 60, 45, 95]);
   }
 
-  Future<void> _dispatchForecastAlert(Resort resort) async {
-    final cm48 = resort.forecastNext48hCm > 0 ? resort.forecastNext48hCm : forecastThresholdCm + 8;
-    final snowline =
-        resort.forecast.isNotEmpty ? resort.forecast.first.snowline : resort.temp.snowline;
-    final rec = AlertRecord(
-      id: 'forecast-${resort.id}-${DateTime.now().millisecondsSinceEpoch}',
-      kind: 'forecast',
-      resortId: resort.id,
-      resortName: resort.name,
-      title: 'Previsión de nevada · ${resort.name} (+$cm48 cm)',
-      body:
-          'Frente importante en camino hacia ${resort.location}: +$cm48 cm previstos en 48 h (supera tu umbral de $forecastThresholdCm cm). Cota aproximada: $snowline m.',
-      metrics: [
-        '+$cm48 cm / 48 h',
-        'Umbral $forecastThresholdCm cm',
-        'Cota $snowline m',
-      ],
-      timestampMs: DateTime.now().millisecondsSinceEpoch,
-    );
-    await _storeAndDeliver(rec, [0, 40, 50, 60]);
-  }
 
   Future<void> _storeAndDeliver(AlertRecord record, List<int> pattern) async {
     alerts.insert(0, record);
@@ -836,7 +854,6 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
           'depthBefore': r.snowDepthMax,
           'pistesBefore': r.pistesOpen,
           'kmBefore': r.kmOpen,
-          'lastForecastAlertDay': DateTime.now().millisecondsSinceEpoch ~/ 86400000,
         };
       }
     }
@@ -865,19 +882,6 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  Future<void> setForecastAlertsEnabled(bool value) async {
-    forecastAlertsEnabled = value;
-    triggerTapFeedback();
-    await _persist();
-    notifyListeners();
-  }
-
-  Future<void> setForecastThresholdCm(int cm) async {
-    forecastThresholdCm = cm;
-    triggerTapFeedback();
-    await _persist();
-    notifyListeners();
-  }
 
   Future<void> setLivePollSeconds(int seconds) async {
     livePollSeconds = seconds;

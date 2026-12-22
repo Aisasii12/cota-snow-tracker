@@ -42,8 +42,7 @@ class ResortCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.cota;
     final roadWarn = resort.worstRoadStatus != 'open';
-    final statusLower = resort.status.toLowerCase();
-    final isOpen = statusLower != 'cerrada' && statusLower != 'closed';
+    final isOpen = resort.isOpenStatus;
 
     const openGreen = Color(0xFF22C55E);
     const closedRed = Color(0xFFEF4444);
@@ -153,7 +152,7 @@ class ResortCard extends StatelessWidget {
                                   ),
                                   const SizedBox(width: 4),
                                   Text(
-                                    isOpen ? 'ABIERTA' : 'CERRADA',
+                                    resort.statusBadgeLabel,
                                     style: monoStyle(
                                       context,
                                       size: 8.5,

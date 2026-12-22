@@ -40,6 +40,8 @@ SLUG_TO_ID = {
     "le-somport": "somport-candanchu",
     "balneario-de-panticosa": "balneario-panticosa",
     "puerto-de-navafria": "navafria",
+    "formigal": "formigal-panticosa",
+    "panticosa": "formigal-panticosa",
 }
 
 
@@ -242,6 +244,88 @@ def fetch_open_meteo_daily_snow(resorts_batch: list[dict], past_days: int) -> li
         return []
 
 
+def fetch_open_meteo_hourly_snow(
+    resorts_batch: list[dict], past_days: int
+) -> list[dict]:
+    if not resorts_batch:
+        return []
+    days = max(1, min(30, int(past_days)))
+    lats = ",".join(f"{r['lat']:.4f}" for r in resorts_batch)
+    lons = ",".join(f"{r['lon']:.4f}" for r in resorts_batch)
+    elevs = ",".join(str(r["elevationMid"]) for r in resorts_batch)
+    url = (
+        "https://api.open-meteo.com/v1/forecast"
+        f"?latitude={lats}&longitude={lons}&elevation={elevs}"
+        f"&hourly=snowfall&past_days={days}&forecast_days=1&timezone=Europe%2FMadrid"
+    )
+    req = urllib.request.Request(url, headers={"User-Agent": "COTA-History-Bot/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            if resp.status != 200:
+                return []
+            decoded = json.loads(resp.read().decode("utf-8"))
+            return decoded if isinstance(decoded, list) else [decoded]
+    except Exception as exc:
+        print(f"  WARN Open-Meteo hourly ({days}d): {exc}")
+        return []
+
+
+def _build_last_snowfall_payload(
+    *,
+    start_iso: str,
+    end_iso: str,
+    peak_hour: int,
+    duration_hours: int,
+    cm_rounded: int,
+    daily_map: dict[str, dict],
+    today: date,
+) -> dict:
+    start_day = start_iso[:10]
+    end_day = end_iso[:10]
+    end_dt = date.fromisoformat(end_day)
+    days_ago = max(0, (today - end_dt).days)
+
+    after_snap = daily_map.get(end_day) or {}
+    before_day = (date.fromisoformat(start_day) - timedelta(days=1)).isoformat()
+    before_snap = daily_map.get(before_day) or {}
+
+    depth_after = int(after_snap.get("depth") or cm_rounded)
+    if depth_after < cm_rounded:
+        depth_after = cm_rounded
+    depth_before = max(0, depth_after - cm_rounded)
+
+    pistes_after = int(after_snap.get("pistes") or 0)
+    pistes_before = int(before_snap.get("pistes") or 0)
+    if pistes_before > pistes_after:
+        pistes_before = pistes_after
+    pistes_gained = max(0, pistes_after - pistes_before)
+
+    km_after = round(float(after_snap.get("km") or 0.0), 1)
+    km_before = round(float(before_snap.get("km") or 0.0), 1)
+    if km_before > km_after:
+        km_before = km_after
+    km_gained = round(max(0.0, km_after - km_before), 1)
+
+    return {
+        "daysAgo": days_ago,
+        "peakHour": peak_hour,
+        "durationHours": duration_hours,
+        "newSnowCm": cm_rounded,
+        "depthBeforeCm": depth_before,
+        "depthAfterCm": depth_after,
+        "pistesBefore": pistes_before,
+        "pistesAfter": pistes_after,
+        "pistesGained": pistes_gained,
+        "kmBefore": km_before,
+        "kmAfter": km_after,
+        "kmGained": km_gained,
+        "resultingQuality": "Polvo",
+        "isRealData": True,
+        "startTimeIso": start_iso,
+        "endTimeIso": end_iso,
+    }
+
+
 def detect_last_snowfall_entry(
     resort: dict,
     times: list[str],
@@ -278,62 +362,107 @@ def detect_last_snowfall_entry(
 
     cm_rounded = max(2, int(round(total_cm)))
     storm_days = (end_idx - start_idx) + 1
-    start_iso = times[start_idx]
-    end_iso = times[end_idx]
-    end_dt = date.fromisoformat(end_iso)
-    days_ago = max(0, (today - end_dt).days)
-
-    after_snap = daily_map.get(end_iso) or {}
-    before_iso = (date.fromisoformat(start_iso) - timedelta(days=1)).isoformat()
-    before_snap = daily_map.get(before_iso) or {}
-
-    depth_after = int(after_snap.get("depth") or cm_rounded)
-    depth_before = (
-        int(before_snap["depth"])
-        if before_snap.get("depth") is not None
-        else max(0, depth_after - cm_rounded)
+    return _build_last_snowfall_payload(
+        start_iso=times[start_idx],
+        end_iso=times[end_idx],
+        peak_hour=12,
+        duration_hours=max(4, min(36, storm_days * 9)),
+        cm_rounded=cm_rounded,
+        daily_map=daily_map,
+        today=today,
     )
-    if depth_before > depth_after:
-        depth_before = max(0, depth_after - cm_rounded)
 
-    pistes_after = int(after_snap.get("pistes") or 0)
-    pistes_before = int(before_snap.get("pistes") or 0)
-    if pistes_before > pistes_after:
-        pistes_before = pistes_after
-    pistes_gained = max(0, pistes_after - pistes_before)
 
-    km_after = round(float(after_snap.get("km") or 0.0), 1)
-    km_before = round(float(before_snap.get("km") or 0.0), 1)
-    if km_before > km_after:
-        km_before = km_after
-    km_gained = round(max(0.0, km_after - km_before), 1)
+def detect_last_snowfall_from_hourly(
+    times: list[str],
+    hourly_snow: list,
+    daily_map: dict[str, dict],
+    now: datetime,
+) -> dict | None:
+    length = min(len(times), len(hourly_snow))
+    if length < 24:
+        return None
 
-    return {
-        "daysAgo": days_ago,
-        "peakHour": 12,
-        "durationHours": max(4, min(36, storm_days * 9)),
-        "newSnowCm": cm_rounded,
-        "depthBeforeCm": depth_before,
-        "depthAfterCm": depth_after,
-        "pistesBefore": pistes_before,
-        "pistesAfter": pistes_after,
-        "pistesGained": pistes_gained,
-        "kmBefore": km_before,
-        "kmAfter": km_after,
-        "kmGained": km_gained,
-        "resultingQuality": "Polvo",
-        "isRealData": True,
-        "startTimeIso": start_iso,
-        "endTimeIso": end_iso,
-    }
+    now_naive = now.replace(tzinfo=None)
+    today = now.date()
+
+    last_past_idx = length - 1
+    for idx in range(length - 1, -1, -1):
+        try:
+            dt = datetime.fromisoformat(times[idx])
+        except ValueError:
+            continue
+        if dt <= now_naive:
+            last_past_idx = idx
+            break
+
+    i = last_past_idx
+    while i >= 0:
+        val = float(hourly_snow[i] or 0.0)
+        if val < 0.15:
+            i -= 1
+            continue
+
+        event_end_idx = i
+        event_start_idx = i
+        total_cm = 0.0
+        peak_rate = 0.0
+        peak_hour = 12
+        dry_gap = 0
+
+        j = i
+        while j >= 0:
+            sv = float(hourly_snow[j] or 0.0)
+            if sv >= 0.1:
+                event_start_idx = j
+                total_cm += sv
+                dry_gap = 0
+                if sv > peak_rate:
+                    peak_rate = sv
+                    t_str = times[j]
+                    if len(t_str) >= 13 and t_str[11:13].isdigit():
+                        peak_hour = int(t_str[11:13])
+            else:
+                dry_gap += 1
+                if dry_gap > 3:
+                    break
+            j -= 1
+
+        # Si acaba de empezar una nevada mínima (< 2 cm) en las últimas 2 h, buscamos la anterior completa
+        is_tiny_ongoing = (last_past_idx - event_end_idx <= 2) and total_cm < 2.0
+        if total_cm >= 1.5 and not is_tiny_ongoing:
+            start_iso = times[event_start_idx]
+            try:
+                end_dt = datetime.fromisoformat(times[event_end_idx]) + timedelta(hours=1)
+                end_iso = end_dt.strftime("%Y-%m-%dT%H:00")
+            except ValueError:
+                end_iso = times[event_end_idx]
+
+            duration_hours = max(1, min(96, (event_end_idx - event_start_idx) + 1))
+            cm_rounded = max(2, int(round(total_cm)))
+
+            return _build_last_snowfall_payload(
+                start_iso=start_iso,
+                end_iso=end_iso,
+                peak_hour=peak_hour,
+                duration_hours=duration_hours,
+                cm_rounded=cm_rounded,
+                daily_map=daily_map,
+                today=today,
+            )
+
+        i = j - 1
+
+    return None
 
 
 def update_last_snowfalls(
     resorts_data: list[dict],
     cleaned_daily: dict[str, dict[str, dict]],
     existing_last: dict[str, dict],
-    today: date,
+    now: datetime,
 ) -> dict[str, dict]:
+    today = now.date()
     updated = {k: dict(v) for k, v in existing_last.items() if isinstance(v, dict)}
 
     def merge_candidate(rid: str, cand: dict | None) -> None:
@@ -343,11 +472,23 @@ def update_last_snowfalls(
         if not prev:
             updated[rid] = cand
             return
-        prev_day = str(prev.get("endTimeIso") or "")[:10]
-        cand_day = str(cand.get("endTimeIso") or "")[:10]
+        prev_end = str(prev.get("endTimeIso") or "")
+        cand_end = str(cand.get("endTimeIso") or "")
+        prev_day = prev_end[:10]
+        cand_day = cand_end[:10]
         if cand_day > prev_day:
             updated[rid] = cand
-        elif cand_day == prev_day and cand["newSnowCm"] >= int(prev.get("newSnowCm") or 0):
+            return
+        if cand_day < prev_day:
+            return
+        # Mismo día: priorizar siempre el registro con hora exacta ("T") frente al diario
+        prev_has_time = "T" in prev_end
+        cand_has_time = "T" in cand_end
+        if cand_has_time and not prev_has_time:
+            updated[rid] = cand
+        elif prev_has_time and not cand_has_time:
+            return
+        elif cand_end > prev_end or cand["newSnowCm"] >= int(prev.get("newSnowCm") or 0):
             updated[rid] = cand
 
     # 1) Consulta diaria ligera de últimos 30 días para todas las estaciones
@@ -365,7 +506,49 @@ def update_last_snowfalls(
         )
         merge_candidate(r["id"], cand)
 
-    # 2) Backfill único (90 días) solo para estaciones que aún no tengan ninguna nevada guardada
+    # 2) Enriquecimiento horario exacto (inicio, fin y duración real) en lotes de 10
+    # Solo para estaciones con nevada reciente sin hora exacta aún (o de hoy/ayer)
+    need_hourly: list[tuple[dict, int]] = []
+    for r in resorts_data:
+        cur = updated.get(r["id"])
+        if not cur:
+            continue
+        end_iso = str(cur.get("endTimeIso") or "")
+        if len(end_iso) < 10:
+            continue
+        try:
+            days_ago = max(0, (today - date.fromisoformat(end_iso[:10])).days)
+        except ValueError:
+            continue
+        if days_ago > 28:
+            continue
+        has_exact_time = "T" in end_iso and "T" in str(cur.get("startTimeIso") or "")
+        if not has_exact_time or days_ago <= 1:
+            need_hourly.append((r, days_ago))
+
+    if need_hourly:
+        need_hourly.sort(key=lambda item: item[1])
+        batch_size = 10
+        for start in range(0, len(need_hourly), batch_size):
+            chunk = need_hourly[start : start + batch_size]
+            batch_resorts = [item[0] for item in chunk]
+            max_days = max(item[1] for item in chunk)
+            past_days = min(30, max(5, max_days + 4))
+            time.sleep(0.5)
+            hourly_entries = fetch_open_meteo_hourly_snow(batch_resorts, past_days=past_days)
+            for r, entry in zip(batch_resorts, hourly_entries):
+                hourly = entry.get("hourly") if isinstance(entry, dict) else None
+                if not isinstance(hourly, dict):
+                    continue
+                cand = detect_last_snowfall_from_hourly(
+                    hourly.get("time") or [],
+                    hourly.get("snowfall") or [],
+                    cleaned_daily.get(r["id"], {}),
+                    now,
+                )
+                merge_candidate(r["id"], cand)
+
+    # 3) Backfill único (90 días) solo para estaciones que aún no tengan ninguna nevada guardada
     missing = [r for r in resorts_data if r["id"] not in updated]
     if missing:
         time.sleep(0.6)
@@ -383,7 +566,107 @@ def update_last_snowfalls(
             )
             merge_candidate(r["id"], cand)
 
+    # Refresca daysAgo en todos los registros guardados respecto a hoy
+    for entry in updated.values():
+        end_iso = str(entry.get("endTimeIso") or "")
+        if len(end_iso) >= 10:
+            try:
+                entry["daysAgo"] = max(0, (today - date.fromisoformat(end_iso[:10])).days)
+            except ValueError:
+                pass
+
     return updated
+
+
+def _ddmmyyyy_to_iso(token: str) -> str | None:
+    m = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{4})$", token.strip())
+    if not m:
+        return None
+    d, mo, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    try:
+        return date(y, mo, d).isoformat()
+    except ValueError:
+        return None
+
+
+def parse_season_dates_html(body: str, valid_ids: set[str]) -> dict[str, dict]:
+    parsed: dict[str, dict] = {}
+    cut = body.find("Histórico de apertura")
+    if cut != -1:
+        body = body[:cut]
+    row_blocks = re.split(r'<tr\b|<div class="tr"', body, flags=re.I)[1:]
+    for block in row_blocks:
+        slug_m = re.search(r"(?:estacion-esqui|espacio-nordico)/([a-z0-9\-]+)/", block)
+        if not slug_m:
+            continue
+        slug = slug_m.group(1)
+        rid = SLUG_TO_ID.get(slug, slug)
+        if rid not in valid_ids or rid in parsed:
+            continue
+
+        cells = re.findall(r"<(?:td|div|a)[^>]*>(.*?)</(?:td|div|a)>", block, flags=re.S | re.I)
+        tokens: list[str | None] = []
+        for cell in cells:
+            txt = strip_tags(cell).lower()
+            if not txt:
+                continue
+            dm = re.search(r"(\d{1,2}/\d{1,2}/\d{4})", txt)
+            if dm:
+                iso = _ddmmyyyy_to_iso(dm.group(1))
+                if iso:
+                    tokens.append(iso)
+            elif "sin determinar" in txt:
+                tokens.append(None)
+
+        if not tokens:
+            for m in re.finditer(r"(\d{1,2}/\d{1,2}/\d{4})|sin determinar", block, flags=re.I):
+                if m.group(1):
+                    tokens.append(_ddmmyyyy_to_iso(m.group(1)))
+                else:
+                    tokens.append(None)
+
+        if len(tokens) >= 4:
+            compact: list[str | None] = []
+            i = 0
+            while i < len(tokens):
+                compact.append(tokens[i])
+                if i + 1 < len(tokens) and tokens[i + 1] == tokens[i]:
+                    i += 2
+                else:
+                    i += 1
+            tokens = compact
+
+        entry: dict = {}
+        if len(tokens) >= 1 and tokens[0]:
+            entry["open"] = tokens[0]
+        if len(tokens) >= 2 and tokens[1]:
+            entry["close"] = tokens[1]
+        if entry:
+            parsed[rid] = entry
+    return parsed
+
+
+def fetch_season_dates(
+    valid_ids: set[str], existing: dict[str, dict]
+) -> dict[str, dict]:
+    merged = {k: dict(v) for k, v in existing.items() if isinstance(v, dict)}
+    urls = [
+        "https://www.infonieve.es/estaciones-esqui/fecha-inicio-fin-temporada/",
+        "https://www.infonieve.es/esqui-de-fondo/fecha-inicio-fin-temporada/",
+    ]
+    for url in urls:
+        body = fetch_html(url)
+        if not body:
+            continue
+        found = parse_season_dates_html(body, valid_ids)
+        for rid, entry in found.items():
+            cur = merged.setdefault(rid, {})
+            if entry.get("open"):
+                cur["open"] = entry["open"]
+            if entry.get("close"):
+                cur["close"] = entry["close"]
+        time.sleep(0.5)
+    return merged
 
 
 def main() -> None:
@@ -397,14 +680,17 @@ def main() -> None:
 
     existing: dict[str, dict[str, dict]] = {}
     existing_last_snowfalls: dict[str, dict] = {}
+    existing_season_dates = {}
     if OUT_JSON.exists():
         try:
             raw = json.loads(OUT_JSON.read_text(encoding="utf-8"))
             existing = raw.get("resorts", {})
             existing_last_snowfalls = raw.get("lastSnowfalls", {})
+            existing_season_dates = raw.get("seasonDates", {})
         except Exception:
             existing = {}
             existing_last_snowfalls = {}
+            existing_season_dates = {}
 
     now = datetime.now(TZ)
     today = now.date()
@@ -453,14 +739,17 @@ def main() -> None:
     fill_closed_depth_gaps(cleaned, max_gap_days=10)
 
     last_snowfalls = update_last_snowfalls(
-        resorts_data, cleaned, existing_last_snowfalls, today
+        resorts_data, cleaned, existing_last_snowfalls, now
     )
+
+    season_dates = fetch_season_dates(valid_ids, existing_season_dates)
 
     OUT_JSON.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "updatedAt": now.isoformat(timespec="seconds"),
         "resorts": cleaned,
         "lastSnowfalls": last_snowfalls,
+        "seasonDates": season_dates,
     }
     OUT_JSON.write_text(
         json.dumps(payload, ensure_ascii=False, separators=(",", ":")),

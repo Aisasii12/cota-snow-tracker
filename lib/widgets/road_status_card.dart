@@ -101,7 +101,7 @@ class RoadStatusCard extends StatelessWidget {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          'Cota puerto: ${roads[i].elevation} m · Nivel DGT: ${roads[i].dgtLevel.toUpperCase()}',
+                          'Cota puerto: ${roads[i].elevation} m · Nivel: ${roads[i].dgtLevel.toUpperCase()} · ${roads[i].isLiveOfficial ? '${roads[i].source.toUpperCase()} oficial' : 'Estimado meteo'}',
                           style: monoStyle(context, size: 10, color: p.textMuted),
                         ),
                       ],

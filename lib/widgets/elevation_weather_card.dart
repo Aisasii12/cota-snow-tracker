@@ -335,19 +335,17 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
                 ),
               ),
               const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  band.hourly.isNotEmpty
-                      ? 'Próx. ${band.hourly.length} h'
-                      : (widget.resort.elevationWeatherFailed &&
-                              !widget.resort.elevationWeatherLoading
-                          ? 'Sin datos'
-                          : (band.isLive ? 'Sin datos horarios' : 'Cargando…')),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.right,
-                  style: monoStyle(context, size: 9, color: p.textMuted),
-                ),
+              Text(
+                band.hourly.isNotEmpty
+                    ? 'Próx. ${band.hourly.length} h'
+                    : (widget.resort.elevationWeatherFailed &&
+                            !widget.resort.elevationWeatherLoading
+                        ? 'Sin datos'
+                        : (band.isLive ? 'Sin datos horarios' : 'Cargando…')),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.right,
+                style: monoStyle(context, size: 9, color: p.textMuted),
               ),
             ],
           ),

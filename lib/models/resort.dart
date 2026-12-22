@@ -360,6 +360,8 @@ class RoadAccess {
   String status;
   String dgtLevel;
   String note;
+  String source; // 'dgt' | 'sct' | 'meteo'
+  bool isLiveOfficial;
 
   RoadAccess({
     required this.code,
@@ -368,6 +370,8 @@ class RoadAccess {
     required this.status,
     required this.dgtLevel,
     required this.note,
+    this.source = 'meteo',
+    this.isLiveOfficial = false,
   });
 
   factory RoadAccess.fromJson(Map<String, dynamic> j) => RoadAccess(
@@ -377,6 +381,8 @@ class RoadAccess {
         status: j['status'] as String,
         dgtLevel: j['dgtLevel'] as String,
         note: j['note'] as String,
+        source: (j['source'] as String?) ?? 'meteo',
+        isLiveOfficial: j['isLiveOfficial'] == true,
       );
 }
 
@@ -590,6 +596,9 @@ class Resort {
 
   String status;
   String? reportDateLabel;
+  String? seasonOpenIso;
+  String? seasonCloseIso;
+  bool hasSavedStatus;
   bool hasLiveSnowReport;
   bool hasLiveWeather;
   bool hasRealBreakdown;
@@ -638,6 +647,9 @@ class Resort {
     required this.officialWebcamUrl,
     required this.status,
     this.reportDateLabel,
+    this.seasonOpenIso,
+    this.seasonCloseIso,
+    this.hasSavedStatus = false,
     this.hasLiveSnowReport = false,
     this.hasLiveWeather = false,
     this.hasRealBreakdown = false,
@@ -674,6 +686,126 @@ class Resort {
   bool get hasLiveElevationWeather =>
       elevationWeather.length == 3 &&
       elevationWeather.values.any((b) => b.isLive && b.hourly.isNotEmpty);
+
+
+  bool get isOpenStatus {
+    final s = status.toLowerCase();
+    return s != 'cerrada' && s != 'closed';
+  }
+
+  /// Parsea la fecha del parte de Infonieve ("Hoy", "22/12/2026", "22 dic", "22 de diciembre", etc.).
+  static DateTime? parseReportDate(String? raw) {
+    if (raw == null) return null;
+    final cleaned = raw.trim().toLowerCase();
+    if (cleaned.isEmpty) return null;
+
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    if (cleaned.contains('hoy')) return today;
+    if (cleaned.contains('ayer')) return today.subtract(const Duration(days: 1));
+
+    final isoM = RegExp(r'(\d{4})-(\d{1,2})-(\d{1,2})').firstMatch(cleaned);
+    if (isoM != null) {
+      return DateTime(
+        int.parse(isoM.group(1)!),
+        int.parse(isoM.group(2)!),
+        int.parse(isoM.group(3)!),
+      );
+    }
+
+    final dmyM = RegExp(r'(\d{1,2})[/\-](\d{1,2})(?:[/\-](\d{2,4}))?').firstMatch(cleaned);
+    if (dmyM != null) {
+      final d = int.parse(dmyM.group(1)!);
+      final mo = int.parse(dmyM.group(2)!);
+      final rawY = dmyM.group(3);
+      int y = now.year;
+      if (rawY != null) {
+        y = int.parse(rawY);
+        if (y < 100) y += 2000;
+      } else if (mo == 12 && now.month == 1) {
+        y = now.year - 1;
+      }
+      return DateTime(y, mo, d);
+    }
+
+    const months = {
+      'ene': 1, 'enero': 1,
+      'feb': 2, 'febrero': 2,
+      'mar': 3, 'marzo': 3,
+      'abr': 4, 'abril': 4,
+      'may': 5, 'mayo': 5,
+      'jun': 6, 'junio': 6,
+      'jul': 7, 'julio': 7,
+      'ago': 8, 'agosto': 8,
+      'sep': 9, 'sept': 9, 'septiembre': 9,
+      'oct': 10, 'octubre': 10,
+      'nov': 11, 'noviembre': 11,
+      'dic': 12, 'diciembre': 12,
+    };
+    final wordM = RegExp(
+      r'(\d{1,2})\s*(?:de\s+)?([a-záéíóú]+)(?:\s*(?:de\s+)?(\d{2,4}))?',
+    ).firstMatch(cleaned);
+    if (wordM != null) {
+      final d = int.parse(wordM.group(1)!);
+      final mo = months[wordM.group(2)!];
+      if (mo != null) {
+        int y = now.year;
+        final rawY = wordM.group(3);
+        if (rawY != null) {
+          y = int.parse(rawY);
+          if (y < 100) y += 2000;
+        } else if (mo == 12 && now.month == 1) {
+          y = now.year - 1;
+        }
+        return DateTime(y, mo, d);
+      }
+    }
+    return null;
+  }
+
+  /// True si la estación está cerrada fuera de sus fechas oficiales de temporada.
+  bool get isOffSeason {
+    if (isOpenStatus) return false;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+
+    if (seasonCloseIso != null && seasonCloseIso!.length >= 10) {
+      final closeDt = DateTime.tryParse(seasonCloseIso!.substring(0, 10));
+      if (closeDt != null && today.isAfter(closeDt)) return true;
+    }
+    if (seasonOpenIso != null && seasonOpenIso!.length >= 10) {
+      final openDt = DateTime.tryParse(seasonOpenIso!.substring(0, 10));
+      if (openDt != null && today.isBefore(openDt)) return true;
+    }
+    // Red de seguridad fuera de temporada (mayo–octubre) si Infonieve marca "sin determinar"
+    if (seasonOpenIso == null && seasonCloseIso == null) {
+      return today.month >= 5 && today.month <= 10;
+    }
+    return false;
+  }
+
+  /// True cuando el parte oficial de Infonieve corresponde ya al día de hoy.
+  bool get isStatusConfirmedToday {
+    final dt = parseReportDate(reportDateLabel);
+    if (dt == null) return false;
+    final now = DateTime.now();
+    return dt.year == now.year && dt.month == now.month && dt.day == now.day;
+  }
+
+  /// True a partir de las 00:00 si todavía se muestra el estado del día anterior
+  /// sin confirmar hoy (salvo que esté cerrada por fuera de temporada).
+  bool get isStatusUnconfirmed {
+    if (!hasLiveSnowReport && !hasSavedStatus) return false;
+    if (isStatusConfirmedToday) return false;
+    if (isOffSeason) return false;
+    return true;
+  }
+
+  String get statusBadgeLabel {
+    final base = isOpenStatus ? 'ABIERTA' : 'CERRADA';
+    return isStatusUnconfirmed ? '$base (sin confirmar)' : base;
+  }
+
 
   /// Returns live 3-elevation Open-Meteo data for [band] ('base' | 'mid' | 'summit'),
   /// or a physically consistent lapse-rate estimate (-0.65 °C / 100 m) before live detail loads.

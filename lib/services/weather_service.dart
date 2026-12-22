@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import '../models/resort.dart';
 import 'infonieve_service.dart';
 import 'osm_map_service.dart';
+import 'traffic_service.dart';
 
 class WeatherSyncResult {
   final bool live;
@@ -25,11 +26,17 @@ typedef ElevationWeatherMap = Map<String, ElevationBandWeather>;
 
 class WeatherService {
   final InfonieveService infonieveService;
+  final TrafficService trafficService;
   DateTime? _lastPast30dSyncAt;
+  DateTime? _lastWeatherBatchSyncAt;
+  DateTime? _openMeteoCooldownUntil;
   final Map<String, DateTime> _lastResortOm30dSyncAt = {};
 
-  WeatherService({InfonieveService? infonieveService})
-      : infonieveService = infonieveService ?? InfonieveService();
+  WeatherService({
+    InfonieveService? infonieveService,
+    TrafficService? trafficService,
+  })  : infonieveService = infonieveService ?? InfonieveService(),
+        trafficService = trafficService ?? TrafficService();
 
   String _wmoToCondition(int code, int snowCm) {
     if (snowCm >= 15 || code == 75 || code == 86) return 'heavy-snow';
@@ -48,6 +55,8 @@ class WeatherService {
   void _updateDynamicRoads(Resort resort) {
     for (int i = 0; i < resort.roads.length; i++) {
       final rd = resort.roads[i];
+      rd.source = 'meteo';
+      rd.isLiveOfficial = false;
       if (resort.isSnowingNow &&
           resort.currentSnowRateCmH >= 3.5 &&
           resort.temp.windKmh >= 45 &&
@@ -608,15 +617,11 @@ class WeatherService {
     final beforeHist = histForIso(beforeDayIso);
 
     final loggedAfterDepth = (afterSnap?['depth'] as num?)?.round();
-    final int depthAfter = endDayIso == todayIso
+    int depthAfter = endDayIso == todayIso
         ? math.max(resort.snowDepthMax, loggedAfterDepth ?? 0)
         : (loggedAfterDepth ?? afterHist?.snowDepthCm ?? resort.snowDepthMax);
-
-    final loggedBeforeDepth = (beforeSnap?['depth'] as num?)?.round();
-    int depthBefore = loggedBeforeDepth ??
-        beforeHist?.snowDepthCm ??
-        math.max(0, depthAfter - cmRounded);
-    if (depthBefore > depthAfter) depthBefore = depthAfter;
+    if (depthAfter < cmRounded) depthAfter = cmRounded;
+    final int depthBefore = math.max(0, depthAfter - cmRounded);
 
     final int pistesAfter = endDayIso == todayIso
         ? resort.pistesOpen
@@ -749,53 +754,193 @@ class WeatherService {
   ) async {
     final latStr = resort.lat.toStringAsFixed(4);
     final lonStr = resort.lon.toStringAsFixed(4);
+    final now = DateTime.now();
+    final inCooldown =
+        _openMeteoCooldownUntil != null && now.isBefore(_openMeteoCooldownUntil!);
 
-    final elevUri = Uri.parse(
-      'https://api.open-meteo.com/v1/forecast'
-      '?latitude=$latStr,$latStr,$latStr'
-      '&longitude=$lonStr,$lonStr,$lonStr'
-      '&elevation=${resort.elevationMin},${resort.elevationMid},${resort.elevationMax}'
-      '&current=temperature_2m,apparent_temperature,wind_speed_10m,wind_gusts_10m,cloud_cover,weather_code,snowfall'
-      '&hourly=temperature_2m,apparent_temperature,snowfall,wind_speed_10m,wind_gusts_10m,cloud_cover,visibility,uv_index,weather_code,freezing_level_height'
-      '&forecast_days=2&timezone=Europe%2FMadrid',
-    );
+    if (!inCooldown) {
+      final elevUri = Uri.parse(
+        'https://api.open-meteo.com/v1/forecast'
+        '?latitude=$latStr,$latStr,$latStr'
+        '&longitude=$lonStr,$lonStr,$lonStr'
+        '&elevation=${resort.elevationMin},${resort.elevationMid},${resort.elevationMax}'
+        '&current=temperature_2m,apparent_temperature,wind_speed_10m,wind_gusts_10m,cloud_cover,weather_code,snowfall'
+        '&hourly=temperature_2m,apparent_temperature,snowfall,wind_speed_10m,wind_gusts_10m,cloud_cover,visibility,uv_index,weather_code,freezing_level_height'
+        '&forecast_days=2&timezone=Europe%2FMadrid',
+      );
 
-    final midFullUri = Uri.parse(
-      'https://api.open-meteo.com/v1/forecast'
-      '?latitude=$latStr&longitude=$lonStr&elevation=${resort.elevationMid}'
-      '&current=temperature_2m,apparent_temperature,wind_speed_10m,wind_gusts_10m,cloud_cover,weather_code,snowfall'
-      '&hourly=temperature_2m,apparent_temperature,snowfall,wind_speed_10m,wind_gusts_10m,cloud_cover,visibility,uv_index,weather_code,freezing_level_height'
-      '&forecast_days=2&timezone=Europe%2FMadrid',
-    );
+      final midMinimalUri = Uri.parse(
+        'https://api.open-meteo.com/v1/forecast'
+        '?latitude=$latStr&longitude=$lonStr&elevation=${resort.elevationMid}'
+        '&current=temperature_2m,apparent_temperature,wind_speed_10m,wind_gusts_10m,cloud_cover,weather_code,snowfall'
+        '&hourly=temperature_2m,apparent_temperature,snowfall,wind_speed_10m,wind_gusts_10m,cloud_cover,weather_code'
+        '&forecast_days=2&timezone=Europe%2FMadrid',
+      );
 
-    final midMinimalUri = Uri.parse(
-      'https://api.open-meteo.com/v1/forecast'
-      '?latitude=$latStr&longitude=$lonStr&elevation=${resort.elevationMid}'
-      '&current=temperature_2m,apparent_temperature,wind_speed_10m,wind_gusts_10m,cloud_cover,weather_code,snowfall'
-      '&hourly=temperature_2m,apparent_temperature,snowfall,wind_speed_10m,wind_gusts_10m,cloud_cover,weather_code'
-      '&forecast_days=2&timezone=Europe%2FMadrid',
-    );
-
-    final uris = [elevUri, midFullUri, midMinimalUri];
-    int lastStatus = 0;
-    for (int attempt = 0; attempt < uris.length; attempt++) {
-      if (attempt > 0) {
-        final delayMs = lastStatus == 429 ? 2500 : (700 * attempt);
-        await Future<void>.delayed(Duration(milliseconds: delayMs));
-      }
-      try {
-        final resp = await http.get(uris[attempt]).timeout(const Duration(seconds: 12));
-        lastStatus = resp.statusCode;
-        if (resp.statusCode != 200) continue;
-        final parsed = parseElevationWeatherPayload(jsonDecode(resp.body), resort);
-        if (parsed.isNotEmpty && parsed.values.any((b) => b.hourly.isNotEmpty)) {
-          return parsed;
+      final uris = [elevUri, midMinimalUri];
+      for (int attempt = 0; attempt < uris.length; attempt++) {
+        if (attempt > 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 500));
         }
-      } catch (_) {
-        lastStatus = 0;
+        try {
+          final resp = await http.get(uris[attempt]).timeout(const Duration(seconds: 10));
+          if (resp.statusCode == 429) {
+            _openMeteoCooldownUntil = DateTime.now().add(const Duration(minutes: 2));
+            break; // Salta directo al respaldo MET Norway sin insistir contra un 429
+          }
+          if (resp.statusCode != 200) continue;
+          final parsed = parseElevationWeatherPayload(jsonDecode(resp.body), resort);
+          if (parsed.isNotEmpty && parsed.values.any((b) => b.hourly.isNotEmpty)) {
+            return parsed;
+          }
+        } catch (_) {}
       }
     }
-    return const {};
+
+    // Respaldo independiente (MET Norway / Yr.no) si Open-Meteo devuelve 429 o falla
+    return _fetchMetNorwayElevationFallback(resort);
+  }
+
+  static int _metSymbolToWmo(String symbol, double snowCm) {
+    final s = symbol.toLowerCase();
+    if (s.contains('thunder')) return 95;
+    if (s.contains('heavysnow') || snowCm >= 1.5) return 75;
+    if (s.contains('snow') || snowCm >= 0.2) return 71;
+    if (s.contains('sleet')) return 68;
+    if (s.contains('fog')) return 45;
+    if (s.contains('rain')) return 61;
+    if (s.contains('clearsky') || s.contains('fair')) return 0;
+    if (s.contains('partlycloudy')) return 2;
+    return 3;
+  }
+
+  Future<ElevationWeatherMap> _fetchMetNorwayElevationFallback(
+    Resort resort,
+  ) async {
+    final latStr = resort.lat.toStringAsFixed(4);
+    final lonStr = resort.lon.toStringAsFixed(4);
+    final uri = Uri.parse(
+      'https://api.met.no/weatherapi/locationforecast/2.0/compact'
+      '?lat=$latStr&lon=$lonStr&altitude=${resort.elevationMid}',
+    );
+    try {
+      final resp = await http.get(
+        uri,
+        headers: const {
+          'User-Agent': 'COTA-Snow-App/1.3.11 (https://github.com/Aisasii12/cota-snow-tracker)',
+        },
+      ).timeout(const Duration(seconds: 12));
+      if (resp.statusCode != 200) return const {};
+
+      final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
+      final props = decoded['properties'] as Map<String, dynamic>?;
+      final series = (props?['timeseries'] as List?) ?? const [];
+      if (series.isEmpty) return const {};
+
+      final nowLocal = DateTime.now();
+      final cutoff = nowLocal.subtract(const Duration(minutes: 45));
+      final hourlyPoints = <HourlyElevationPoint>[];
+
+      for (final rawItem in series) {
+        if (hourlyPoints.length >= 24) break;
+        if (rawItem is! Map<String, dynamic>) continue;
+        final utcDt = DateTime.tryParse(rawItem['time']?.toString() ?? '');
+        if (utcDt == null) continue;
+        final localDt = utcDt.toLocal();
+        if (localDt.isBefore(cutoff)) continue;
+
+        final data = rawItem['data'] as Map<String, dynamic>?;
+        final instant = (data?['instant'] as Map<String, dynamic>?)?['details'] as Map<String, dynamic>?;
+        if (instant == null) continue;
+
+        final next1h = data?['next_1_hours'] as Map<String, dynamic>?;
+        final next6h = data?['next_6_hours'] as Map<String, dynamic>?;
+        final summary = (next1h?['summary'] ?? next6h?['summary']) as Map<String, dynamic>?;
+        final details = (next1h?['details'] ?? next6h?['details']) as Map<String, dynamic>?;
+        final symbol = summary?['symbol_code']?.toString() ?? 'cloudy';
+
+        final tempD = _parseNum(instant['air_temperature']) ?? resort.temp.current.toDouble();
+        final tempC = tempD.round();
+        final windMs = _parseNum(instant['wind_speed']) ?? 0.0;
+        final windKmh = (windMs * 3.6).round().clamp(0, 220);
+        final gustsKmh = math.max(windKmh, (windKmh * 1.35).round().clamp(0, 260));
+        final cloudPct = (_parseNum(instant['cloud_area_fraction']) ?? 50.0).round().clamp(0, 100);
+        final precipMm = _parseNum(details?['precipitation_amount']) ?? 0.0;
+        final isSnow = symbol.toLowerCase().contains('snow') || (precipMm > 0 && tempD <= 1.2);
+        final snowCm = isSnow
+            ? double.parse((next1h != null ? precipMm : precipMm / 6.0).toStringAsFixed(1))
+            : 0.0;
+        final wmo = _metSymbolToWmo(symbol, snowCm);
+        final feelsLike = (windKmh >= 8 && tempD <= 10)
+            ? (13.12 +
+                    0.6215 * tempD -
+                    11.37 * math.pow(windKmh, 0.16) +
+                    0.3965 * tempD * math.pow(windKmh, 0.16))
+                .round()
+            : tempC;
+        final visKm = wmo == 45
+            ? 0.6
+            : (snowCm >= 1.5 ? 2.2 : (snowCm >= 0.3 ? 5.5 : 14.0));
+        final isoLocal =
+            '${localDt.year.toString().padLeft(4, '0')}-${localDt.month.toString().padLeft(2, '0')}-${localDt.day.toString().padLeft(2, '0')}T${localDt.hour.toString().padLeft(2, '0')}:00';
+
+        hourlyPoints.add(HourlyElevationPoint(
+          timeIso: isoLocal,
+          hour: localDt.hour,
+          tempC: tempC,
+          feelsLikeC: feelsLike,
+          snowfallCm: snowCm,
+          windKmh: windKmh,
+          windGustsKmh: gustsKmh,
+          cloudCoverPct: cloudPct,
+          visibilityKm: visKm,
+          uvIndex: 0.0,
+          weatherCode: wmo,
+          freezingLevelM: null,
+        ));
+      }
+
+      if (hourlyPoints.isEmpty) return const {};
+      final first = hourlyPoints.first;
+      final mid = ElevationBandWeather(
+        band: 'mid',
+        label: 'Media',
+        elevationM: resort.elevationMid,
+        tempC: first.tempC,
+        feelsLikeC: first.feelsLikeC,
+        windKmh: first.windKmh,
+        windGustsKmh: first.windGustsKmh,
+        cloudCoverPct: first.cloudCoverPct,
+        visibilityKm: first.visibilityKm,
+        uvIndex: 0.0,
+        snowlineM: _estimateSnowlineStatic(first.tempC, resort.elevationMid),
+        freezingLevelM: null,
+        weatherCode: first.weatherCode,
+        currentSnowfallCmH: first.snowfallCm,
+        isLive: true,
+        hourly: hourlyPoints,
+      );
+
+      return {
+        'base': _deriveBandFromMid(
+          mid,
+          bandKey: 'base',
+          label: 'Base',
+          elevM: resort.elevationMin,
+          windFactor: 0.80,
+        ),
+        'mid': mid,
+        'summit': _deriveBandFromMid(
+          mid,
+          bandKey: 'summit',
+          label: 'Cima',
+          elevM: resort.elevationMax,
+          windFactor: 1.30,
+        ),
+      };
+    } catch (_) {
+      return const {};
+    }
   }
 
   /// Fetches real live Infonieve per-color piste breakdown, real Open-Meteo 30-day
@@ -820,6 +965,15 @@ class WeatherService {
         !resort.hasLiveElevationWeather ||
         resort.elevationWeatherFetchedAt == null ||
         DateTime.now().difference(resort.elevationWeatherFetchedAt!) >= const Duration(minutes: 10);
+
+    if (forceRefresh || !resort.roads.any((r) => r.isLiveOfficial)) {
+      final snap = await trafficService.fetchSnapshot(forceRefresh: forceRefresh);
+      if (snap.anyLoaded) {
+        _updateDynamicRoads(resort);
+        trafficService.applyToResort(resort, snap);
+        onPartialUpdate?.call();
+      }
+    }
 
     // 1) Priorizamos la previsión por horas (Base/Media/Cima) para que no compita con past_days=30
     Future<void> elevTask;
@@ -1034,14 +1188,23 @@ class WeatherService {
   Future<WeatherSyncResult> refreshAll(
     List<Resort> resorts, {
     Map<String, Map<String, Map<String, dynamic>>>? allDailyLogs,
+    bool forceWeather = false,
   }) async {
     await OsmMapService.preload();
     if (resorts.isEmpty) {
       return WeatherSyncResult(live: false, timestamp: DateTime.now());
     }
 
+    final nowSync = DateTime.now();
+    final inCooldown =
+        _openMeteoCooldownUntil != null && nowSync.isBefore(_openMeteoCooldownUntil!);
+    final needWeatherBatch = !inCooldown &&
+        (forceWeather ||
+            _lastWeatherBatchSyncAt == null ||
+            nowSync.difference(_lastWeatherBatchSyncAt!) >= const Duration(minutes: 5));
+
     final includePast30d = _lastPast30dSyncAt == null ||
-        DateTime.now().difference(_lastPast30dSyncAt!) >= const Duration(minutes: 30);
+        nowSync.difference(_lastPast30dSyncAt!) >= const Duration(minutes: 45);
 
     final lats = resorts.map((r) => r.lat.toStringAsFixed(4)).join(',');
     final lons = resorts.map((r) => r.lon.toStringAsFixed(4)).join(',');
@@ -1056,29 +1219,41 @@ class WeatherService {
     );
 
     final reportsFuture = infonieveService.fetchSnowReports();
+    final trafficFuture = trafficService.fetchSnapshot(forceRefresh: forceWeather);
     http.Response? weatherResp;
     String? weatherErr;
     bool gotPast30d = includePast30d;
-    try {
-      weatherResp = await http.get(buildUri(includePast30d)).timeout(const Duration(seconds: 14));
-      if (weatherResp.statusCode != 200) {
-        weatherErr = 'HTTP ${weatherResp.statusCode}';
-        weatherResp = null;
-      }
-    } catch (e) {
-      weatherErr = e.toString();
-    }
 
-    // Si falló la petición con 30 días pasados, reintenta solo con 8 días para no perder meteo actual
-    if (weatherResp == null && includePast30d) {
-      gotPast30d = false;
+    if (needWeatherBatch) {
       try {
-        final lightResp = await http.get(buildUri(false)).timeout(const Duration(seconds: 10));
-        if (lightResp.statusCode == 200) {
-          weatherResp = lightResp;
-          weatherErr = null;
+        weatherResp = await http.get(buildUri(includePast30d)).timeout(const Duration(seconds: 14));
+        if (weatherResp.statusCode == 429) {
+          _openMeteoCooldownUntil = DateTime.now().add(const Duration(minutes: 2));
+          weatherErr = 'HTTP 429';
+          weatherResp = null;
+        } else if (weatherResp.statusCode != 200) {
+          weatherErr = 'HTTP ${weatherResp.statusCode}';
+          weatherResp = null;
         }
-      } catch (_) {}
+      } catch (e) {
+        weatherErr = e.toString();
+      }
+
+      // Solo reintenta en modo ligero si NO fue un 429
+      if (weatherResp == null &&
+          includePast30d &&
+          weatherErr != 'HTTP 429') {
+        gotPast30d = false;
+        try {
+          final lightResp = await http.get(buildUri(false)).timeout(const Duration(seconds: 10));
+          if (lightResp.statusCode == 429) {
+            _openMeteoCooldownUntil = DateTime.now().add(const Duration(minutes: 2));
+          } else if (lightResp.statusCode == 200) {
+            weatherResp = lightResp;
+            weatherErr = null;
+          }
+        } catch (_) {}
+      }
     }
 
     final reports = await reportsFuture;
@@ -1258,6 +1433,7 @@ class WeatherService {
           _updateDynamicRoads(resort);
         }
         weatherLive = true;
+        _lastWeatherBatchSyncAt = DateTime.now();
         if (gotPast30d) { 
           _lastPast30dSyncAt = DateTime.now(); 
         }
@@ -1279,8 +1455,15 @@ class WeatherService {
       }
     }
 
+    final trafficSnapshot = await trafficFuture;
+    if (trafficSnapshot.anyLoaded) {
+      for (final resort in resorts) {
+        trafficService.applyToResort(resort, trafficSnapshot);
+      }
+    }
+
     return WeatherSyncResult(
-      live: weatherLive || updatedReports > 0,
+      live: weatherLive || updatedReports > 0 || _lastWeatherBatchSyncAt != null,
       snowReportsLive: updatedReports > 0,
       updatedSnowReports: updatedReports,
       timestamp: DateTime.now(),

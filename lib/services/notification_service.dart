@@ -100,7 +100,7 @@ class NotificationService {
         android: AndroidNotificationDetails(
           channelId,
           channelName,
-          channelDescription: 'Avisos de inicio, fin y previsión de nevadas en pistas.',
+          channelDescription: 'Avisos de inicio y fin de nevadas en pistas.',
           icon: androidSmallIcon,
           color: const Color(0xFF09090B),
           importance: Importance.high,

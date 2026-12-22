@@ -142,61 +142,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       value: c.vibrationEnabled,
                       onChanged: c.setVibrationEnabled,
                     ),
-                    Divider(height: 1, color: p.border),
-                    _switchRow(
-                      context,
-                      title: 'Alertas de previsión anticipada',
-                      subtitle: 'Avísame 48 h antes cuando venga un frente importante de nieve.',
-                      value: c.forecastAlertsEnabled,
-                      onChanged: c.setForecastAlertsEnabled,
-                    ),
-                    if (c.forecastAlertsEnabled) ...[
-                      Divider(height: 1, color: p.border),
-                      Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Umbral mínimo de previsión (48 h)',
-                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: p.textPrimary),
-                            ),
-                            const SizedBox(height: 8),
-                            Row(
-                              children: [10, 15, 25, 40].map((cm) {
-                                final active = c.forecastThresholdCm == cm;
-                                return Expanded(
-                                  child: Padding(
-                                    padding: EdgeInsets.only(right: cm == 40 ? 0 : 6),
-                                    child: GestureDetector(
-                                      onTap: () => c.setForecastThresholdCm(cm),
-                                      child: Container(
-                                        height: 34,
-                                        alignment: Alignment.center,
-                                        decoration: BoxDecoration(
-                                          color: active ? p.accent : p.bg,
-                                          borderRadius: BorderRadius.circular(10),
-                                          border: Border.all(color: active ? p.accent : p.border),
-                                        ),
-                                        child: Text(
-                                          '≥ $cm cm',
-                                          style: monoStyle(
-                                            context,
-                                            size: 11.5,
-                                            weight: FontWeight.w600,
-                                            color: active ? p.accentInk : p.textSecondary,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                );
-                              }).toList(),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
                   ],
                 ),
               ),
@@ -452,24 +397,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                           ),
                         ],
-                      ),
-                      const SizedBox(height: 8),
-                      SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: p.textPrimary,
-                            side: BorderSide(color: p.borderStrong),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                          ),
-                          onPressed: simResort == null
-                              ? null
-                              : () async {
-                                  final ok = await c.simulateForecastAlert(simResort);
-                                  if (!ok) _showSnack('Activa "Todas las notificaciones" arriba.');
-                                },
-                          child: const Text('Probar alerta de previsión (48 h)', style: TextStyle(fontSize: 12)),
-                        ),
                       ),
                     ],
                   ),
