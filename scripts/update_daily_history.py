@@ -11,7 +11,7 @@ import json
 import re
 import time
 import urllib.request
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -79,7 +79,6 @@ def parse_infonieve_page(body: str, valid_ids: set[str]) -> dict[str, dict]:
     chunks = body.split('<div class="tr">')[1:]
 
     for chunk in chunks:
-        # Cortar al final de la fila si hay enlace tdxgo o siguiente bloque
         end_idx = chunk.find('<a class="td tdxgo"')
         if end_idx != -1:
             chunk = chunk[:end_idx]
@@ -111,7 +110,7 @@ def parse_infonieve_page(body: str, valid_ids: set[str]) -> dict[str, dict]:
         km_open, _ = parse_pair(tdx5)
 
         tdx6_txt = strip_tags(tdx6)
-        depth_max = 0
+        depth_max: int | None = None
         m_range = re.search(r"(\d+)\s*[/\-]\s*(\d+)\s*CM", tdx6_txt, re.I)
         if m_range:
             depth_max = max(int(m_range.group(1)), int(m_range.group(2)))
@@ -124,10 +123,12 @@ def parse_infonieve_page(body: str, valid_ids: set[str]) -> dict[str, dict]:
         closed = (not is_open) and pistes_int == 0 and (km_open is None or km_open <= 0)
 
         entry: dict = {
-            "depth": depth_max,
             "pistes": pistes_int,
             "closed": closed,
         }
+        # Solo guardamos depth cuando Infonieve publica un dato real (no "- CM")
+        if depth_max is not None and (depth_max > 0 or not closed):
+            entry["depth"] = depth_max
         if km_open is not None:
             entry["km"] = round(km_open, 1)
         elif closed:
@@ -141,8 +142,15 @@ def parse_infonieve_page(body: str, valid_ids: set[str]) -> dict[str, dict]:
 def merge_day_entry(prev: dict | None, new: dict, is_today: bool) -> dict:
     if not prev or not is_today:
         return new
-    # Para el día en curso, conservar el mejor valor registrado (evita pisar con 0 al cerrar)
-    best_depth = max(int(prev.get("depth", 0)), int(new.get("depth", 0)))
+    # Para el día en curso, conservar el mejor valor real registrado
+    prev_depth = None if prev.get("depthInterpolated") else prev.get("depth")
+    new_depth = new.get("depth")
+    if prev_depth is not None and new_depth is not None:
+        best_depth: int | None = max(int(prev_depth), int(new_depth))
+    else:
+        raw_d = new_depth if new_depth is not None else prev_depth
+        best_depth = int(raw_d) if raw_d is not None else None
+
     best_pistes = max(int(prev.get("pistes", 0)), int(new.get("pistes", 0)))
     prev_km = prev.get("km")
     new_km = new.get("km")
@@ -153,13 +161,62 @@ def merge_day_entry(prev: dict | None, new: dict, is_today: bool) -> dict:
 
     closed = bool(new.get("closed")) and best_pistes == 0 and (best_km is None or best_km <= 0)
     out: dict = {
-        "depth": best_depth,
         "pistes": best_pistes,
         "closed": closed,
     }
+    if best_depth is not None and (best_depth > 0 or not closed):
+        out["depth"] = best_depth
     if best_km is not None:
         out["km"] = best_km
     return out
+
+
+def fill_closed_depth_gaps(
+    resorts_map: dict[str, dict[str, dict]], max_gap_days: int = 10
+) -> None:
+    """
+    Evita caídas artificiales a 0 cm cuando Infonieve publica '- CM' en días cerrados:
+    - Si hay un cierre temporal entre dos días con espesor real > 0 (hasta max_gap_days),
+      interpola linealmente el espesor y lo marca con 'depthInterpolated': True.
+    - Fuera de esos huecos (p. ej. antes de abrir temporada), omite 'depth' para que
+      COTA use el espesor meteorológico de Open-Meteo en vez de forzar 0 cm.
+    """
+    for days_map in resorts_map.values():
+        if not days_map:
+            continue
+        sorted_isos = sorted(days_map.keys())
+
+        # Limpia interpolaciones previas y antiguos "depth": 0 de días cerrados
+        for iso in sorted_isos:
+            entry = days_map[iso]
+            if entry.get("depthInterpolated"):
+                entry.pop("depth", None)
+                entry.pop("depthInterpolated", None)
+            elif entry.get("closed") and entry.get("depth") == 0:
+                entry.pop("depth", None)
+
+        # Días con espesor oficial real > 0
+        anchors: list[tuple[int, date, float]] = []
+        for idx, iso in enumerate(sorted_isos):
+            d = days_map[iso].get("depth")
+            if isinstance(d, (int, float)) and d > 0:
+                anchors.append((idx, date.fromisoformat(iso), float(d)))
+
+        # Interpola los huecos de cierre temporal entre anclas cercanas
+        for a_i in range(len(anchors) - 1):
+            idx1, dt1, val1 = anchors[a_i]
+            idx2, dt2, val2 = anchors[a_i + 1]
+            span_days = (dt2 - dt1).days
+            if span_days <= 1 or span_days > max_gap_days:
+                continue
+            for idx in range(idx1 + 1, idx2):
+                iso = sorted_isos[idx]
+                entry = days_map[iso]
+                if entry.get("depth") is None:
+                    dt_cur = date.fromisoformat(iso)
+                    ratio = (dt_cur - dt1).days / span_days
+                    entry["depth"] = int(round(val1 + (val2 - val1) * ratio))
+                    entry["depthInterpolated"] = True
 
 
 def main() -> None:
@@ -182,7 +239,6 @@ def main() -> None:
     now = datetime.now(TZ)
     today = now.date()
 
-    # Determinar qué fechas ya tienen cobertura suficiente (>= 20 estaciones)
     covered_dates: dict[str, int] = {}
     for days_map in existing.values():
         for iso in days_map:
@@ -192,7 +248,6 @@ def main() -> None:
         target = today - timedelta(days=days_ago)
         iso = target.isoformat()
 
-        # En ejecuciones normales solo refresca hoy (0) y ayer (1), más cualquier día faltante
         if not args.force_backfill and days_ago >= 2 and covered_dates.get(iso, 0) >= 20:
             continue
 
@@ -214,11 +269,9 @@ def main() -> None:
             rmap = existing.setdefault(rid, {})
             rmap[iso] = merge_day_entry(rmap.get(iso), entry, is_today=(days_ago == 0))
 
-        # Pausa breve para no saturar Infonieve durante el backfill inicial
         if days_ago > 0:
             time.sleep(0.8)
 
-    # Conservar máximo 35 días ordenados por fecha
     cutoff = (today - timedelta(days=34)).isoformat()
     cleaned: dict[str, dict[str, dict]] = {}
     for rid in sorted(valid_ids):
@@ -226,6 +279,8 @@ def main() -> None:
         kept = {d: rmap[d] for d in sorted(rmap) if d >= cutoff}
         if kept:
             cleaned[rid] = kept
+
+    fill_closed_depth_gaps(cleaned, max_gap_days=10)
 
     OUT_JSON.parent.mkdir(parents=True, exist_ok=True)
     payload = {
