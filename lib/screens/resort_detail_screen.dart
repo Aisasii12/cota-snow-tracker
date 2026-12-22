@@ -942,7 +942,7 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
             ),
           ),
           const SizedBox(width: 8),
-          Flexible(
+          Expanded(
             flex: 2,
             child: Text(
               meta,
