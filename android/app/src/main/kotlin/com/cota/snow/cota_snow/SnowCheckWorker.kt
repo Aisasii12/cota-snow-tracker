@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.work.Worker
 import androidx.work.WorkerParameters
 import org.json.JSONArray
@@ -206,87 +207,94 @@ class SnowCheckWorker(
     }
 
     private fun checkForAppUpdate(
-        prefs: android.content.SharedPreferences,
-        vibrationEnabled: Boolean
-    ) {
-        try {
-            val autoCheck = prefs.getBoolean("flutter.cota_auto_check_updates", true)
-            if (!autoCheck) return
+    prefs: android.content.SharedPreferences,
+    vibrationEnabled: Boolean
+) {
+    try {
+        val autoCheck = prefs.getBoolean("flutter.cota_auto_check_updates", true)
+        if (!autoCheck) return
 
-            val nowMs = System.currentTimeMillis()
-            val lastCheckMs = prefs.getLong("flutter.cota_last_bg_update_check_ms", 0L)
-            val fourHoursMs = 4L * 3_600_000L
-            if (nowMs - lastCheckMs < fourHoursMs) return
+        val nowMs = System.currentTimeMillis()
+        val lastCheckMs = prefs.getLong("flutter.cota_last_bg_update_check_ms", 0L)
+        // 15 min (WorkManager ya limita a >=15 min; GitHub permite 60 req/h sin token)
+        val minIntervalMs = 15L * 60_000L
+        if (nowMs - lastCheckMs < minIntervalMs) return
 
-            prefs.edit().putLong("flutter.cota_last_bg_update_check_ms", nowMs).apply()
+        val repo = prefs.getString("flutter.cota_github_repo", "Aisasii12/cota-snow-tracker")
+            ?.trim()
+            ?.ifEmpty { "Aisasii12/cota-snow-tracker" }
+            ?: "Aisasii12/cota-snow-tracker"
+        val token = prefs.getString("flutter.cota_github_token", "")?.trim() ?: ""
 
-            val repo = prefs.getString("flutter.cota_github_repo", "Aisasii12/cota-snow-tracker")
-                ?.trim()
-                ?.ifEmpty { "Aisasii12/cota-snow-tracker" }
-                ?: "Aisasii12/cota-snow-tracker"
-            val token = prefs.getString("flutter.cota_github_token", "")?.trim() ?: ""
-
-            val installedVersion = try {
-                applicationContext.packageManager
-                    .getPackageInfo(applicationContext.packageName, 0)
-                    .versionName ?: "1.0.0"
-            } catch (_: Exception) {
-                "1.0.0"
-            }
-
-            val url = URL("https://api.github.com/repos/$repo/releases/latest")
-            fun fetchRelease(useToken: Boolean): Pair<Int, String?> {
-                val conn = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 8000
-                    readTimeout = 8000
-                    requestMethod = "GET"
-                    setRequestProperty("Accept", "application/vnd.github+json")
-                    setRequestProperty("User-Agent", "COTA-Snow-App/$installedVersion")
-                    if (useToken && token.isNotEmpty()) {
-                        setRequestProperty("Authorization", "Bearer $token")
-                    }
-                }
-                return try {
-                    val code = conn.responseCode
-                    val body = if (code == 200) {
-                        conn.inputStream.bufferedReader().use { it.readText() }
-                    } else null
-                    Pair(code, body)
-                } finally {
-                    conn.disconnect()
-                }
-            }
-
-            var (code, body) = fetchRelease(useToken = token.isNotEmpty())
-            if ((code == 401 || code == 403) && token.isNotEmpty()) {
-                val retry = fetchRelease(useToken = false)
-                code = retry.first
-                body = retry.second
-            }
-            if (code != 200 || body.isNullOrBlank()) return
-
-            val json = JSONObject(body)
-            val tagName = json.optString("tag_name", "").trim()
-            if (tagName.isEmpty()) return
-
-            val latestVersion = normalizeVersion(tagName)
-            if (!isNewerVersion(latestVersion, installedVersion)) return
-
-            val lastNotified = prefs.getString("flutter.cota_last_notified_update_tag", "") ?: ""
-            if (lastNotified == tagName) return
-
-            prefs.edit().putString("flutter.cota_last_notified_update_tag", tagName).apply()
-            sendNotification(
-                id = 904200,
-                title = "Nueva actualización de COTA · v$latestVersion",
-                body = "Ya está disponible COTA v$latestVersion. Abre la app para descargar e instalar.",
-                vibrate = vibrationEnabled,
-                isUpdate = true
-            )
+        val installedVersion = try {
+            applicationContext.packageManager
+                .getPackageInfo(applicationContext.packageName, 0)
+                .versionName ?: "1.0.0"
         } catch (_: Exception) {
-            // Never fail snow monitoring if GitHub is unreachable
+            "1.0.0"
         }
+
+        val url = URL("https://api.github.com/repos/$repo/releases/latest")
+        fun fetchRelease(useToken: Boolean): Pair<Int, String?> {
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                connectTimeout = 8000
+                readTimeout = 8000
+                requestMethod = "GET"
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "COTA-Snow-App/$installedVersion")
+                if (useToken && token.isNotEmpty()) {
+                    setRequestProperty("Authorization", "Bearer $token")
+                }
+            }
+            return try {
+                val code = conn.responseCode
+                val body = if (code == 200) {
+                    conn.inputStream.bufferedReader().use { it.readText() }
+                } else null
+                Pair(code, body)
+            } finally {
+                conn.disconnect()
+            }
+        }
+
+        var (code, body) = fetchRelease(useToken = token.isNotEmpty())
+        if ((code == 401 || code == 403) && token.isNotEmpty()) {
+            val retry = fetchRelease(useToken = false)
+            code = retry.first
+            body = retry.second
+        }
+        if (code != 200 || body.isNullOrBlank()) return
+
+        // Guardar timestamp SOLO si GitHub respondió 200
+        prefs.edit().putLong("flutter.cota_last_bg_update_check_ms", nowMs).apply()
+
+        val json = JSONObject(body)
+        val tagName = json.optString("tag_name", "").trim()
+        if (tagName.isEmpty()) return
+
+        val latestVersion = normalizeVersion(tagName)
+        if (!isNewerVersion(latestVersion, installedVersion)) return
+
+        val lastNotified = prefs.getString("flutter.cota_last_notified_update_tag", "") ?: ""
+        if (lastNotified == tagName) return
+
+        // No quemar el tag si Android tiene bloqueadas las notificaciones
+        if (!NotificationManagerCompat.from(applicationContext).areNotificationsEnabled()) return
+
+        val sent = sendNotification(
+            id = 904200,
+            title = "Nueva actualización de COTA · v$latestVersion",
+            body = "Ya está disponible COTA v$latestVersion. Abre la app para descargar e instalar.",
+            vibrate = vibrationEnabled,
+            isUpdate = true
+        )
+        if (sent) {
+            prefs.edit().putString("flutter.cota_last_notified_update_tag", tagName).apply()
+        }
+    } catch (_: Exception) {
+        // Never fail snow monitoring if GitHub is unreachable
     }
+}
 
     private fun normalizeVersion(raw: String): String {
         return raw.trim()
@@ -315,7 +323,7 @@ class SnowCheckWorker(
         body: String,
         vibrate: Boolean,
         isUpdate: Boolean = false
-    ) {
+    ): Boolean {
         val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channelId = if (isUpdate) {
             if (vibrate) "cota_app_updates_vibrate" else "cota_app_updates_silent"
@@ -366,10 +374,11 @@ class SnowCheckWorker(
             builder.setVibrate(longArrayOf(0L))
         }
 
-        try {
+        return try {
             manager.notify(id, builder.build())
+            true
         } catch (_: SecurityException) {
-            // POST_NOTIFICATIONS permission not yet granted
+            false
         }
     }
 }

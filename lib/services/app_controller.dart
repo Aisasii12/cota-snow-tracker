@@ -91,6 +91,9 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     resorts = decoded.map((e) => Resort.fromJson(e as Map<String, dynamic>)).toList();
 
     _restorePreferences();
+    if (notificationsEnabled) {
+      unawaited(notificationService.requestPermission());
+    }
     try {
       currentVersion = await NativeBridge.getAppVersion();
     } catch (_) {}
@@ -720,7 +723,6 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       githubToken: githubToken,
     );
     _lastUpdateCheckAt = DateTime.now();
-    await _prefs?.setInt('cota_last_bg_update_check_ms', _lastUpdateCheckAt!.millisecondsSinceEpoch);
 
     currentVersion = res.currentVersion;
     updateResult = res;
@@ -740,12 +742,14 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
         _lastNotifiedUpdateTag = storedTag;
       }
       if (notificationsEnabled && rel.tagName.isNotEmpty && rel.tagName != _lastNotifiedUpdateTag) {
-        _lastNotifiedUpdateTag = rel.tagName;
-        await _prefs?.setString('cota_last_notified_update_tag', _lastNotifiedUpdateTag);
-        await notificationService.deliverAppUpdate(
+        final delivered = await notificationService.deliverAppUpdate(
           release: rel,
           vibrate: vibrationEnabled,
         );
+        if (delivered) {
+          _lastNotifiedUpdateTag = rel.tagName;
+          await _prefs?.setString('cota_last_notified_update_tag', _lastNotifiedUpdateTag);
+        }
       }
     }
     notifyListeners();

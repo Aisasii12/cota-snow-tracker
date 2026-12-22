@@ -125,15 +125,23 @@ class NotificationService {
     } catch (_) {}
   }
 
-  Future<void> deliverAppUpdate({
+  Future<bool> deliverAppUpdate({
     required ReleaseInfo release,
     required bool vibrate,
   }) async {
-    if (vibrate) {
-      await NativeBridge.vibrate(const [0, 35, 35, 50]);
-    }
     if (!_initialized) await init();
     try {
+      if (Platform.isAndroid) {
+        final android = _plugin.resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>();
+        final enabled = await android?.areNotificationsEnabled();
+        if (enabled == false) return false;
+      }
+
+      if (vibrate) {
+        await NativeBridge.vibrate(const [0, 35, 35, 50]);
+      }
+
       final title = 'Nueva actualización de COTA · v${release.version}';
       final body = Platform.isAndroid
           ? 'Ya está disponible COTA v${release.version}. Toca para descargar e instalar.'
@@ -169,7 +177,10 @@ class NotificationService {
         details,
         payload: updateNotificationPayload,
       );
-    } catch (_) {}
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   void dispose() {
