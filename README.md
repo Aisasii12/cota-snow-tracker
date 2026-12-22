@@ -38,11 +38,11 @@ El workflow `.github/workflows/build_mobile.yml` utiliza estos secretos en **Set
 
 ## Cómo publicar una nueva versión
 
-1. Sube la versión y el `versionCode` en `pubspec.yaml` (por ejemplo, `version: 1.3.4+9`).
+1. Sube la versión y el `versionCode` en `pubspec.yaml` (por ejemplo, `version: 1.3.5+10`).
 2. Haz commit, crea el tag `vX.Y.Z` y súbelo:
    ```bash
    git add .
-   git commit -m "release: v1.3.4"
+   git commit -m "release: v1.3.5"
    git tag v1.3.4
    git push origin main --tags
    ```
