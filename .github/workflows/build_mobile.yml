@@ -7,9 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Versión a publicar (ej. v1.0.1). Déjalo vacío para compilar sin publicar Release.'
+        description: 'Versión a publicar (ej. v1.3.6). Déjalo vacío para compilar sin publicar Release.'
         required: false
         default: ''
+      build_ios:
+        description: 'Compilar también versión iOS (.ipa)'
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: write
@@ -59,7 +64,7 @@ jobs:
           else
             echo "No release keystore secret found; using debug signing."
           fi
-      
+
       - name: Configure Firebase google-services.json (if secret provided)
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON }}
@@ -103,36 +108,8 @@ jobs:
           name: cota-android-apk
           path: cota-android-*.apk
 
-  ios:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v6
-
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-
-      - run: flutter pub get
-      - run: flutter build ios --release --no-codesign
-
-      - name: Package unsigned .ipa for SideStore / AltStore / Sideloadly
-        env:
-          INPUT_TAG: ${{ github.event.inputs.release_tag }}
-        run: |
-          TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="dev"; fi
-          mkdir -p Payload
-          cp -r build/ios/iphoneos/Runner.app Payload/Runner.app
-          zip -r "cota-ios-${TAG}.ipa" Payload
-
-      - uses: actions/upload-artifact@v6
-        with:
-          name: cota-ios-ipa
-          path: cota-ios-*.ipa
-
   publish_release:
-    needs: [android, ios]
+    needs: [android]
     if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release_tag != ''
     runs-on: ubuntu-latest
     steps:
@@ -140,10 +117,10 @@ jobs:
 
       - uses: actions/download-artifact@v7
         with:
+          name: cota-android-apk
           path: release-assets
-          merge-multiple: true
 
-      - name: Create or update GitHub Release with APK and IPA
+      - name: Create or update GitHub Release with Android APK
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_TAG: ${{ github.event.inputs.release_tag }}
@@ -213,3 +190,50 @@ jobs:
           print("FCM HTTP", resp.status_code, resp.text)
           resp.raise_for_status()
           PY
+
+  ios:
+    if: github.event_name != 'workflow_dispatch' || github.event.inputs.build_ios != 'false'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - run: flutter pub get
+      - run: flutter build ios --release --no-codesign
+
+      - name: Package unsigned .ipa for SideStore / AltStore / Sideloadly
+        env:
+          INPUT_TAG: ${{ github.event.inputs.release_tag }}
+        run: |
+          TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          if [[ "$TAG" != v* ]]; then TAG="dev"; fi
+          mkdir -p Payload
+          cp -r build/ios/iphoneos/Runner.app Payload/Runner.app
+          zip -r "cota-ios-${TAG}.ipa" Payload
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: cota-ios-ipa
+          path: cota-ios-*.ipa
+
+  attach_ios_release:
+    needs: [publish_release, ios]
+    if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release_tag != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: cota-ios-ipa
+          path: ios-assets
+
+      - name: Attach iOS IPA to existing GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ github.event.inputs.release_tag }}
+        run: |
+          TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          gh release upload "$TAG" ios-assets/* --repo "$GITHUB_REPOSITORY" --clobber
