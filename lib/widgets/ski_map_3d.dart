@@ -33,13 +33,13 @@ class _SkiMap3DState extends State<SkiMap3D> {
   OsmResortMapData? _osmData;
   String? _tileProxyBase;
 
-  String _mapMode = 'satellite'; // 'satellite' | 'topo'
   bool _is3D = true;
   String _openFilter = 'all'; // 'all' | 'open' | 'closed'
   bool _showLifts = true;
   final Set<String> _visiblePois = {'wc', 'cafe', 'rental', 'school', 'parking', 'medical'};
 
   OsmPiste? _selectedPiste;
+  OsmLift? _selectedLift;
   OsmPoi? _selectedPoi;
 
   // Live GPS state
@@ -86,6 +86,8 @@ class _SkiMap3DState extends State<SkiMap3D> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.resort.id != widget.resort.id ||
         oldWidget.resort.pistesOpen != widget.resort.pistesOpen ||
+        oldWidget.resort.liftsOpen != widget.resort.liftsOpen ||
+        oldWidget.resort.status != widget.resort.status ||
         oldWidget.resort.hasRealBreakdown != widget.resort.hasRealBreakdown) {
       _loadOsmForResort();
     }
@@ -143,6 +145,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
       _offlinePlan = plan;
       _offlineInfo = info;
       _selectedPiste = null;
+      _selectedLift = null;
       _selectedPoi = null;
       _gpsMatch = recomputedMatch;
       _lastSentGpsFeatureKey = null;
@@ -400,7 +403,6 @@ class _SkiMap3DState extends State<SkiMap3D> {
       'lon': widget.resort.lon,
       'isDark': isDark,
       'is3D': _is3D,
-      'mode': _mapMode,
       'openFilter': _openFilter,
       'showLifts': _showLifts,
       'visiblePois': _visiblePois.toList(),
@@ -416,7 +418,15 @@ class _SkiMap3DState extends State<SkiMap3D> {
               })
           .toList(),
       'lifts': data.lifts
-          .map((l) => {'id': l.id, 'n': l.name, 't': l.type, 'c': l.coords})
+          .map((l) => {
+                'id': l.id,
+                'n': l.name,
+                't': l.type,
+                'open': l.open,
+                'len': l.lengthKm,
+                'close': l.closingTime,
+                'c': l.coords,
+              })
           .toList(),
       'pois': data.pois
           .map((po) => {'id': po.id, 't': po.type, 'n': po.name, 'x': po.lon, 'y': po.lat})
@@ -434,6 +444,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
       'showLifts': _showLifts,
       'visiblePois': _visiblePois.toList(),
       'selectedPisteId': _selectedPiste?.id,
+      'selectedLiftId': _selectedLift?.id,
       'selectedPoiId': _selectedPoi?.id,
     };
     final encoded = jsonEncode(jsonEncode(cfg));
@@ -460,6 +471,28 @@ class _SkiMap3DState extends State<SkiMap3D> {
                 coords: const [],
                 open: pm['open'] == true,
               );
+          _selectedLift = null;
+          _selectedPoi = null;
+        });
+      } else if (type == 'lift') {
+        final lm = msg['lift'] as Map<String, dynamic>;
+        final id = lm['id']?.toString() ?? '';
+        final found = _osmData?.lifts.where((e) => e.id == id).firstOrNull;
+        final liftType = (lm['t'] as String?) ?? 'chair';
+        widget.onTapHaptic?.call();
+        setState(() {
+          _selectedLift = found ??
+              OsmLift(
+                id: id,
+                name: (lm['n'] as String?) ?? 'Remonte',
+                type: liftType,
+                coords: const [],
+                lengthKm: (lm['len'] as num?)?.toDouble() ?? 0.0,
+                closingTime: (lm['close'] as String?) ??
+                    OsmMapService.closingTimeForLift(widget.resort, liftType),
+                open: lm['open'] != false,
+              );
+          _selectedPiste = null;
           _selectedPoi = null;
         });
       } else if (type == 'poi') {
@@ -474,22 +507,70 @@ class _SkiMap3DState extends State<SkiMap3D> {
             lat: (pm['y'] as num?)?.toDouble() ?? widget.resort.lat,
           );
           _selectedPiste = null;
+          _selectedLift = null;
         });
       } else if (type == 'clear') {
         setState(() {
           _selectedPiste = null;
+          _selectedLift = null;
           _selectedPoi = null;
         });
       }
     } catch (_) {}
   }
 
-  void _toggleMapMode() {
+  void _openFullscreen() {
     widget.onTapHaptic?.call();
-    setState(() {
-      _mapMode = _mapMode == 'satellite' ? 'topo' : 'satellite';
-    });
-    _webCtrl?.runJavaScript('window.setMapStyleMode && window.setMapStyleMode("$_mapMode");');
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          appBar: AppBar(
+            titleSpacing: 0,
+            title: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Mapa 3D · ${widget.resort.name}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                ),
+                Text(
+                  '${widget.resort.pistesOpen}/${widget.resort.pistesTotal} pistas abiertas · Satélite 3D',
+                  style: monoStyle(context, size: 10, color: context.cota.textMuted),
+                ),
+              ],
+            ),
+          ),
+          body: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: SkiMap3D(
+                resort: widget.resort,
+                fullscreen: true,
+                onTapHaptic: widget.onTapHaptic,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  static String liftTypeLabel(String type) {
+    switch (type) {
+      case 'gondola':
+      case 'cable_car':
+        return 'TELECABINA';
+      case 'chair':
+        return 'TELESILLA';
+      case 'drag':
+        return 'TELESQUÍ';
+      case 'carpet':
+        return 'CINTA';
+      default:
+        return 'REMONTE';
+    }
   }
 
   static Color difficultyColor(String diff, bool isDark) {
@@ -609,38 +690,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
                   ),
                 ),
               ),
-            // Top-left style toggle pill (Satélite / Relieve)
-            Positioned(
-              top: 10,
-              left: 10,
-              child: GestureDetector(
-                onTap: _toggleMapMode,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: p.bg.withValues(alpha: 0.86),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: p.borderStrong),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        _mapMode == 'satellite' ? Icons.satellite_alt_rounded : Icons.terrain_rounded,
-                        size: 12,
-                        color: p.textPrimary,
-                      ),
-                      const SizedBox(width: 5),
-                      Text(
-                        _mapMode == 'satellite' ? 'SATÉLITE' : 'RELIEVE',
-                        style: monoStyle(context, size: 8.5, weight: FontWeight.w700),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            // Top-right minimal map controls: only 2D/3D and center on location
+            // Top-right minimal map controls: 2D/3D, center on location, and fullscreen
             Positioned(
               top: 10,
               right: 10,
@@ -655,6 +705,14 @@ class _SkiMap3DState extends State<SkiMap3D> {
                     tooltip: 'Centrar en mi ubicación',
                     highlighted: _gpsEnabled,
                   ),
+                  if (!widget.fullscreen) ...[
+                    const SizedBox(width: 6),
+                    _camCtrlBtn(
+                      Icons.fullscreen_rounded,
+                      _openFullscreen,
+                      tooltip: 'Pantalla completa',
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -734,7 +792,10 @@ class _SkiMap3DState extends State<SkiMap3D> {
                 const SizedBox(width: 4),
                 _toggleLayerChip('Remontes (${_osmData?.lifts.length ?? 0})', Icons.cable_rounded, _showLifts, () {
                   widget.onTapHaptic?.call();
-                  setState(() => _showLifts = !_showLifts);
+                  setState(() {
+                    _showLifts = !_showLifts;
+                    if (!_showLifts) _selectedLift = null;
+                  });
                   _pushFiltersToWebView();
                 }),
               ],
@@ -773,6 +834,9 @@ class _SkiMap3DState extends State<SkiMap3D> {
           if (_selectedPiste != null) ...[
             const SizedBox(height: 10),
             _buildPisteInspector(_selectedPiste!, p),
+          ] else if (_selectedLift != null) ...[
+            const SizedBox(height: 10),
+            _buildLiftInspector(_selectedLift!, p),
           ] else if (_selectedPoi != null) ...[
             const SizedBox(height: 10),
             _buildPoiInspector(_selectedPoi!, p),
@@ -800,6 +864,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
                       widget.onTapHaptic?.call();
                       setState(() {
                         _selectedPiste = selected ? null : piste;
+                        _selectedLift = null;
                         _selectedPoi = null;
                       });
                       if (!selected) {
@@ -1316,6 +1381,120 @@ class _SkiMap3DState extends State<SkiMap3D> {
           IconButton(
             onPressed: () {
               setState(() => _selectedPiste = null);
+              _pushFiltersToWebView();
+            },
+            icon: Icon(Icons.close_rounded, size: 16, color: p.textMuted),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLiftInspector(OsmLift lift, CotaPalette p) {
+    final openGreen = p.isDark ? const Color(0xFF4ADE80) : const Color(0xFF15803D);
+    final closedRed = p.isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626);
+    final statusColor = lift.open ? openGreen : closedRed;
+    final statusBase = lift.open ? const Color(0xFF22C55E) : const Color(0xFFEF4444);
+    final lenLabel = lift.lengthKm >= 1.0
+        ? ' · ${lift.lengthKm.toStringAsFixed(2)} km'
+        : (lift.lengthKm > 0 ? ' · ${(lift.lengthKm * 1000).round()} m' : '');
+
+    return Container(
+      padding: const EdgeInsets.all(11),
+      decoration: BoxDecoration(
+        color: p.bg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: p.borderStrong),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: p.surface2,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: p.borderStrong),
+            ),
+            child: Icon(
+              Icons.cable_rounded,
+              size: 18,
+              color: lift.open ? p.textPrimary : p.textMuted,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        GpsTrackMatcher.formatLiftName(lift),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: p.textPrimary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: statusBase.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: statusBase.withValues(alpha: 0.45)),
+                      ),
+                      child: Text(
+                        lift.open ? 'ABIERTO' : 'CERRADO',
+                        style: monoStyle(
+                          context,
+                          size: 9,
+                          weight: FontWeight.w700,
+                          color: statusColor,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 3,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      '${liftTypeLabel(lift.type)}$lenLabel',
+                      style: monoStyle(context, size: 10, color: p.textSecondary),
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.schedule_rounded, size: 12, color: p.textSecondary),
+                        const SizedBox(width: 3),
+                        Text(
+                          'Cierre ${lift.closingTime}',
+                          style: monoStyle(
+                            context,
+                            size: 10,
+                            weight: FontWeight.w700,
+                            color: p.textPrimary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            onPressed: () {
+              setState(() => _selectedLift = null);
               _pushFiltersToWebView();
             },
             icon: Icon(Icons.close_rounded, size: 16, color: p.textMuted),

@@ -193,7 +193,6 @@ class OfflineMapCacheService {
     final tiles = <TileCoord>[
       ...tilesForZoomRange('satellite', 11, satMaxZ),
       ...tilesForZoomRange('dem', 11, demMaxZ),
-      ...tilesForZoomRange('topo', 11, 13),
     ];
 
     if ((osmData?.pistes.isEmpty ?? true)) {

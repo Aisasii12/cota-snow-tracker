@@ -348,6 +348,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       resort,
       dailyLog: _dailyHistoryLog[resort.id],
       forceRefresh: forceRefresh,
+      onPartialUpdate: notifyListeners,
     );
     _recordTodaySnapshots();
     await _persist();

@@ -10,6 +10,7 @@ import '../widgets/resort_logo.dart';
 import '../widgets/road_status_card.dart';
 import '../widgets/share_report_sheet.dart';
 import '../widgets/ski_map_3d.dart';
+import '../widgets/snowfall_ambient.dart';
 
 class ResortDetailScreen extends StatefulWidget {
   final AppController controller;
@@ -74,6 +75,56 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
         : '${d.day} ${months[d.month - 1]}';
   }
 
+  String _formatLastSnowfallInterval(LastSnowfall ls) {
+    const monthsLower = [
+      'ene', 'feb', 'mar', 'abr', 'may', 'jun',
+      'jul', 'ago', 'sep', 'oct', 'nov', 'dic',
+    ];
+    String fmtDate(DateTime d) => '${d.day} ${monthsLower[d.month - 1]}';
+    String fmtHm(DateTime d) =>
+        '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+
+    final startRaw = ls.startTimeIso;
+    final endRaw = ls.endTimeIso;
+    if (startRaw != null && endRaw != null) {
+      final hasTime = startRaw.contains('T') && endRaw.contains('T');
+      final sDt = DateTime.tryParse(startRaw);
+      final eDt = DateTime.tryParse(endRaw);
+      if (sDt != null && eDt != null) {
+        final sameDay = sDt.year == eDt.year && sDt.month == eDt.month && sDt.day == eDt.day;
+        if (hasTime) {
+          if (sameDay) {
+            return '${fmtDate(sDt)}, de ${fmtHm(sDt)} a ${fmtHm(eDt)}';
+          }
+          return 'Del ${fmtDate(sDt)} ${fmtHm(sDt)} al ${fmtDate(eDt)} ${fmtHm(eDt)}';
+        }
+        if (sameDay) {
+          final half = ls.durationHours ~/ 2;
+          final sApprox = DateTime(sDt.year, sDt.month, sDt.day, ls.peakHour)
+              .subtract(Duration(hours: half));
+          final eApprox = sApprox.add(Duration(hours: math.max(1, ls.durationHours)));
+          if (sApprox.day == eApprox.day) {
+            return '${fmtDate(sApprox)}, de ${fmtHm(sApprox)} a ${fmtHm(eApprox)}';
+          }
+          return 'Del ${fmtDate(sApprox)} ${fmtHm(sApprox)} al ${fmtDate(eApprox)} ${fmtHm(eApprox)}';
+        }
+        return 'Del ${fmtDate(sDt)} al ${fmtDate(eDt)}';
+      }
+    }
+
+    // Coherent fallback range derived from daysAgo, peakHour, and durationHours
+    final endDay = DateTime.now().subtract(Duration(days: ls.daysAgo));
+    final peak = DateTime(endDay.year, endDay.month, endDay.day, ls.peakHour.clamp(0, 23));
+    final startDt = peak.subtract(Duration(hours: (ls.durationHours ~/ 2)));
+    final endDt = startDt.add(Duration(hours: math.max(1, ls.durationHours)));
+    final sameDay =
+        startDt.year == endDt.year && startDt.month == endDt.month && startDt.day == endDt.day;
+    if (sameDay) {
+      return '${fmtDate(startDt)}, de ${fmtHm(startDt)} a ${fmtHm(endDt)}';
+    }
+    return 'Del ${fmtDate(startDt)} ${fmtHm(startDt)} al ${fmtDate(endDt)} ${fmtHm(endDt)}';
+  }
+
   (String, String) _forecastDayLabels(ForecastDay day) {
     final d = day.dateIso != null
         ? (DateTime.tryParse('${day.dateIso}T12:00:00') ??
@@ -114,11 +165,20 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
         final isFav = widget.controller.isFavorite(resort.id);
         final isSub = widget.controller.isSubscribed(resort.id);
         final globalNotif = widget.controller.notificationsEnabled;
-        final isOpen = resort.status.toLowerCase() != 'cerrada';
+        final statusLower = resort.status.toLowerCase();
+        final isOpen = statusLower != 'cerrada' && statusLower != 'closed';
+        const openGreen = Color(0xFF22C55E);
+        const closedRed = Color(0xFFEF4444);
+        final statusTone = isOpen ? openGreen : closedRed;
 
-        final kmPct = resort.kmTotal > 0 ? (resort.kmOpen / resort.kmTotal).clamp(0.0, 1.0) : 0.0;
+        final kmPct = (resort.kmOpenAvailable && resort.kmTotal > 0)
+            ? (resort.kmOpen / resort.kmTotal).clamp(0.0, 1.0)
+            : 0.0;
         final pistesPct = resort.pistesTotal > 0
             ? (resort.pistesOpen / resort.pistesTotal).clamp(0.0, 1.0)
+            : 0.0;
+        final liftsPct = resort.liftsTotal > 0
+            ? (resort.liftsOpen / resort.liftsTotal).clamp(0.0, 1.0)
             : 0.0;
 
         final ls = resort.lastSnowfall;
@@ -177,20 +237,22 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
               const SizedBox(width: 12),
             ],
           ),
-          body: RefreshIndicator(
-            color: p.accent,
-            backgroundColor: p.surface,
-            onRefresh: () async {
-              await widget.controller.syncNow();
-              await widget.controller.refreshResortDetail(resort.id, forceRefresh: true);
-            },
-            child: SingleChildScrollView(
-              controller: _scrollCtrl,
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 36),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
+          body: Stack(
+            children: [
+              RefreshIndicator(
+                color: p.accent,
+                backgroundColor: p.surface,
+                onRefresh: () async {
+                  await widget.controller.syncNow();
+                  await widget.controller.refreshResortDetail(resort.id, forceRefresh: true);
+                },
+                child: SingleChildScrollView(
+                  controller: _scrollCtrl,
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 36),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -215,22 +277,42 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                                 ),
                               ),
                               Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                 decoration: BoxDecoration(
-                                  color: isOpen ? p.accent : p.surface2,
+                                  color: statusTone.withValues(alpha: p.isDark ? 0.16 : 0.12),
                                   borderRadius: BorderRadius.circular(99),
                                   border: Border.all(
-                                    color: isOpen ? p.accent : p.borderStrong,
+                                    color: statusTone.withValues(alpha: 0.55),
                                   ),
                                 ),
-                                child: Text(
-                                  isOpen ? 'ABIERTA' : 'CERRADA',
-                                  style: monoStyle(
-                                    context,
-                                    size: 8.5,
-                                    weight: FontWeight.w700,
-                                    color: isOpen ? p.accentInk : p.textMuted,
-                                  ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      width: 5.5,
+                                      height: 5.5,
+                                      decoration: BoxDecoration(
+                                        color: statusTone,
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      isOpen ? 'ABIERTA' : 'CERRADA',
+                                      style: monoStyle(
+                                        context,
+                                        size: 8.5,
+                                        weight: FontWeight.w700,
+                                        color: isOpen
+                                            ? (p.isDark
+                                                ? const Color(0xFF4ADE80)
+                                                : const Color(0xFF15803D))
+                                            : (p.isDark
+                                                ? const Color(0xFFF87171)
+                                                : const Color(0xFFB91C1C)),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ],
@@ -250,7 +332,7 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
                 if (resort.isSnowingNow) ...[
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -287,12 +369,89 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 10),
                 ],
+                // Top snow depth card immediately visible upon opening the resort
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                  decoration: BoxDecoration(
+                    color: p.surface,
+                    borderRadius: BorderRadius.circular(15),
+                    border: Border.all(color: p.border),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'ESPESOR NIEVE',
+                              style: Theme.of(context).textTheme.labelSmall,
+                            ),
+                            const SizedBox(height: 3),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.baseline,
+                                textBaseline: TextBaseline.alphabetic,
+                                children: [
+                                  Text(
+                                    '${resort.snowDepthMax}',
+                                    style: monoStyle(context, size: 24, weight: FontWeight.w700),
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    'cm máx',
+                                    style: monoStyle(context, size: 11.5, color: p.textMuted),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: p.surface2,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(color: p.border),
+                            ),
+                            child: Text(
+                              resort.snowQuality,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: monoStyle(
+                                context,
+                                size: 10,
+                                weight: FontWeight.w600,
+                                color: p.textPrimary,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 5),
+                          Text(
+                            'Mín. ${resort.snowDepthMin} cm',
+                            style: monoStyle(context, size: 11, color: p.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
                 // Interactive 3-elevation (Base / Media / Cima) + hourly weather card
                 ElevationWeatherCard(
                   resort: resort,
                   onTapHaptic: widget.controller.triggerTapFeedback,
+                  onRetryHourly: () =>
+                      widget.controller.refreshResortDetail(resort.id, forceRefresh: true),
                 ),
                 const SizedBox(height: 10),
                 Row(
@@ -301,11 +460,16 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                       child: _statCard(
                         context,
                         label: 'KM ESQUIABLES',
-                        big: _formatKm(resort.kmOpen),
+                        big: resort.kmOpenAvailable
+                            ? '${resort.kmOpenEstimated ? '~' : ''}${_formatKm(resort.kmOpen)}'
+                            : '—',
                         denom: '/ ${_formatKm(resort.kmTotal)} km',
-                        progress: kmPct,
-                        footLeft: 'Abiertos',
-                        footRight: '${(kmPct * 100).round()}%',
+                        progress: resort.kmOpenAvailable ? kmPct : null,
+                        footLeft: resort.kmOpenAvailable
+                            ? (resort.kmOpenEstimated ? 'Est. por pistas' : 'Abiertos')
+                            : 'Sin datos',
+                        footRight:
+                            resort.kmOpenAvailable ? '${(kmPct * 100).round()}%' : '—',
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -316,9 +480,7 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                         big: '${resort.pistesOpen}',
                         denom: '/ ${resort.pistesTotal}',
                         progress: pistesPct,
-                        footLeft: resort.liftsTotal > 0
-                            ? 'Remontes ${resort.liftsOpen}/${resort.liftsTotal}'
-                            : 'Dominio nórdico',
+                        footLeft: 'Abiertas',
                         footRight: '${(pistesPct * 100).round()}%',
                       ),
                     ),
@@ -330,11 +492,13 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                     Expanded(
                       child: _statCard(
                         context,
-                        label: 'ESPESOR NIEVE',
-                        big: '${resort.snowDepthMax}',
-                        denom: 'cm máx',
-                        footLeft: 'Mín. ${resort.snowDepthMin} cm',
-                        footRight: resort.snowQuality,
+                        label: 'REMONTES ABIERTOS',
+                        big: resort.liftsTotal > 0 ? '${resort.liftsOpen}' : '—',
+                        denom: resort.liftsTotal > 0 ? '/ ${resort.liftsTotal}' : '',
+                        progress: resort.liftsTotal > 0 ? liftsPct : null,
+                        footLeft: resort.liftsTotal > 0 ? 'Abiertos' : 'Dominio nórdico',
+                        footRight:
+                            resort.liftsTotal > 0 ? '${(liftsPct * 100).round()}%' : '—',
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -344,8 +508,8 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                         label: 'PREVISIÓN 7 DÍAS',
                         big: '+${resort.forecastNext7dCm}',
                         denom: 'cm',
-                        footLeft: 'Próx. 48 h',
-                        footRight: '+${resort.forecastNext48hCm} cm',
+                        footLeft: 'Próx. 24 h',
+                        footRight: '+${resort.forecastNext24hCm} cm',
                       ),
                     ),
                   ],
@@ -402,7 +566,7 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                 _sectionHeader(
                   context,
                   'MAPA 3D · PISTAS Y SERVICIOS',
-                  'Satélite · Relieve',
+                  'Satélite · Pistas y remontes',
                 ),
                 SkiMap3D(
                   resort: resort,
@@ -467,7 +631,35 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 14),
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: p.bg,
+                          borderRadius: BorderRadius.circular(9),
+                          border: Border.all(color: p.border),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(Icons.schedule_rounded, size: 13, color: p.textMuted),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                _formatLastSnowfallInterval(ls),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: monoStyle(
+                                  context,
+                                  size: 11,
+                                  weight: FontWeight.w600,
+                                  color: p.textSecondary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
                       Container(
                         padding: const EdgeInsets.all(11),
                         decoration: BoxDecoration(
@@ -540,9 +732,11 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                           Expanded(
                             child: _gainTile(
                               context,
-                              delta: '+${_formatKm(ls.kmGained)} km',
+                              delta: resort.kmOpenAvailable ? '+${_formatKm(ls.kmGained)} km' : '—',
                               label: 'Más km esquiables',
-                              range: '${_formatKm(ls.kmBefore)} → ${_formatKm(ls.kmAfter)} km',
+                              range: resort.kmOpenAvailable
+                                  ? '${_formatKm(ls.kmBefore)} → ${_formatKm(ls.kmAfter)} km'
+                                  : 'Sin datos de km',
                             ),
                           ),
                         ],
@@ -613,7 +807,7 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                           children: [
                             Expanded(
                               child: Text(
-                                'Previsto 48 h: +${resort.forecastNext48hCm} cm',
+                                'Previsto 24 h: +${resort.forecastNext24hCm} cm',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(fontSize: 12, color: p.textSecondary),
@@ -668,6 +862,18 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
               ],
             ),
             ),
+          ),
+              if (resort.isSnowingNow)
+                Positioned.fill(
+                  child: SnowfallAmbient(
+                    active: true,
+                    flakeCount: 22,
+                    seed: resort.id.hashCode + 17,
+                    maxOpacity: p.isDark ? 0.22 : 0.26,
+                    maxRadius: 2.1,
+                  ),
+                ),
+            ],
           ),
         );
       },

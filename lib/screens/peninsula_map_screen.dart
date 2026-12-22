@@ -663,9 +663,9 @@ class _PeninsulaMapScreenState extends State<PeninsulaMapScreen> {
   }
 
   Widget _buildSelectedCard(Resort r, CotaPalette p) {
-    final kmStr = r.kmOpen == r.kmOpen.roundToDouble()
-        ? r.kmOpen.toInt().toString()
-        : r.kmOpen.toStringAsFixed(1);
+    final kmStr = !r.kmOpenAvailable
+        ? '—'
+        : '${r.kmOpenEstimated ? '~' : ''}${r.kmOpen == r.kmOpen.roundToDouble() ? r.kmOpen.toInt().toString() : r.kmOpen.toStringAsFixed(1)}';
     final kmTotStr = r.kmTotal == r.kmTotal.roundToDouble()
         ? r.kmTotal.toInt().toString()
         : r.kmTotal.toStringAsFixed(1);

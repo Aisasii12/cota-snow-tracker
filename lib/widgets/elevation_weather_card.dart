@@ -9,11 +9,13 @@ import '../theme/app_theme.dart';
 class ElevationWeatherCard extends StatefulWidget {
   final Resort resort;
   final VoidCallback? onTapHaptic;
+  final VoidCallback? onRetryHourly;
 
   const ElevationWeatherCard({
     super.key,
     required this.resort,
     this.onTapHaptic,
+    this.onRetryHourly,
   });
 
   @override
@@ -337,7 +339,10 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
                 child: Text(
                   band.hourly.isNotEmpty
                       ? 'Próx. ${band.hourly.length} h'
-                      : (band.isLive ? 'Sin datos horarios' : 'Sincronizando…'),
+                      : (widget.resort.elevationWeatherFailed &&
+                              !widget.resort.elevationWeatherLoading
+                          ? 'Sin datos'
+                          : (band.isLive ? 'Sin datos horarios' : 'Cargando…')),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.right,
@@ -364,11 +369,56 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
               const SizedBox(height: 10),
               _selectedHourSummary(context, selectedHour),
             ],
+          ] else if (widget.resort.elevationWeatherFailed &&
+              !widget.resort.elevationWeatherLoading) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'No se pudo cargar la previsión por horas.',
+                    style: TextStyle(fontSize: 11.5, color: p.textMuted),
+                  ),
+                ),
+                if (widget.onRetryHourly != null) ...[
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: p.textPrimary,
+                      side: BorderSide(color: p.borderStrong),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      minimumSize: const Size(0, 28),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                    onPressed: () {
+                      widget.onTapHaptic?.call();
+                      widget.onRetryHourly?.call();
+                    },
+                    child: const Text('Reintentar', style: TextStyle(fontSize: 11)),
+                  ),
+                ],
+              ],
+            ),
           ] else ...[
-            const SizedBox(height: 6),
-            Text(
-              'Actualizando previsión por horas…',
-              style: TextStyle(fontSize: 11, color: p.textMuted),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                SizedBox(
+                  width: 12,
+                  height: 12,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 1.8,
+                    color: p.textMuted,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Cargando previsión por horas…',
+                    style: TextStyle(fontSize: 11.5, color: p.textMuted),
+                  ),
+                ),
+              ],
             ),
           ],
         ],
