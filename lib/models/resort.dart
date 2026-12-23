@@ -122,7 +122,7 @@ class ElevationBandWeather {
   }
 
   bool get hasFogWarning =>
-      visibilityKm < 2.0 || weatherCode == 45 || weatherCode == 48;
+    visibilityKm < 2.5 || weatherCode == 45 || weatherCode == 48;
 
   String get uvRiskLabel {
     if (uvIndex >= 8.0) return 'Muy alto';
@@ -1234,6 +1234,7 @@ enum ResortSortKey {
   snowDepth,
   kmOpen,
   kmTotal,
+  forfaitPrice,
   name,
 }
 

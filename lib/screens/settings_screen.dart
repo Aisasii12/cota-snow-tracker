@@ -40,6 +40,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return '$h:$m:$s';
   }
 
+  String _formatBirthDate(DateTime d) {
+    final dd = d.day.toString().padLeft(2, '0');
+    final mm = d.month.toString().padLeft(2, '0');
+    return '$dd/$mm/${d.year}';
+  }
+
+  Future<void> _pickBirthDate() async {
+    final c = widget.controller;
+    final now = DateTime.now();
+    final initial = c.userBirthDate ?? DateTime(now.year - 25, 1, 1);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(1930, 1, 1),
+      lastDate: now,
+      helpText: 'Fecha de nacimiento',
+      cancelText: 'Cancelar',
+      confirmText: 'Guardar',
+    );
+    if (picked != null) {
+      await c.setUserBirthDate(picked);
+    }
+  }
+
   void _showSnack(String text) {
     final p = context.cota;
     ScaffoldMessenger.of(context)
@@ -141,6 +165,71 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       subtitle: 'Respuesta háptica real al recibir notificaciones e interactuar.',
                       value: c.vibrationEnabled,
                       onChanged: c.setVibrationEnabled,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 20),
+              _sectionTitle(context, 'FORFAIT Y TARIFAS'),
+              _card(
+                context,
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Fecha de nacimiento',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w500,
+                                    color: p.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  c.userBirthDate != null
+                                      ? '${_formatBirthDate(c.userBirthDate!)} · ${c.userAge} años (solo en este móvil)'
+                                      : 'Sin definir · Mostrando tarifa Adulto',
+                                  style: TextStyle(fontSize: 12, color: p.textMuted),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (c.userBirthDate != null)
+                            IconButton(
+                              tooltip: 'Quitar fecha',
+                              onPressed: () => c.setUserBirthDate(null),
+                              icon: Icon(Icons.close_rounded, size: 18, color: p.textMuted),
+                            ),
+                          OutlinedButton(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: p.textPrimary,
+                              side: BorderSide(color: p.borderStrong),
+                              padding: const EdgeInsets.symmetric(horizontal: 12),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                            onPressed: _pickBirthDate,
+                            child: Text(c.userBirthDate != null ? 'Cambiar' : 'Elegir'),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Divider(height: 1, color: p.border),
+                    _switchRow(
+                      context,
+                      title: 'Incluir seguro de pistas',
+                      subtitle:
+                          'Suma el seguro de asistencia de 1 día al precio del forfait cuando no viene incluido.',
+                      value: c.includeForfaitInsurance,
+                      onChanged: c.setIncludeForfaitInsurance,
                     ),
                   ],
                 ),

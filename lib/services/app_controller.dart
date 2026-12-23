@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_config.dart';
 import '../models/resort.dart';
+import 'forfait_service.dart';
 import 'infonieve_service.dart';
 import 'native_bridge.dart';
 import 'notification_service.dart';
@@ -18,6 +19,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   late final WeatherService weatherService = WeatherService(infonieveService: infonieveService);
   final NotificationService notificationService = NotificationService();
   final UpdateService updateService = UpdateService();
+  final ForfaitService forfaitService = ForfaitService();
 
   SharedPreferences? _prefs;
   Timer? _liveTimer;
@@ -39,6 +41,18 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   int livePollSeconds = 60;
   bool backgroundSyncEnabled = true;
   AppThemePreference themePreference = AppThemePreference.dark;
+
+  DateTime? userBirthDate;
+  bool includeForfaitInsurance = true;
+  DateTime? _lastRemoteForfaitsSyncAt;
+
+  int? get userAge => userBirthDate != null ? ForfaitService.calculateAge(userBirthDate!) : null;
+
+  ForfaitQuote? forfaitForResort(Resort resort) => forfaitService.quoteForResort(
+        resort.id,
+        birthDate: userBirthDate,
+        includeInsurance: includeForfaitInsurance,
+      );
 
   // In-app auto-updater state
   String currentVersion = AppConfig.fallbackVersion;
@@ -247,6 +261,22 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       } catch (_) {}
     }
     _applySavedSeasonAndStatuses();
+
+    final birthIso = p.getString('cota_user_birth_date');
+    if (birthIso != null && birthIso.isNotEmpty) {
+      userBirthDate = DateTime.tryParse(birthIso);
+    }
+    includeForfaitInsurance = p.getBool('cota_forfait_insurance') ?? true;
+
+    final cachedForfaitsRaw = p.getString('cota_cached_daily_forfaits');
+    if (cachedForfaitsRaw != null && cachedForfaitsRaw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(cachedForfaitsRaw);
+        if (decoded is Map<String, dynamic>) {
+          forfaitService.loadRemoteData(decoded);
+        }
+      } catch (_) {}
+    }
   }
 
   List<AlertRecord> _seedAlerts() {
@@ -280,6 +310,15 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     await p.setString('cota_github_repo', githubRepo);
     await p.setString('cota_github_token', githubToken);
     await p.setString('cota_theme_pref', themePreference.name);
+    if (userBirthDate != null) {
+      final b = userBirthDate!;
+      final iso =
+          '${b.year.toString().padLeft(4, '0')}-${b.month.toString().padLeft(2, '0')}-${b.day.toString().padLeft(2, '0')}';
+      await p.setString('cota_user_birth_date', iso);
+    } else {
+      await p.remove('cota_user_birth_date');
+    }
+    await p.setBool('cota_forfait_insurance', includeForfaitInsurance);
     await p.setString('cota_fav_sort_key', favSortKey.name);
     await p.setBool('cota_fav_sort_asc', favSortAsc);
     await p.setString('cota_all_sort_key', allSortKey.name);
@@ -437,12 +476,30 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _syncRemoteDailyForfaits() async {
+    final now = DateTime.now();
+    if (_lastRemoteForfaitsSyncAt != null && now.difference(_lastRemoteForfaitsSyncAt!) < const Duration(hours: 2)) {
+      return;
+    }
+    final slug = githubRepo.trim().isEmpty ? AppConfig.defaultGithubRepo : githubRepo.trim();
+    final decoded = await forfaitService.fetchRemoteDailyForfaits(
+      repoSlug: slug,
+      githubToken: githubToken,
+      appVersion: currentVersion,
+    );
+    if (decoded != null) {
+      _lastRemoteForfaitsSyncAt = now;
+      await _prefs?.setString('cota_cached_daily_forfaits', jsonEncode(decoded));
+    }
+  }
+
   Future<bool> syncNow({bool silent = false}) async {
     if (isSyncing) return isLiveConnected;
     isSyncing = true;
     if (!silent) notifyListeners();
 
     await _syncRemoteDailyHistory();
+    await _syncRemoteDailyForfaits();
     final res = await weatherService.refreshAll(
       resorts,
       allDailyLogs: _dailyHistoryLog,
@@ -949,6 +1006,20 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
+  Future<void> setUserBirthDate(DateTime? date) async {
+    userBirthDate = date == null ? null : DateTime(date.year, date.month, date.day);
+    triggerTapFeedback();
+    await _persist();
+    notifyListeners();
+  }
+
+  Future<void> setIncludeForfaitInsurance(bool value) async {
+    includeForfaitInsurance = value;
+    triggerTapFeedback();
+    await _persist();
+    notifyListeners();
+  }
+
   // ===================== In-App Auto-Updater =====================
 
   Future<void> setAutoCheckUpdates(bool value) async {
@@ -1073,7 +1144,9 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
         favSortAsc = !favSortAsc;
       } else {
         favSortKey = key;
-        favSortAsc = key == ResortSortKey.name || key == ResortSortKey.country;
+        favSortAsc = key == ResortSortKey.name ||
+            key == ResortSortKey.country ||
+            key == ResortSortKey.forfaitPrice;
       }
     } else {
       if (asc != null) {
@@ -1083,7 +1156,9 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
         allSortAsc = !allSortAsc;
       } else {
         allSortKey = key;
-        allSortAsc = key == ResortSortKey.name || key == ResortSortKey.country;
+        allSortAsc = key == ResortSortKey.name ||
+            key == ResortSortKey.country ||
+            key == ResortSortKey.forfaitPrice;
       }
     }
     await _persist();
@@ -1123,6 +1198,16 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
         case ResortSortKey.name:
         case ResortSortKey.country:
           cmp = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+          break;
+        case ResortSortKey.forfaitPrice:
+          final pa = forfaitForResort(a)?.priceNoCard;
+          final pb = forfaitForResort(b)?.priceNoCard;
+          if (pa == null && pb == null) {
+            return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+          }
+          if (pa == null) return 1;
+          if (pb == null) return -1;
+          cmp = pa.compareTo(pb);
           break;
       }
       if (cmp == 0) {

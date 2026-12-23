@@ -39,6 +39,7 @@ class _HomeScreenState extends State<HomeScreen> {
     (ResortSortKey.snowDepth, 'Espesor (cm)'),
     (ResortSortKey.kmOpen, 'Km abiertos'),
     (ResortSortKey.kmTotal, 'Km totales'),
+    (ResortSortKey.forfaitPrice, 'Forfait (€)'),
     (ResortSortKey.name, 'Nombre'),
   ];
 
@@ -46,6 +47,7 @@ class _HomeScreenState extends State<HomeScreen> {
     (ResortSortKey.snowDepth, 'Espesor (cm)'),
     (ResortSortKey.kmOpen, 'Km abiertos'),
     (ResortSortKey.kmTotal, 'Km totales'),
+    (ResortSortKey.forfaitPrice, 'Forfait (€)'),
     (ResortSortKey.name, 'Nombre'),
   ];
 
@@ -784,6 +786,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 padding: const EdgeInsets.only(bottom: 8),
                                 child: ResortCard(
                                   resort: r,
+                                  forfait: c.forfaitForResort(r),
                                   isFavorite: c.isFavorite(r.id),
                                   isSubscribed: c.isSubscribed(r.id),
                                   globalNotificationsEnabled: c.notificationsEnabled,
@@ -904,6 +907,7 @@ class _HomeScreenState extends State<HomeScreen> {
             padding: const EdgeInsets.only(bottom: 8),
             child: ResortCard(
               resort: r,
+              forfait: c.forfaitForResort(r),
               isFavorite: c.isFavorite(r.id),
               isSubscribed: c.isSubscribed(r.id),
               globalNotificationsEnabled: c.notificationsEnabled,

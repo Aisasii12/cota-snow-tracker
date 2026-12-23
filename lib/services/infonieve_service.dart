@@ -247,17 +247,20 @@ class InfonieveService {
         int? snowMax;
         String? snowQuality;
         final tdx6Text = _stripTags(tdx6);
-        final depthRange = RegExp(r'(\d+)\s*[/\-]\s*(\d+)\s*CM', caseSensitive: false).firstMatch(tdx6Text);
+        final depthRange = RegExp(
+          r'(\d+)(?:\s*cm)?\s*[/\-–]\s*(\d+)\s*cm',
+          caseSensitive: false,
+        ).firstMatch(tdx6Text);
         if (depthRange != null) {
           final a = int.parse(depthRange.group(1)!);
           final b = int.parse(depthRange.group(2)!);
           snowMin = math.min(a, b);
           snowMax = math.max(a, b);
         } else {
-          final depthSingle = RegExp(r'(\d+)\s*CM', caseSensitive: false).firstMatch(tdx6Text);
+          final depthSingle = RegExp(r'(\d+)\s*cm', caseSensitive: false).firstMatch(tdx6Text);
           if (depthSingle != null) {
             snowMax = int.parse(depthSingle.group(1)!);
-            snowMin = math.max(10, (snowMax * 0.55).round());
+            // Se deja snowMin en null para no pisar el mínimo oficial del parte detallado
           }
         }
         final qualMatch = RegExp(r'CM\s+([A-Za-záéíóúÁÉÍÓÚñÑ/\s]+)$', caseSensitive: false).firstMatch(tdx6Text);

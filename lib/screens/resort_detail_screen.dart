@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import '../models/resort.dart';
 import '../services/app_controller.dart';
+import '../services/forfait_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/elevation_weather_card.dart';
 import '../widgets/history_chart.dart';
@@ -11,6 +12,7 @@ import '../widgets/road_status_card.dart';
 import '../widgets/share_report_sheet.dart';
 import '../widgets/ski_map_3d.dart';
 import '../widgets/snowfall_ambient.dart';
+import 'settings_screen.dart';
 
 class ResortDetailScreen extends StatefulWidget {
   final AppController controller;
@@ -31,11 +33,16 @@ class ResortDetailScreen extends StatefulWidget {
 class _ResortDetailScreenState extends State<ResortDetailScreen> {
   final GlobalKey<InteractiveWebcamState> _webcamKey = GlobalKey<InteractiveWebcamState>();
   final GlobalKey _webcamSectionKey = GlobalKey();
+  final GlobalKey _weatherSectionKey = GlobalKey();
   final ScrollController _scrollCtrl = ScrollController();
+
+  bool _showAppBarTitle = false;
+  bool _showHistory30d = false;
 
   @override
   void initState() {
     super.initState();
+    _scrollCtrl.addListener(_onScroll);
     // Fetch live exact per-color pistes breakdown (Verdes/Azules/Rojas/Negras),
     // avalanche danger, and real 30-day Open-Meteo snow depth history for this resort.
     widget.controller.refreshResortDetail(widget.resortId);
@@ -43,8 +50,28 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
 
   @override
   void dispose() {
+    _scrollCtrl.removeListener(_onScroll);
     _scrollCtrl.dispose();
     super.dispose();
+  }
+
+  void _onScroll() {
+    final shouldShow = _scrollCtrl.hasClients && _scrollCtrl.offset > 56;
+    if (shouldShow != _showAppBarTitle) {
+      setState(() => _showAppBarTitle = shouldShow);
+    }
+  }
+
+  void _scrollToSection(GlobalKey key) {
+    final ctx = key.currentContext;
+    if (ctx != null) {
+      Scrollable.ensureVisible(
+        ctx,
+        alignment: 0.05,
+        duration: const Duration(milliseconds: 420),
+        curve: Curves.easeOutCubic,
+      );
+    }
   }
 
   void _openShareSheet(Resort resort) {
@@ -195,6 +222,27 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
             ? math.min(1.0 - beforeFrac, math.max(0.04, rawGainFrac))
             : 0.0;
 
+        final gainTiles = <Widget>[
+          if (ls.pistesGained > 0)
+            Expanded(
+              child: _gainTile(
+                context,
+                delta: '+${ls.pistesGained} pistas',
+                label: 'Nuevas pistas abiertas',
+                range: '${ls.pistesBefore} → ${ls.pistesAfter} pistas',
+              ),
+            ),
+          if (resort.kmOpenAvailable && ls.kmGained > 0)
+            Expanded(
+              child: _gainTile(
+                context,
+                delta: '+${_formatKm(ls.kmGained)} km',
+                label: 'Más km esquiables',
+                range: '${_formatKm(ls.kmBefore)} → ${_formatKm(ls.kmAfter)} km',
+              ),
+            ),
+        ];
+
         final maxDaySnow = resort.forecast.isEmpty
             ? 15
             : math.max(15, resort.forecast.map((e) => e.snowCm).reduce(math.max));
@@ -210,11 +258,15 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
         return Scaffold(
           appBar: AppBar(
             titleSpacing: 0,
-            title: Text(
-              resort.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: p.textPrimary),
+            title: AnimatedOpacity(
+              duration: const Duration(milliseconds: 160),
+              opacity: _showAppBarTitle ? 1.0 : 0.0,
+              child: Text(
+                resort.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: p.textPrimary),
+              ),
             ),
             actions: [
               _headerActionBtn(
@@ -258,692 +310,728 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                 child: SingleChildScrollView(
                   controller: _scrollCtrl,
                   physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 36),
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 36),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    ResortLogo(resort: resort, size: 58, borderRadius: 15),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
+                      // Cabecera principal de la estación
+                      Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 4,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              Text(
-                                '${resort.country.toUpperCase()} · ${resort.elevationMin}–${resort.elevationMax} m',
-                                style: monoStyle(
-                                  context,
-                                  size: 10,
-                                  color: p.textMuted,
-                                  letterSpacing: 0.6,
-                                ),
-                              ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: statusTone.withValues(alpha: p.isDark ? 0.16 : 0.12),
-                                  borderRadius: BorderRadius.circular(99),
-                                  border: Border.all(
-                                    color: statusTone.withValues(alpha: 0.55),
-                                  ),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
+                          ResortLogo(resort: resort, size: 58, borderRadius: 15),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
                                   children: [
-                                    Container(
-                                      width: 5.5,
-                                      height: 5.5,
-                                      decoration: BoxDecoration(
-                                        color: statusTone,
-                                        shape: BoxShape.circle,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 4),
                                     Text(
-                                      resort.statusBadgeLabel,
+                                      '${resort.country.toUpperCase()} · ${resort.elevationMin}–${resort.elevationMax} m',
                                       style: monoStyle(
                                         context,
-                                        size: 8.5,
-                                        weight: FontWeight.w700,
-                                        color: isOpen
-                                            ? (p.isDark
-                                                ? const Color(0xFF4ADE80)
-                                                : const Color(0xFF15803D))
-                                            : (p.isDark
-                                                ? const Color(0xFFF87171)
-                                                : const Color(0xFFB91C1C)),
+                                        size: 10,
+                                        color: p.textMuted,
+                                        letterSpacing: 0.6,
+                                      ),
+                                    ),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: statusTone.withValues(alpha: p.isDark ? 0.16 : 0.12),
+                                        borderRadius: BorderRadius.circular(99),
+                                        border: Border.all(
+                                          color: statusTone.withValues(alpha: 0.55),
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Container(
+                                            width: 5.5,
+                                            height: 5.5,
+                                            decoration: BoxDecoration(
+                                              color: statusTone,
+                                              shape: BoxShape.circle,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            resort.statusBadgeLabel,
+                                            style: monoStyle(
+                                              context,
+                                              size: 8.5,
+                                              weight: FontWeight.w700,
+                                              color: isOpen
+                                                  ? (p.isDark
+                                                      ? const Color(0xFF4ADE80)
+                                                      : const Color(0xFF15803D))
+                                                  : (p.isDark
+                                                      ? const Color(0xFFF87171)
+                                                      : const Color(0xFFB91C1C)),
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ),
                                   ],
                                 ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            resort.name,
-                            style: Theme.of(context).textTheme.headlineMedium,
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            resort.location,
-                            style: TextStyle(fontSize: 13, color: p.textSecondary),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                if (resort.isSnowingNow) ...[
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: p.accent,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(Icons.ac_unit_rounded, size: 15, color: p.accentInk),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            'Nevando ahora · ~${resort.currentSnowRateCmH.toStringAsFixed(1)} cm/h',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
-                              color: p.accentInk,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          'Cota ${resort.temp.snowline} m',
-                          style: monoStyle(
-                            context,
-                            size: 11,
-                            weight: FontWeight.w700,
-                            color: p.accentInk,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                ],
-                // Top snow depth card immediately visible upon opening the resort
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                  decoration: BoxDecoration(
-                    color: p.surface,
-                    borderRadius: BorderRadius.circular(15),
-                    border: Border.all(color: p.border),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'ESPESOR NIEVE',
-                              style: Theme.of(context).textTheme.labelSmall,
-                            ),
-                            const SizedBox(height: 3),
-                            FittedBox(
-                              fit: BoxFit.scaleDown,
-                              alignment: Alignment.centerLeft,
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.baseline,
-                                textBaseline: TextBaseline.alphabetic,
-                                children: [
-                                  Text(
-                                    '${resort.snowDepthMax}',
-                                    style: monoStyle(context, size: 24, weight: FontWeight.w700),
-                                  ),
-                                  const SizedBox(width: 5),
-                                  Text(
-                                    'cm máx',
-                                    style: monoStyle(context, size: 11.5, color: p.textMuted),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: 5),
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.ac_unit_rounded, size: 12, color: p.textMuted),
-                                const SizedBox(width: 4),
-                                Flexible(
-                                  child: Text(
-                                    'Cota de nieve ${resort.temp.snowline} m',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: monoStyle(
-                                      context,
-                                      size: 10.5,
-                                      color: p.textSecondary,
-                                    ),
-                                  ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  resort.name,
+                                  style: Theme.of(context).textTheme.headlineMedium,
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  resort.location,
+                                  style: TextStyle(fontSize: 13, color: p.textSecondary),
                                 ),
                               ],
                             ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: p.surface2,
-                              borderRadius: BorderRadius.circular(999),
-                              border: Border.all(color: p.border),
-                            ),
-                            child: Text(
-                              resort.snowQuality,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: monoStyle(
-                                context,
-                                size: 10,
-                                weight: FontWeight.w600,
-                                color: p.textPrimary,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 5),
-                          Text(
-                            'Mín. ${resort.snowDepthMin} cm',
-                            style: monoStyle(context, size: 11, color: p.textSecondary),
                           ),
                         ],
                       ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 10),
-                // Interactive 3-elevation (Base / Media / Cima) + hourly weather card
-                ElevationWeatherCard(
-                  resort: resort,
-                  onTapHaptic: widget.controller.triggerTapFeedback,
-                  onRetryHourly: () =>
-                      widget.controller.refreshResortDetail(resort.id, forceRefresh: true),
-                ),
-                const SizedBox(height: 10),
-                IntrinsicHeight(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(
-                        child: _statCard(
-                          context,
-                          label: 'KM ESQUIABLES',
-                          big: resort.kmOpenAvailable
-                              ? '${resort.kmOpenEstimated ? '~' : ''}${_formatKm(resort.kmOpen)}'
-                              : '—',
-                          denom: '/ ${_formatKm(resort.kmTotal)} km',
-                          progress: resort.kmOpenAvailable ? kmPct : null,
-                          footLeft: resort.kmOpenAvailable
-                              ? (resort.kmOpenEstimated ? 'Est. por pistas' : 'Abiertos')
-                              : 'Sin datos',
-                          footRight:
-                              resort.kmOpenAvailable ? '${(kmPct * 100).round()}%' : '—',
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _statCard(
-                          context,
-                          label: 'PISTAS ABIERTAS',
-                          big: '${resort.pistesOpen}',
-                          denom: '/ ${resort.pistesTotal}',
-                          progress: pistesPct,
-                          footLeft: 'Abiertas',
-                          footRight: '${(pistesPct * 100).round()}%',
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 10),
-                IntrinsicHeight(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(
-                        child: _statCard(
-                          context,
-                          label: 'REMONTES ABIERTOS',
-                          big: resort.liftsTotal > 0 ? '${resort.liftsOpen}' : '—',
-                          denom: resort.liftsTotal > 0 ? '/ ${resort.liftsTotal}' : '',
-                          progress: resort.liftsTotal > 0 ? liftsPct : null,
-                          footLeft: resort.liftsTotal > 0 ? 'Abiertos' : 'Dominio nórdico',
-                          footRight:
-                              resort.liftsTotal > 0 ? '${(liftsPct * 100).round()}%' : '—',
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _statCard(
-                          context,
-                          label: 'PREVISIÓN 7 DÍAS',
-                          big: '+${resort.forecastNext7dCm}',
-                          denom: 'cm',
-                          footLeft: 'Próx. 24 h',
-                          footRight: '+${resort.forecastNext24hCm} cm',
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: p.surface,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: p.border),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: _pisteTier(
-                          'Verdes',
-                          const Color(0xFF34D399),
-                          resort.pistesBreakdown.green,
-                        ),
-                      ),
-                      Expanded(
-                        child: _pisteTier(
-                          'Azules',
-                          const Color(0xFF60A5FA),
-                          resort.pistesBreakdown.blue,
-                        ),
-                      ),
-                      Expanded(
-                        child: _pisteTier(
-                          'Rojas',
-                          const Color(0xFFF87171),
-                          resort.pistesBreakdown.red,
-                        ),
-                      ),
-                      Expanded(
-                        child: _pisteTier(
-                          'Negras',
-                          const Color(0xFF09090B),
-                          resort.pistesBreakdown.black,
-                          outlinedOnDark: true,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 22),
-                _sectionHeader(
-                  context,
-                  'CARRETERAS Y ACCESOS',
-                  resort.roads.any((r) => r.isLiveOfficial)
-                      ? '${resort.roads.firstWhere((r) => r.isLiveOfficial).source.toUpperCase()} oficial'
-                      : 'Estimado meteo',
-                ),
-                RoadStatusCard(
-                  roads: resort.roads,
-                  lastSyncedAt: widget.controller.lastSyncedAt,
-                ),
-                const SizedBox(height: 22),
-                _sectionHeader(
-                  context,
-                  'MAPA 3D · PISTAS Y SERVICIOS',
-                  'Satélite · Pistas y remontes',
-                ),
-                SkiMap3D(
-                  resort: resort,
-                  onTapHaptic: widget.controller.triggerTapFeedback,
-                ),
-                const SizedBox(height: 22),
-                Container(
-                  key: _webcamSectionKey,
-                  child: _sectionHeader(context, 'WEBCAMS EN DIRECTO', 'Foto real · Archivo'),
-                ),
-                InteractiveWebcam(
-                  key: _webcamKey,
-                  resort: resort,
-                  infonieveService: widget.controller.infonieveService,
-                  onTapHaptic: widget.controller.triggerTapFeedback,
-                ),
-                const SizedBox(height: 22),
-                _sectionHeader(
-                  context,
-                  isOngoingStorm ? 'NEVADA EN CURSO' : 'ÚLTIMA NEVADA',
-                  isOngoingStorm
-                      ? 'Nevando ahora'
-                      : (!ls.isRealData && (resort.hasLiveWeather || resort.hasLiveSnowReport)
-                          ? 'Sin registros'
-                          : _formatLastSnowfallDate(ls.effectiveDaysAgo)),
-                ),
-                if (!ls.isRealData && (resort.hasLiveWeather || resort.hasLiveSnowReport))
-                  Container(
-                    padding: const EdgeInsets.all(15),
-                    decoration: BoxDecoration(
-                      color: p.surface,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: p.border),
-                    ),
-                    child: Text(
-                      'Sin nevadas significativas registradas recientemente.',
-                      style: TextStyle(fontSize: 12.5, color: p.textSecondary),
-                    ),
-                  )
-                else
-                  Container(
-                    padding: const EdgeInsets.all(15),
-                    decoration: BoxDecoration(
-                      color: p.surface,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: p.borderStrong),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '+${ls.newSnowCm} cm',
-                                    style: monoStyle(context, size: 30, weight: FontWeight.w700),
-                                  ),
-                                  Text(
-                                    'Nieve nueva acumulada',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(fontSize: 12, color: p.textSecondary),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                Text(
-                                  '${ls.durationHours} h de nevada',
-                                  style: monoStyle(context, size: 11, color: p.textSecondary),
-                                ),
-                                Text(
-                                  isOngoingStorm ? 'En curso' : _formatLastSnowfallDate(ls.effectiveDaysAgo),
-                                  style: monoStyle(context, size: 11, color: p.textMuted),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
+                      const SizedBox(height: 12),
+                      if (resort.isSnowingNow) ...[
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                           decoration: BoxDecoration(
-                            color: p.bg,
-                            borderRadius: BorderRadius.circular(9),
-                            border: Border.all(color: p.border),
+                            color: p.accent,
+                            borderRadius: BorderRadius.circular(12),
                           ),
                           child: Row(
                             children: [
-                              Icon(Icons.schedule_rounded, size: 13, color: p.textMuted),
-                              const SizedBox(width: 6),
+                              Icon(Icons.ac_unit_rounded, size: 15, color: p.accentInk),
+                              const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
-                                  _formatLastSnowfallInterval(resort, ls),
-                                  maxLines: 2,
+                                  'Nevando ahora · ~${resort.currentSnowRateCmH.toStringAsFixed(1)} cm/h',
+                                  maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: monoStyle(
-                                    context,
-                                    size: 11,
-                                    weight: FontWeight.w600,
-                                    color: p.textSecondary,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: p.accentInk,
                                   ),
                                 ),
                               ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Container(
-                          padding: const EdgeInsets.all(11),
-                          decoration: BoxDecoration(
-                            color: p.bg,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: p.border),
-                          ),
-                          child: Column(
-                            children: [
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      'Salto de espesor en pistas',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(fontSize: 11.5, color: p.textSecondary),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    '$shownDepthBefore → $shownDepthAfter cm',
-                                    style: monoStyle(context, size: 12, weight: FontWeight.w700),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(99),
-                                child: SizedBox(
-                                  height: 8,
-                                  child: LayoutBuilder(
-                                    builder: (context, c) => Stack(
-                                      children: [
-                                        Container(color: p.surface3),
-                                        Positioned(
-                                          left: 0,
-                                          top: 0,
-                                          bottom: 0,
-                                          width: c.maxWidth * beforeFrac,
-                                          child: Container(color: p.textMuted),
-                                        ),
-                                        Positioned(
-                                          left: c.maxWidth * beforeFrac,
-                                          top: 0,
-                                          bottom: 0,
-                                          width: c.maxWidth * gainFrac,
-                                          child: Container(color: p.accent),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
+                              const SizedBox(width: 8),
+                              Text(
+                                'Cota ${resort.temp.snowline} m',
+                                style: monoStyle(
+                                  context,
+                                  size: 11,
+                                  weight: FontWeight.w700,
+                                  color: p.accentInk,
                                 ),
                               ),
                             ],
                           ),
                         ),
                         const SizedBox(height: 10),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _gainTile(
-                                context,
-                                delta: ls.pistesGained > 0
-                                    ? '+${ls.pistesGained} pistas'
-                                    : 'Sin cambios',
-                                label: ls.pistesGained > 0
-                                    ? 'Nuevas pistas abiertas'
-                                    : 'Mismas pistas que antes',
-                                range: ls.pistesGained > 0
-                                    ? '${ls.pistesBefore} → ${ls.pistesAfter} pistas'
-                                    : (ls.pistesAfter > 0
-                                        ? '${ls.pistesAfter} pistas abiertas'
-                                        : 'Sin pistas abiertas'),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: _gainTile(
-                                context,
-                                delta: !resort.kmOpenAvailable
-                                    ? '—'
-                                    : (ls.kmGained > 0
-                                        ? '+${_formatKm(ls.kmGained)} km'
-                                        : 'Sin cambios'),
-                                label: !resort.kmOpenAvailable
-                                    ? 'Más km esquiables'
-                                    : (ls.kmGained > 0
-                                        ? 'Más km esquiables'
-                                        : 'Mismos km que antes'),
-                                range: !resort.kmOpenAvailable
-                                    ? 'Sin datos de km'
-                                    : (ls.kmGained > 0
-                                        ? '${_formatKm(ls.kmBefore)} → ${_formatKm(ls.kmAfter)} km'
-                                        : '${_formatKm(ls.kmAfter)} km abiertos'),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                ls.resultingQuality,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: monoStyle(context, size: 11, color: p.textSecondary),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            OutlinedButton.icon(
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: p.textPrimary,
-                                side: BorderSide(color: p.borderStrong),
-                                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                              ),
-                              onPressed: () {
-                                final d = DateTime.now().subtract(Duration(days: ls.effectiveDaysAgo));
-                                _webcamKey.currentState?.jumpToDateTime(d, 13);
-                                final ctx = _webcamSectionKey.currentContext;
-                                if (ctx != null) {
-                                  Scrollable.ensureVisible(
-                                    ctx,
-                                    alignment: 0.05,
-                                    duration: const Duration(milliseconds: 420),
-                                    curve: Curves.easeOutCubic,
-                                  );
-                                }
-                              },
-                              icon: const Icon(Icons.videocam_outlined, size: 15),
-                              label: const Text('Ver en webcam', style: TextStyle(fontSize: 12)),
-                            ),
-                          ],
-                        ),
                       ],
-                    ),
-                  ),
-                  const SizedBox(height: 22),
-                  _sectionHeader(context, 'EVOLUCIÓN (30 DÍAS)', 'Espesor · Km · Pistas'),
-                  HistoryChart(
-                    resort: resort,
-                    onTapHaptic: widget.controller.triggerTapFeedback,
-                  ),
-                  const SizedBox(height: 22),
-                  _sectionHeader(context, 'PREVISIÓN 7 DÍAS', 'Mín / Máx °C'),
-                  Container(
-                    decoration: BoxDecoration(
-                      color: p.surface,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: p.border),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: Column(
-                      children: [
+
+                      // 1. ESPESOR DE NIEVE + COTA DE NIEVE
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                        decoration: BoxDecoration(
+                          color: p.surface,
+                          borderRadius: BorderRadius.circular(15),
+                          border: Border.all(color: p.border),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'ESPESOR NIEVE',
+                                    style: Theme.of(context).textTheme.labelSmall,
+                                  ),
+                                  const SizedBox(height: 3),
+                                  FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerLeft,
+                                    child: Row(
+                                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                                      textBaseline: TextBaseline.alphabetic,
+                                      children: [
+                                        Text(
+                                          '${resort.snowDepthMax}',
+                                          style: monoStyle(context, size: 24, weight: FontWeight.w700),
+                                        ),
+                                        const SizedBox(width: 5),
+                                        Text(
+                                          'cm máx',
+                                          style: monoStyle(context, size: 11.5, color: p.textMuted),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(height: 5),
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(Icons.ac_unit_rounded, size: 12, color: p.textMuted),
+                                      const SizedBox(width: 4),
+                                      Flexible(
+                                        child: Text(
+                                          'Cota de nieve ${resort.temp.snowline} m',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: monoStyle(
+                                            context,
+                                            size: 10.5,
+                                            color: p.textSecondary,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: p.surface2,
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(color: p.border),
+                                  ),
+                                  child: Text(
+                                    resort.snowQuality,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: monoStyle(
+                                      context,
+                                      size: 10,
+                                      weight: FontWeight.w600,
+                                      color: p.textPrimary,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 5),
+                                Text(
+                                  'Mín. ${resort.snowDepthMin} cm',
+                                  style: monoStyle(context, size: 11, color: p.textSecondary),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+
+                      // 2. LOS 4 RECUADROS (KM · PISTAS · REMONTES · TIEMPO HOY)
+                      IntrinsicHeight(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(
+                              child: _statCard(
+                                context,
+                                label: 'KM ESQUIABLES',
+                                big: resort.kmOpenAvailable
+                                    ? '${resort.kmOpenEstimated ? '~' : ''}${_formatKm(resort.kmOpen)}'
+                                    : '—',
+                                denom: '/ ${_formatKm(resort.kmTotal)} km',
+                                progress: resort.kmOpenAvailable ? kmPct : null,
+                                footLeft: resort.kmOpenAvailable
+                                    ? (resort.kmOpenEstimated ? 'Est. por pistas' : 'Abiertos')
+                                    : 'Sin datos',
+                                footRight:
+                                    resort.kmOpenAvailable ? '${(kmPct * 100).round()}%' : '—',
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: _statCard(
+                                context,
+                                label: 'PISTAS ABIERTAS',
+                                big: '${resort.pistesOpen}',
+                                denom: '/ ${resort.pistesTotal}',
+                                progress: pistesPct,
+                                footLeft: 'Abiertas',
+                                footRight: '${(pistesPct * 100).round()}%',
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      IntrinsicHeight(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(
+                              child: _statCard(
+                                context,
+                                label: 'REMONTES ABIERTOS',
+                                big: resort.liftsTotal > 0 ? '${resort.liftsOpen}' : '—',
+                                denom: resort.liftsTotal > 0 ? '/ ${resort.liftsTotal}' : '',
+                                progress: resort.liftsTotal > 0 ? liftsPct : null,
+                                footLeft: resort.liftsTotal > 0 ? 'Abiertos' : 'Dominio nórdico',
+                                footRight:
+                                    resort.liftsTotal > 0 ? '${(liftsPct * 100).round()}%' : '—',
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: _statCard(
+                                context,
+                                label: 'TIEMPO HOY',
+                                big: '${resort.temp.current}°',
+                                denom: '· ${resort.temp.windKmh} km/h',
+                                footLeft: 'Sens. ${resort.temp.feelsLike}°',
+                                footRight: '${resort.temp.min}° / ${resort.temp.max}°',
+                                onTap: () {
+                                  widget.controller.triggerTapFeedback();
+                                  _scrollToSection(_weatherSectionKey);
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+
+                      // 3. COLORES DE PISTAS ABIERTAS
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: p.surface,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: p.border),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: _pisteTier(
+                                'Verdes',
+                                const Color(0xFF34D399),
+                                resort.pistesBreakdown.green,
+                              ),
+                            ),
+                            Expanded(
+                              child: _pisteTier(
+                                'Azules',
+                                const Color(0xFF60A5FA),
+                                resort.pistesBreakdown.blue,
+                              ),
+                            ),
+                            Expanded(
+                              child: _pisteTier(
+                                'Rojas',
+                                const Color(0xFFF87171),
+                                resort.pistesBreakdown.red,
+                              ),
+                            ),
+                            Expanded(
+                              child: _pisteTier(
+                                'Negras',
+                                const Color(0xFF09090B),
+                                resort.pistesBreakdown.black,
+                                outlinedOnDark: true,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                      // HUECO RESERVADO: Tarjeta de Forfait 1 día (edad + seguro + soporte)
+                      _buildForfaitSlot(context, resort),
+
+                      const SizedBox(height: 22),
+
+                      // 4. CARRETERAS Y ACCESOS
+                      _sectionHeader(
+                        context,
+                        'CARRETERAS Y ACCESOS',
+                        resort.roads.any((r) => r.isLiveOfficial)
+                            ? '${resort.roads.firstWhere((r) => r.isLiveOfficial).source.toUpperCase()} oficial'
+                            : 'Estimado meteo',
+                      ),
+                      RoadStatusCard(
+                        roads: resort.roads,
+                        lastSyncedAt: widget.controller.lastSyncedAt,
+                      ),
+                      const SizedBox(height: 22),
+
+                      // 5. MAPA 3D
+                      _sectionHeader(
+                        context,
+                        'MAPA 3D · PISTAS Y SERVICIOS',
+                        'Satélite · Pistas y remontes',
+                      ),
+                      SkiMap3D(
+                        resort: resort,
+                        onTapHaptic: widget.controller.triggerTapFeedback,
+                      ),
+                      const SizedBox(height: 22),
+
+                      // 6. WEBCAMS EN DIRECTO
+                      Container(
+                        key: _webcamSectionKey,
+                        child: _sectionHeader(context, 'WEBCAMS EN DIRECTO', 'Foto real · Archivo'),
+                      ),
+                      InteractiveWebcam(
+                        key: _webcamKey,
+                        resort: resort,
+                        infonieveService: widget.controller.infonieveService,
+                        onTapHaptic: widget.controller.triggerTapFeedback,
+                      ),
+                      const SizedBox(height: 22),
+
+                      // 7. PREVISIÓN 24 H (BASE · MEDIA · CIMA)
+                      Container(
+                        key: _weatherSectionKey,
+                        child: _sectionHeader(context, 'PREVISIÓN 24 H', 'Base · Media · Cima'),
+                      ),
+                      ElevationWeatherCard(
+                        resort: resort,
+                        onTapHaptic: widget.controller.triggerTapFeedback,
+                        onRetryHourly: () =>
+                            widget.controller.refreshResortDetail(resort.id, forceRefresh: true),
+                      ),
+                      const SizedBox(height: 22),
+
+                      // 8. PREVISIÓN 7 DÍAS
+                      _sectionHeader(context, 'PREVISIÓN 7 DÍAS', 'Mín / Máx °C'),
+                      Container(
+                        decoration: BoxDecoration(
+                          color: p.surface,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: p.border),
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: Column(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                              color: p.surface2,
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      'Previsto 24 h: +${resort.forecastNext24hCm} cm',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontSize: 12, color: p.textSecondary),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    '+${resort.forecastNext7dCm} cm (7d)',
+                                    style: monoStyle(context, size: 12, weight: FontWeight.w700),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            for (int i = 0; i < resort.forecast.length; i++) ...[
+                              if (i > 0) Divider(height: 1, color: p.border),
+                              _forecastRow(
+                                context,
+                                resort.forecast[i],
+                                maxDaySnow: maxDaySnow,
+                                weekMinT: weekMinT,
+                                weekSpan: weekSpan,
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 22),
+
+                      // 9. ÚLTIMA NEVADA / NEVADA EN CURSO
+                      _sectionHeader(
+                        context,
+                        isOngoingStorm ? 'NEVADA EN CURSO' : 'ÚLTIMA NEVADA',
+                        isOngoingStorm
+                            ? 'Nevando ahora'
+                            : (!ls.isRealData && (resort.hasLiveWeather || resort.hasLiveSnowReport)
+                                ? 'Sin registros'
+                                : _formatLastSnowfallDate(ls.effectiveDaysAgo)),
+                      ),
+                      if (!ls.isRealData && (resort.hasLiveWeather || resort.hasLiveSnowReport))
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                          color: p.surface2,
-                          child: Row(
+                          padding: const EdgeInsets.all(15),
+                          decoration: BoxDecoration(
+                            color: p.surface,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: p.border),
+                          ),
+                          child: Text(
+                            'Sin nevadas significativas registradas recientemente.',
+                            style: TextStyle(fontSize: 12.5, color: p.textSecondary),
+                          ),
+                        )
+                      else
+                        Container(
+                          padding: const EdgeInsets.all(15),
+                          decoration: BoxDecoration(
+                            color: p.surface,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: p.borderStrong),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Expanded(
-                                child: Text(
-                                  'Previsto 24 h: +${resort.forecastNext24hCm} cm',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 12, color: p.textSecondary),
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          '+${ls.newSnowCm} cm',
+                                          style: monoStyle(context, size: 30, weight: FontWeight.w700),
+                                        ),
+                                        Text(
+                                          'Nieve nueva acumulada',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(fontSize: 12, color: p.textSecondary),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Column(
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      Text(
+                                        '${ls.durationHours} h de nevada',
+                                        style: monoStyle(context, size: 11, color: p.textSecondary),
+                                      ),
+                                      Text(
+                                        isOngoingStorm
+                                            ? 'En curso'
+                                            : _formatLastSnowfallDate(ls.effectiveDaysAgo),
+                                        style: monoStyle(context, size: 11, color: p.textMuted),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                decoration: BoxDecoration(
+                                  color: p.bg,
+                                  borderRadius: BorderRadius.circular(9),
+                                  border: Border.all(color: p.border),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.schedule_rounded, size: 13, color: p.textMuted),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        _formatLastSnowfallInterval(resort, ls),
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: monoStyle(
+                                          context,
+                                          size: 11,
+                                          weight: FontWeight.w600,
+                                          color: p.textSecondary,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                              const SizedBox(width: 8),
-                              Text(
-                                '+${resort.forecastNext7dCm} cm (7d)',
-                                style: monoStyle(context, size: 12, weight: FontWeight.w700),
+                              const SizedBox(height: 12),
+                              Container(
+                                padding: const EdgeInsets.all(11),
+                                decoration: BoxDecoration(
+                                  color: p.bg,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: p.border),
+                                ),
+                                child: Column(
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            'Salto de espesor en pistas',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(fontSize: 11.5, color: p.textSecondary),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Text(
+                                          '$shownDepthBefore → $shownDepthAfter cm',
+                                          style: monoStyle(context, size: 12, weight: FontWeight.w700),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 8),
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(99),
+                                      child: SizedBox(
+                                        height: 8,
+                                        child: LayoutBuilder(
+                                          builder: (context, c) => Stack(
+                                            children: [
+                                              Container(color: p.surface3),
+                                              Positioned(
+                                                left: 0,
+                                                top: 0,
+                                                bottom: 0,
+                                                width: c.maxWidth * beforeFrac,
+                                                child: Container(color: p.textMuted),
+                                              ),
+                                              Positioned(
+                                                left: c.maxWidth * beforeFrac,
+                                                top: 0,
+                                                bottom: 0,
+                                                width: c.maxWidth * gainFrac,
+                                                child: Container(color: p.accent),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (gainTiles.isNotEmpty) ...[
+                                const SizedBox(height: 10),
+                                Row(
+                                  children: [
+                                    gainTiles.first,
+                                    if (gainTiles.length > 1) ...[
+                                      const SizedBox(width: 8),
+                                      gainTiles[1],
+                                    ],
+                                  ],
+                                ),
+                              ],
+                              const SizedBox(height: 12),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      ls.resultingQuality,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: monoStyle(context, size: 11, color: p.textSecondary),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: p.textPrimary,
+                                      side: BorderSide(color: p.borderStrong),
+                                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                    ),
+                                    onPressed: () {
+                                      final d = DateTime.now()
+                                          .subtract(Duration(days: ls.effectiveDaysAgo));
+                                      _webcamKey.currentState?.jumpToDateTime(d, 13);
+                                      _scrollToSection(_webcamSectionKey);
+                                    },
+                                    icon: const Icon(Icons.videocam_outlined, size: 15),
+                                    label: const Text('Ver en webcam', style: TextStyle(fontSize: 12)),
+                                  ),
+                                ],
                               ),
                             ],
                           ),
                         ),
-                        for (int i = 0; i < resort.forecast.length; i++) ...[
-                          if (i > 0) Divider(height: 1, color: p.border),
-                          _forecastRow(
-                            context,
-                            resort.forecast[i],
-                            maxDaySnow: maxDaySnow,
-                            weekMinT: weekMinT,
-                            weekSpan: weekSpan,
+                      const SizedBox(height: 18),
+
+                      // 10. EVOLUCIÓN (30 DÍAS) — PLEGABLE
+                      Material(
+                        color: p.surface,
+                        borderRadius: BorderRadius.circular(14),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: () {
+                            widget.controller.triggerTapFeedback();
+                            setState(() => _showHistory30d = !_showHistory30d);
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: p.border),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(Icons.show_chart_rounded, size: 17, color: p.textSecondary),
+                                const SizedBox(width: 9),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'EVOLUCIÓN (30 DÍAS)',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          letterSpacing: 0.9,
+                                          color: p.textPrimary,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 1),
+                                      Text(
+                                        'Espesor · Km · Pistas',
+                                        style: monoStyle(context, size: 10, color: p.textMuted),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Icon(
+                                  _showHistory30d
+                                      ? Icons.expand_less_rounded
+                                      : Icons.expand_more_rounded,
+                                  size: 20,
+                                  color: p.textSecondary,
+                                ),
+                              ],
+                            ),
                           ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: p.surface,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: p.border),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'FUENTES DE DATOS',
-                          style: monoStyle(context, size: 9.5, weight: FontWeight.w700, color: p.textMuted),
                         ),
-                        const SizedBox(height: 4),
-                        Text(
-                          resort.hasLiveSnowReport
-                              ? 'Parte oficial: Infonieve (${resort.reportDateLabel ?? 'hoy'}) · Desglose colores: ${resort.hasRealBreakdown ? 'Oficial' : 'Sincronizado'} · Meteo y gráfica 30d: Open-Meteo · Tráfico: ${hasOfficialTraffic ? 'DGT/SCT oficial' : 'Estimado meteo'}'
-                              : 'Meteo y nieve 30d: Open-Meteo (ECMWF/ICON) · Parte oficial sin cobertura para esta estación · Tráfico: ${hasOfficialTraffic ? 'DGT/SCT oficial' : 'Estimado meteo'}',
-                          style: TextStyle(fontSize: 11, color: p.textSecondary, height: 1.35),
+                      ),
+                      if (_showHistory30d) ...[
+                        const SizedBox(height: 10),
+                        HistoryChart(
+                          resort: resort,
+                          onTapHaptic: widget.controller.triggerTapFeedback,
                         ),
                       ],
-                    ),
+                      const SizedBox(height: 18),
+
+                      // 11. FUENTES DE DATOS (PIE DISCRETO)
+                      Divider(height: 1, color: p.border),
+                      const SizedBox(height: 10),
+                      Text(
+                        resort.hasLiveSnowReport
+                            ? 'Fuentes: Infonieve (${resort.reportDateLabel ?? 'hoy'}) · Colores: ${resort.hasRealBreakdown ? 'Oficial' : 'Sincronizado'} · Meteo y 30d: Open-Meteo · Tráfico: ${hasOfficialTraffic ? 'DGT/SCT oficial' : 'Estimado meteo'}'
+                            : 'Fuentes: Open-Meteo (ECMWF/ICON) · Sin parte oficial Infonieve · Tráfico: ${hasOfficialTraffic ? 'DGT/SCT oficial' : 'Estimado meteo'}',
+                        style: TextStyle(fontSize: 10.5, color: p.textMuted, height: 1.4),
+                      ),
+                    ],
                   ),
-              ],
-            ),
-            ),
-          ),
+                ),
+              ),
               if (resort.isSnowingNow)
                 Positioned.fill(
                   child: SnowfallAmbient(
@@ -958,6 +1046,126 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
           ),
         );
       },
+    );
+  }
+
+  /// Hueco reservado justo debajo del desglose de pistas (antes de Carreteras y accesos)
+  /// para mostrar la tarjeta de forfait 1 día según edad, seguro y soporte.
+  Widget _buildForfaitSlot(BuildContext context, Resort resort) {
+    final quote = widget.controller.forfaitForResort(resort);
+    if (quote == null) return const SizedBox.shrink();
+    final p = context.cota;
+
+    final ageSuffix = quote.userAge != null ? ' · ${quote.userAge} AÑOS' : '';
+    final insLabel = quote.insuranceIncludedInPass
+        ? 'Seguro incluido'
+        : (quote.insuranceRequested && quote.insurancePrice > 0
+            ? 'Con seguro (+${ForfaitService.formatEuroCompact(quote.insurancePrice)})'
+            : 'Sin seguro');
+    final sourceBadge = quote.isLiveDaily
+        ? 'Hoy'
+        : (quote.isDynamic
+            ? 'Dinámico · ${quote.isHighSeason ? 'T. Alta' : 'T. Baja'}'
+            : (quote.isHighSeason ? 'T. Alta' : 'T. Baja'));
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Material(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(15),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(15),
+          onTap: () {
+            widget.controller.triggerTapFeedback();
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => SettingsScreen(controller: widget.controller),
+              ),
+            );
+          },
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(15),
+              border: Border.all(color: p.border),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'FORFAIT 1 DÍA · ${quote.tierLabel.toUpperCase()}$ageSuffix',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelSmall,
+                      ),
+                      const SizedBox(height: 3),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.baseline,
+                          textBaseline: TextBaseline.alphabetic,
+                          children: [
+                            Text(
+                              ForfaitService.formatEuro(quote.priceNoCard),
+                              style: monoStyle(context, size: 22, weight: FontWeight.w700),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              quote.hasCardFee ? 'sin tarjeta · $insLabel' : insLabel,
+                              style: monoStyle(context, size: 10.5, color: p.textSecondary),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        quote.hasCardFee
+                            ? 'Con tarjeta nueva: ${ForfaitService.formatEuro(quote.priceWithCard)} (+${ForfaitService.formatEuroCompact(quote.cardFee)} soporte)'
+                            : 'No requiere compra de tarjeta física',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: monoStyle(context, size: 10, color: p.textMuted),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                      decoration: BoxDecoration(
+                        color: p.surface2,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: p.border),
+                      ),
+                      child: Text(
+                        sourceBadge,
+                        style: monoStyle(
+                          context,
+                          size: 9.5,
+                          weight: FontWeight.w600,
+                          color: p.textPrimary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      quote.userAge == null ? 'Definir edad ↗' : 'Ajustar ↗',
+                      style: monoStyle(context, size: 9.5, color: p.textMuted),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -1038,12 +1246,13 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
     double? progress,
     required String footLeft,
     required String footRight,
+    VoidCallback? onTap,
   }) {
     final p = context.cota;
-    return Container(
+    final content = Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: p.surface,
+        color: onTap == null ? p.surface : null,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: p.border),
       ),
@@ -1118,6 +1327,17 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
             ),
           ),
         ],
+      ),
+    );
+
+    if (onTap == null) return content;
+    return Material(
+      color: p.surface,
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: content,
       ),
     );
   }

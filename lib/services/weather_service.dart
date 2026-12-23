@@ -194,8 +194,18 @@ class WeatherService {
     }
 
     if (rep.snowDepthMax != null) {
-      resort.snowDepthMax = rep.snowDepthMax!;
-      resort.snowDepthMin = rep.snowDepthMin ?? math.max(5, (rep.snowDepthMax! * 0.55).round());
+      final newMax = rep.snowDepthMax!;
+      final keepExistingMin = rep.snowDepthMin == null &&
+          resort.snowDepthMax == newMax &&
+          resort.snowDepthMin > 0 &&
+          resort.snowDepthMin <= newMax;
+      resort.snowDepthMax = newMax;
+      if (rep.snowDepthMin != null) {
+        resort.snowDepthMin = rep.snowDepthMin!;
+      } else if (!keepExistingMin) {
+        resort.snowDepthMin =
+            newMax > 0 ? math.max(5, (newMax * 0.55).round()) : 0;
+      }
     } else if (rep.status == 'Cerrada') {
       resort.snowDepthMin = 0;
       resort.snowDepthMax = 0;
@@ -882,7 +892,7 @@ class WeatherService {
       final resp = await http.get(
         uri,
         headers: const {
-          'User-Agent': 'COTA-Snow-App/1.3.15 (https://github.com/Aisasii12/cota-snow-tracker)',
+          'User-Agent': 'COTA-Snow-App/1.4 (https://github.com/Aisasii12/cota-snow-tracker)',
         },
       ).timeout(const Duration(seconds: 12));
       if (resp.statusCode != 200) return const {};

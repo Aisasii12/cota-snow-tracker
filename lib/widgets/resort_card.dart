@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import '../models/resort.dart';
+import '../services/forfait_service.dart';
 import '../theme/app_theme.dart';
 import 'resort_logo.dart';
 import 'snowfall_ambient.dart';
@@ -13,10 +14,12 @@ class ResortCard extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback onFavoriteTap;
   final VoidCallback onNotificationTap;
+  final ForfaitQuote? forfait;
 
   const ResortCard({
     super.key,
     required this.resort,
+    this.forfait,
     required this.isFavorite,
     required this.isSubscribed,
     required this.globalNotificationsEnabled,
@@ -32,10 +35,10 @@ class ResortCard extends StatelessWidget {
   String _formatKmPair() {
     final tot = _formatKm(resort.kmTotal);
     if (!resort.kmOpenAvailable) {
-      return '—/$tot km';
+      return '—/$tot';
     }
     final open = _formatKm(resort.kmOpen);
-    return '${resort.kmOpenEstimated ? '~' : ''}$open/$tot km';
+    return '${resort.kmOpenEstimated ? '~' : ''}$open/$tot';
   }
 
   @override
@@ -202,6 +205,22 @@ class ResortCard extends StatelessWidget {
                             value: '${resort.pistesOpen}/${resort.pistesTotal}',
                           ),
                         ),
+                        _metricDivider(p),
+                        Expanded(
+                          child: _metricCell(
+                            context,
+                            label: 'FORFAIT',
+                            value: forfait != null
+                                ? ForfaitService.formatEuroCompact(forfait!.priceNoCard)
+                                : '—',
+                            sub: forfait != null
+                                ? (forfait!.hasCardFee
+                                    ? '${ForfaitService.formatEuroCompact(forfait!.priceWithCard)} tarj.'
+                                    : 'Sin tarjeta')
+                                : null,
+                            highlight: activeSort == ResortSortKey.forfaitPrice,
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -286,7 +305,7 @@ class ResortCard extends StatelessWidget {
   Widget _metricDivider(CotaPalette p) {
     return Container(
       width: 1,
-      height: 22,
+      height: 28,
       margin: const EdgeInsets.symmetric(horizontal: 6),
       color: p.border,
     );
@@ -296,6 +315,7 @@ class ResortCard extends StatelessWidget {
     BuildContext context, {
     required String label,
     required String value,
+    String? sub,
     bool highlight = false,
   }) {
     final p = context.cota;
@@ -330,6 +350,18 @@ class ResortCard extends StatelessWidget {
             ),
           ),
         ),
+        if (sub != null) ...[
+          const SizedBox(height: 1),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              sub,
+              maxLines: 1,
+              style: monoStyle(context, size: 8.5, color: p.textMuted),
+            ),
+          ),
+        ],
       ],
     );
   }
