@@ -1395,13 +1395,23 @@ class WeatherService {
             }
           }
 
+          final liveMid = resort.elevationWeather['mid'];
+          final exactSnowline = (liveMid != null &&
+                  liveMid.isLive &&
+                  liveMid.freezingLevelM != null &&
+                  resort.elevationWeatherFetchedAt != null &&
+                  DateTime.now().difference(resort.elevationWeatherFetchedAt!) <
+                      const Duration(hours: 3))
+              ? liveMid.snowlineM
+              : null;
+
           resort.temp = TempInfo(
             current: tempNow,
             min: todayMin < tempNow ? todayMin : tempNow,
             max: todayMax > tempNow ? todayMax : tempNow,
             feelsLike: feelsLike,
             windKmh: windKmh,
-            snowline: _estimateSnowline(tempNow, resort.elevationMid),
+            snowline: exactSnowline ?? _estimateSnowline(tempNow, resort.elevationMid),
           );
 
           if (curSnowCm > 0.05) {

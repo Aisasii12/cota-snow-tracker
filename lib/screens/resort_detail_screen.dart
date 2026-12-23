@@ -12,7 +12,6 @@ import '../widgets/road_status_card.dart';
 import '../widgets/share_report_sheet.dart';
 import '../widgets/ski_map_3d.dart';
 import '../widgets/snowfall_ambient.dart';
-import 'settings_screen.dart';
 
 class ResortDetailScreen extends StatefulWidget {
   final AppController controller;
@@ -34,6 +33,8 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
   final GlobalKey<InteractiveWebcamState> _webcamKey = GlobalKey<InteractiveWebcamState>();
   final GlobalKey _webcamSectionKey = GlobalKey();
   final GlobalKey _weatherSectionKey = GlobalKey();
+  final GlobalKey<SkiMap3DState> _mapKey = GlobalKey<SkiMap3DState>();
+  final GlobalKey _mapSectionKey = GlobalKey();
   final ScrollController _scrollCtrl = ScrollController();
 
   bool _showAppBarTitle = false;
@@ -72,6 +73,12 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
         curve: Curves.easeOutCubic,
       );
     }
+  }
+
+  void _openMapFilteredOpen() {
+    widget.controller.triggerTapFeedback();
+    _mapKey.currentState?.filterOpenPistesAndLifts();
+    _scrollToSection(_mapSectionKey);
   }
 
   void _openShareSheet(Resort resort) {
@@ -210,6 +217,7 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
             ? (resort.liftsOpen / resort.liftsTotal).clamp(0.0, 1.0)
             : 0.0;
 
+        final forfaitQuote = widget.controller.forfaitForResort(resort);
         final ls = resort.lastSnowfall;
         final isOngoingStorm = _isSnowfallOngoing(resort, ls);
         final shownDepthAfter = math.max(ls.depthAfterCm, ls.newSnowCm);
@@ -304,8 +312,8 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                 color: p.accent,
                 backgroundColor: p.surface,
                 onRefresh: () async {
-                  await widget.controller.syncNow();
                   await widget.controller.refreshResortDetail(resort.id, forceRefresh: true);
+                  await widget.controller.syncNow();
                 },
                 child: SingleChildScrollView(
                   controller: _scrollCtrl,
@@ -529,6 +537,126 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                         ),
                       ),
                       const SizedBox(height: 10),
+                      // 1B. TIEMPO HOY (TEMPERATURA Y VIENTO) -> SALTA A PREVISIÓN 24 H
+                      Material(
+                        color: p.surface,
+                        borderRadius: BorderRadius.circular(15),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(15),
+                          onTap: () {
+                            widget.controller.triggerTapFeedback();
+                            _scrollToSection(_weatherSectionKey);
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(15),
+                              border: Border.all(color: p.border),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'TIEMPO HOY',
+                                        style: Theme.of(context).textTheme.labelSmall,
+                                      ),
+                                      const SizedBox(height: 3),
+                                      FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        alignment: Alignment.centerLeft,
+                                        child: Row(
+                                          crossAxisAlignment: CrossAxisAlignment.baseline,
+                                          textBaseline: TextBaseline.alphabetic,
+                                          children: [
+                                            Text(
+                                              '${resort.temp.current}°',
+                                              style: monoStyle(
+                                                context,
+                                                size: 24,
+                                                weight: FontWeight.w700,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 6),
+                                            Text(
+                                              'Sens. ${resort.temp.feelsLike}°',
+                                              style: monoStyle(
+                                                context,
+                                                size: 11.5,
+                                                color: p.textMuted,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(height: 5),
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(Icons.air_rounded, size: 12, color: p.textMuted),
+                                          const SizedBox(width: 4),
+                                          Flexible(
+                                            child: Text(
+                                              'Viento ${resort.temp.windKmh} km/h',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: monoStyle(
+                                                context,
+                                                size: 10.5,
+                                                color: p.textSecondary,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Column(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: p.surface2,
+                                        borderRadius: BorderRadius.circular(999),
+                                        border: Border.all(color: p.border),
+                                      ),
+                                      child: Text(
+                                        '${resort.temp.min}° / ${resort.temp.max}°',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: monoStyle(
+                                          context,
+                                          size: 10,
+                                          weight: FontWeight.w600,
+                                          color: p.textPrimary,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 5),
+                                    Text(
+                                      'Previsión 24 h ↓',
+                                      style: monoStyle(
+                                        context,
+                                        size: 10.5,
+                                        color: p.textMuted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
 
                       // 2. LOS 4 RECUADROS (KM · PISTAS · REMONTES · TIEMPO HOY)
                       IntrinsicHeight(
@@ -539,6 +667,7 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                               child: _statCard(
                                 context,
                                 label: 'KM ESQUIABLES',
+                                onTap: _openMapFilteredOpen,
                                 big: resort.kmOpenAvailable
                                     ? '${resort.kmOpenEstimated ? '~' : ''}${_formatKm(resort.kmOpen)}'
                                     : '—',
@@ -556,6 +685,7 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                               child: _statCard(
                                 context,
                                 label: 'PISTAS ABIERTAS',
+                                onTap: _openMapFilteredOpen,
                                 big: '${resort.pistesOpen}',
                                 denom: '/ ${resort.pistesTotal}',
                                 progress: pistesPct,
@@ -575,6 +705,7 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                               child: _statCard(
                                 context,
                                 label: 'REMONTES ABIERTOS',
+                                onTap: _openMapFilteredOpen,
                                 big: resort.liftsTotal > 0 ? '${resort.liftsOpen}' : '—',
                                 denom: resort.liftsTotal > 0 ? '/ ${resort.liftsTotal}' : '',
                                 progress: resort.liftsTotal > 0 ? liftsPct : null,
@@ -587,15 +718,28 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                             Expanded(
                               child: _statCard(
                                 context,
-                                label: 'TIEMPO HOY',
-                                big: '${resort.temp.current}°',
-                                denom: '· ${resort.temp.windKmh} km/h',
-                                footLeft: 'Sens. ${resort.temp.feelsLike}°',
-                                footRight: '${resort.temp.min}° / ${resort.temp.max}°',
-                                onTap: () {
-                                  widget.controller.triggerTapFeedback();
-                                  _scrollToSection(_weatherSectionKey);
-                                },
+                                label: forfaitQuote != null
+                                    ? 'FORFAIT · ${forfaitQuote.tierLabel.toUpperCase()}'
+                                    : 'FORFAIT 1 DÍA',
+                                big: forfaitQuote != null
+                                    ? ForfaitService.formatEuroCompact(forfaitQuote.priceNoCard)
+                                    : '—',
+                                denom: forfaitQuote != null
+                                    ? (forfaitQuote.hasCardFee ? 'sin tarj.' : '1 día')
+                                    : '',
+                                footLeft: forfaitQuote != null
+                                    ? (forfaitQuote.hasCardFee
+                                        ? 'Tarj. ${ForfaitService.formatEuroCompact(forfaitQuote.priceWithCard)}'
+                                        : 'Sin tarjeta')
+                                    : 'Sin tarifa',
+                                footRight: forfaitQuote != null
+                                    ? (forfaitQuote.insuranceIncludedInPass
+                                        ? 'Seg. incl.'
+                                        : (forfaitQuote.insuranceRequested &&
+                                                forfaitQuote.insurancePrice > 0
+                                            ? 'Con seg.'
+                                            : 'Sin seg.'))
+                                    : '—',
                               ),
                             ),
                           ],
@@ -646,9 +790,6 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                         ),
                       ),
 
-                      // HUECO RESERVADO: Tarjeta de Forfait 1 día (edad + seguro + soporte)
-                      _buildForfaitSlot(context, resort),
-
                       const SizedBox(height: 22),
 
                       // 4. CARRETERAS Y ACCESOS
@@ -666,12 +807,16 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                       const SizedBox(height: 22),
 
                       // 5. MAPA 3D
-                      _sectionHeader(
-                        context,
-                        'MAPA 3D · PISTAS Y SERVICIOS',
-                        'Satélite · Pistas y remontes',
+                      Container(
+                        key: _mapSectionKey,
+                        child: _sectionHeader(
+                          context,
+                          'MAPA 3D · PISTAS Y SERVICIOS',
+                          'Satélite · Pistas y remontes',
+                        ),
                       ),
                       SkiMap3D(
+                        key: _mapKey,
                         resort: resort,
                         onTapHaptic: widget.controller.triggerTapFeedback,
                       ),
@@ -1046,126 +1191,6 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
           ),
         );
       },
-    );
-  }
-
-  /// Hueco reservado justo debajo del desglose de pistas (antes de Carreteras y accesos)
-  /// para mostrar la tarjeta de forfait 1 día según edad, seguro y soporte.
-  Widget _buildForfaitSlot(BuildContext context, Resort resort) {
-    final quote = widget.controller.forfaitForResort(resort);
-    if (quote == null) return const SizedBox.shrink();
-    final p = context.cota;
-
-    final ageSuffix = quote.userAge != null ? ' · ${quote.userAge} AÑOS' : '';
-    final insLabel = quote.insuranceIncludedInPass
-        ? 'Seguro incluido'
-        : (quote.insuranceRequested && quote.insurancePrice > 0
-            ? 'Con seguro (+${ForfaitService.formatEuroCompact(quote.insurancePrice)})'
-            : 'Sin seguro');
-    final sourceBadge = quote.isLiveDaily
-        ? 'Hoy'
-        : (quote.isDynamic
-            ? 'Dinámico · ${quote.isHighSeason ? 'T. Alta' : 'T. Baja'}'
-            : (quote.isHighSeason ? 'T. Alta' : 'T. Baja'));
-
-    return Padding(
-      padding: const EdgeInsets.only(top: 10),
-      child: Material(
-        color: p.surface,
-        borderRadius: BorderRadius.circular(15),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(15),
-          onTap: () {
-            widget.controller.triggerTapFeedback();
-            Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => SettingsScreen(controller: widget.controller),
-              ),
-            );
-          },
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(15),
-              border: Border.all(color: p.border),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'FORFAIT 1 DÍA · ${quote.tierLabel.toUpperCase()}$ageSuffix',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.labelSmall,
-                      ),
-                      const SizedBox(height: 3),
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerLeft,
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.baseline,
-                          textBaseline: TextBaseline.alphabetic,
-                          children: [
-                            Text(
-                              ForfaitService.formatEuro(quote.priceNoCard),
-                              style: monoStyle(context, size: 22, weight: FontWeight.w700),
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              quote.hasCardFee ? 'sin tarjeta · $insLabel' : insLabel,
-                              style: monoStyle(context, size: 10.5, color: p.textSecondary),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        quote.hasCardFee
-                            ? 'Con tarjeta nueva: ${ForfaitService.formatEuro(quote.priceWithCard)} (+${ForfaitService.formatEuroCompact(quote.cardFee)} soporte)'
-                            : 'No requiere compra de tarjeta física',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: monoStyle(context, size: 10, color: p.textMuted),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-                      decoration: BoxDecoration(
-                        color: p.surface2,
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(color: p.border),
-                      ),
-                      child: Text(
-                        sourceBadge,
-                        style: monoStyle(
-                          context,
-                          size: 9.5,
-                          weight: FontWeight.w600,
-                          color: p.textPrimary,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      quote.userAge == null ? 'Definir edad ↗' : 'Ajustar ↗',
-                      style: monoStyle(context, size: 9.5, color: p.textMuted),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
     );
   }
 

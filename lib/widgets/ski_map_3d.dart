@@ -24,10 +24,10 @@ class SkiMap3D extends StatefulWidget {
   });
 
   @override
-  State<SkiMap3D> createState() => _SkiMap3DState();
+  State<SkiMap3D> createState() => SkiMap3DState();
 }
 
-class _SkiMap3DState extends State<SkiMap3D> {
+class SkiMap3DState extends State<SkiMap3D> {
   WebViewController? _webCtrl;
   bool _webReady = false;
   OsmResortMapData? _osmData;
@@ -93,6 +93,23 @@ class _SkiMap3DState extends State<SkiMap3D> {
         oldWidget.resort.hasRealBreakdown != widget.resort.hasRealBreakdown) {
       _loadOsmForResort();
     }
+  }
+
+  /// Activa y filtra tanto las pistas como los remontes en "Abiertos".
+  void filterOpenPistesAndLifts() {
+    setState(() {
+      _showPistes = true;
+      _openFilter = 'open';
+      _showLifts = true;
+      _liftFilter = 'open';
+      if (_selectedPiste != null && !_selectedPiste!.open) {
+        _selectedPiste = null;
+      }
+      if (_selectedLift != null && !_selectedLift!.open) {
+        _selectedLift = null;
+      }
+    });
+    _pushFiltersToWebView();
   }
 
   Future<void> _initMapData() async {

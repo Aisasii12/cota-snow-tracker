@@ -6,6 +6,7 @@ import '../services/app_controller.dart';
 import '../services/update_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/resort_logo.dart';
+import '../widgets/birth_date_picker.dart';
 
 class SettingsScreen extends StatefulWidget {
   final AppController controller;
@@ -48,16 +49,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _pickBirthDate() async {
     final c = widget.controller;
-    final now = DateTime.now();
-    final initial = c.userBirthDate ?? DateTime(now.year - 25, 1, 1);
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: initial,
-      firstDate: DateTime(1930, 1, 1),
-      lastDate: now,
-      helpText: 'Fecha de nacimiento',
-      cancelText: 'Cancelar',
-      confirmText: 'Guardar',
+    final picked = await showCotaBirthDatePicker(
+      context,
+      initialDate: c.userBirthDate,
     );
     if (picked != null) {
       await c.setUserBirthDate(picked);

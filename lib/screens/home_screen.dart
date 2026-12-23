@@ -7,6 +7,7 @@ import '../services/app_controller.dart';
 import '../services/native_bridge.dart';
 import '../services/update_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/birth_date_picker.dart';
 import '../widgets/resort_card.dart';
 import '../widgets/resort_logo.dart';
 import 'alerts_sheet.dart';
@@ -26,6 +27,19 @@ class _HomeScreenState extends State<HomeScreen> {
   int _tabIndex = 0;
   final TextEditingController _searchCtrl = TextEditingController();
   String _query = '';
+  bool _birthDateNoticeDismissed = false;
+
+  Future<void> _pickBirthDateFromNotice() async {
+    widget.controller.triggerTapFeedback();
+    final picked = await showCotaBirthDatePicker(
+      context,
+      initialDate: widget.controller.userBirthDate,
+    );
+    if (picked != null) {
+      await widget.controller.setUserBirthDate(picked);
+    }
+  }
+
 
   StreamSubscription<AlertRecord>? _inAppAlertSub;
   StreamSubscription<String>? _openResortSub;
@@ -627,6 +641,71 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ),
                     ],
+                    if (c.userBirthDate == null && !_birthDateNoticeDismissed) ...[
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      margin: const EdgeInsets.only(bottom: 12),
+                      decoration: BoxDecoration(
+                        color: p.surface,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: p.borderStrong),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.cake_outlined, size: 18, color: p.textPrimary),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Configura tu fecha de nacimiento',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: p.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 1),
+                                Text(
+                                  'Para calcular el precio real de tu forfait',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 11, color: p.textSecondary),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          GestureDetector(
+                            onTap: _pickBirthDateFromNotice,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: p.accent,
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                              child: Text(
+                                'Elegir',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: p.accentInk,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          GestureDetector(
+                            onTap: () => setState(() => _birthDateNoticeDismissed = true),
+                            child: Icon(Icons.close_rounded, size: 16, color: p.textMuted),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.baseline,
                       textBaseline: TextBaseline.alphabetic,
