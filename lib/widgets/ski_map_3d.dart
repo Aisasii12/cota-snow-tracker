@@ -999,7 +999,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
               ),
             ),
           ],
-          if (_showLifts && _liftFilter != 'all' && filteredLifts.isNotEmpty) ...[
+          if (_showLifts && filteredLifts.isNotEmpty) ...[
             const SizedBox(height: 7),
             SizedBox(
               height: 32,

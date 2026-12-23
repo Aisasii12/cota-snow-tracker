@@ -62,6 +62,26 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
     return (estMin, estMax);
   }
 
+  double _snow24hForBand(ElevationBandWeather band) {
+    if (band.hourly.isNotEmpty) {
+      double sum = 0.0;
+      final limit = math.min(24, band.hourly.length);
+      for (int i = 0; i < limit; i++) {
+        sum += band.hourly[i].snowfallCm;
+      }
+      return double.parse(sum.toStringAsFixed(1));
+    }
+    return widget.resort.forecastNext24hCm.toDouble();
+  }
+
+  String _formatSnow24h(double cm) {
+    if (cm <= 0.05) return '0 cm';
+    if (cm < 10 && cm != cm.roundToDouble()) {
+      return '+${cm.toStringAsFixed(1)} cm';
+    }
+    return '+${cm.round()} cm';
+  }
+
   IconData _wmoIcon(int code, double snowCm, double visKm) {
     if (snowCm >= 0.4 || code == 71 || code == 73 || code == 75 || code == 77 || code == 85 || code == 86) {
       return snowCm >= 1.5 || code == 75 || code == 86
@@ -129,6 +149,7 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
     final p = context.cota;
     final band = widget.resort.elevationBandOrEstimate(_selectedBand);
     final (dayMin, dayMax) = _minMaxForBand(band);
+    final snow24h = _snow24hForBand(band);
     final hasHighWind = band.windRiskLevel == 'high';
     final hasModWind = band.windRiskLevel == 'moderate';
     final hasFog = band.hasFogWarning;
@@ -306,10 +327,10 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
               Expanded(
                 child: _metricTile(
                   context,
-                  icon: Icons.height_rounded,
-                  label: 'COTA DE NIEVE',
-                  value: '${band.snowlineM} m',
-                  emphasize: false,
+                  icon: Icons.ac_unit_rounded,
+                  label: 'NEVADA 24 H',
+                  value: _formatSnow24h(snow24h),
+                  emphasize: snow24h >= 2.0,
                 ),
               ),
             ],
@@ -574,7 +595,6 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
     final p = context.cota;
     final isSelected = _selectedHourIdx == idx;
     final isNow = idx == 0;
-    final hasSnow = pt.snowfallCm >= 0.1;
     final highGust = pt.windGustsKmh >= 65;
     final modGust = pt.windGustsKmh >= 45;
 
@@ -633,16 +653,14 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
             FittedBox(
               fit: BoxFit.scaleDown,
               child: Text(
-                hasSnow
-                    ? '+${pt.snowfallCm >= 1 ? pt.snowfallCm.toStringAsFixed(0) : pt.snowfallCm.toStringAsFixed(1)}cm'
-                    : '${pt.windGustsKmh}km/h',
+                '${pt.windGustsKmh}km/h',
                 style: monoStyle(
                   context,
                   size: 8.5,
-                  weight: (hasSnow || highGust || modGust) ? FontWeight.w700 : FontWeight.w500,
+                  weight: (highGust || modGust) ? FontWeight.w700 : FontWeight.w500,
                   color: isSelected
                       ? p.accentInk
-                      : (hasSnow || highGust ? p.textPrimary : p.textMuted),
+                      : (highGust ? p.textPrimary : p.textMuted),
                 ),
               ),
             ),
@@ -739,18 +757,12 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: hasSnow
-                    ? _hourDetailItem(
-                        context,
-                        label: 'Nieve prevista',
-                        value: '+${pt.snowfallCm.toStringAsFixed(1)} cm',
-                        sub: 'Índice UV ${pt.uvIndex.round()}',
-                      )
-                    : _hourDetailItem(
-                        context,
-                        label: 'Índice UV',
-                        value: '${pt.uvIndex.round()}',
-                      ),
+                child: _hourDetailItem(
+                  context,
+                  label: 'Nieve prevista',
+                  value: hasSnow ? '+${pt.snowfallCm.toStringAsFixed(1)} cm' : '0 cm',
+                  sub: 'Índice UV ${pt.uvIndex.round()}',
+                ),
               ),
             ],
           ),

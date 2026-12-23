@@ -68,169 +68,142 @@ class ResortCard extends StatelessWidget {
                 ),
               ),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+              padding: const EdgeInsets.fromLTRB(12, 11, 12, 10),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(color: p.border),
               ),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  ResortLogo(resort: resort, size: 46, borderRadius: 12),
-                  const SizedBox(width: 11),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                  // Fila 1: Logo + Nombre/Ubicación + Acciones
+                  Row(
+                    children: [
+                      ResortLogo(resort: resort, size: 42, borderRadius: 11),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              resort.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: -0.2,
+                                color: p.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              resort.location,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12, color: p.textSecondary),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _ActionIconButton(
+                            active: isSubscribed,
+                            dimmedActive: isSubscribed && !globalNotificationsEnabled,
+                            tooltip: isSubscribed
+                                ? 'Desactivar notificaciones'
+                                : 'Activar notificaciones',
+                            icon: isSubscribed
+                                ? Icons.notifications_active_rounded
+                                : Icons.notifications_off_outlined,
+                            onTap: onNotificationTap,
+                          ),
+                          const SizedBox(width: 6),
+                          _ActionIconButton(
+                            active: isFavorite,
+                            tooltip: isFavorite ? 'Quitar de favoritos' : 'Añadir a favoritos',
+                            icon: isFavorite ? Icons.star_rounded : Icons.star_outline_rounded,
+                            onTap: onFavoriteTap,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  // Fila 2: Estado + avisos en una sola línea de altura fija
+                  Row(
+                    children: [
+                      Flexible(
+                        child: _statusBadge(context, statusTone, isOpen),
+                      ),
+                      if (resort.isSnowingNow) ...[
+                        const SizedBox(width: 6),
+                        _pillBadge(
+                          context,
+                          label: 'NEVANDO',
+                          bg: p.accent,
+                          fg: p.accentInk,
+                          border: p.accent,
+                        ),
+                      ],
+                      if (roadWarn) ...[
+                        const SizedBox(width: 6),
+                        _pillBadge(
+                          context,
+                          label: resort.worstRoadStatus == 'closed'
+                              ? 'PUERTO CERRADO'
+                              : resort.worstRoadStatus == 'chains'
+                                  ? 'CADENAS'
+                                  : 'HIELO',
+                          bg: Colors.transparent,
+                          fg: p.textPrimary,
+                          border: p.borderStrong,
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  // Fila 3: Barra fija de 3 columnas (Espesor · Km · Pistas)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: p.bg,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: p.border),
+                    ),
+                    child: Row(
                       children: [
-                        Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                resort.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 14.5,
-                                  fontWeight: FontWeight.w600,
-                                  letterSpacing: -0.2,
-                                  color: p.textPrimary,
-                                ),
-                              ),
-                            ),
-                            if (resort.isSnowingNow) ...[
-                              const SizedBox(width: 6),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: p.accent,
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                child: Text(
-                                  'NEVANDO',
-                                  style: TextStyle(
-                                    fontSize: 8.5,
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: 0.4,
-                                    color: p.accentInk,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ],
+                        Expanded(
+                          child: _metricCell(
+                            context,
+                            label: 'ESPESOR',
+                            value: '${resort.snowDepthMax} cm',
+                            highlight: activeSort == ResortSortKey.snowDepth,
+                          ),
                         ),
-                        const SizedBox(height: 1),
-                        Text(
-                          resort.location,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 12, color: p.textSecondary),
+                        _metricDivider(p),
+                        Expanded(
+                          child: _metricCell(
+                            context,
+                            label: 'KM',
+                            value: _formatKmPair(),
+                            highlight: activeSort == ResortSortKey.kmOpen ||
+                                activeSort == ResortSortKey.kmTotal,
+                          ),
                         ),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 4,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: statusTone.withValues(alpha: p.isDark ? 0.16 : 0.12),
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(
-                                  color: statusTone.withValues(alpha: 0.55),
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Container(
-                                    width: 5.5,
-                                    height: 5.5,
-                                    decoration: BoxDecoration(
-                                      color: statusTone,
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    resort.statusBadgeLabel,
-                                    style: monoStyle(
-                                      context,
-                                      size: 8.5,
-                                      weight: FontWeight.w700,
-                                      color: isOpen
-                                          ? (p.isDark
-                                              ? const Color(0xFF4ADE80)
-                                              : const Color(0xFF15803D))
-                                          : (p.isDark
-                                              ? const Color(0xFFF87171)
-                                              : const Color(0xFFB91C1C)),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            _metric(
-                              context,
-                              '${resort.snowDepthMax} cm',
-                              highlight: activeSort == ResortSortKey.snowDepth,
-                            ),
-                            _metric(
-                              context,
-                              _formatKmPair(),
-                              highlight: activeSort == ResortSortKey.kmOpen ||
-                                  activeSort == ResortSortKey.kmTotal,
-                            ),
-                            _metric(
-                              context,
-                              '${resort.pistesOpen}/${resort.pistesTotal} pistas',
-                            ),
-                            if (roadWarn)
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(4),
-                                  border: Border.all(color: p.borderStrong),
-                                ),
-                                child: Text(
-                                  resort.worstRoadStatus == 'closed'
-                                      ? 'PUERTO CERRADO'
-                                      : resort.worstRoadStatus == 'chains'
-                                          ? 'CADENAS'
-                                          : 'HIELO',
-                                  style: monoStyle(
-                                    context,
-                                    size: 8.5,
-                                    weight: FontWeight.w600,
-                                    color: p.textPrimary,
-                                  ),
-                                ),
-                              ),
-                          ],
+                        _metricDivider(p),
+                        Expanded(
+                          child: _metricCell(
+                            context,
+                            label: 'PISTAS',
+                            value: '${resort.pistesOpen}/${resort.pistesTotal}',
+                          ),
                         ),
                       ],
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _ActionIconButton(
-                        active: isSubscribed,
-                        dimmedActive: isSubscribed && !globalNotificationsEnabled,
-                        tooltip: isSubscribed ? 'Desactivar notificaciones' : 'Activar notificaciones',
-                        icon: isSubscribed
-                            ? Icons.notifications_active_rounded
-                            : Icons.notifications_off_outlined,
-                        onTap: onNotificationTap,
-                      ),
-                      const SizedBox(width: 6),
-                      _ActionIconButton(
-                        active: isFavorite,
-                        tooltip: isFavorite ? 'Quitar de favoritos' : 'Añadir a favoritos',
-                        icon: isFavorite ? Icons.star_rounded : Icons.star_outline_rounded,
-                        onTap: onFavoriteTap,
-                      ),
-                    ],
                   ),
                 ],
               ),
@@ -241,16 +214,123 @@ class ResortCard extends StatelessWidget {
     );
   }
 
-  Widget _metric(BuildContext context, String text, {bool highlight = false}) {
+  Widget _statusBadge(BuildContext context, Color statusTone, bool isOpen) {
     final p = context.cota;
-    return Text(
-      text,
-      style: monoStyle(
-        context,
-        size: 11,
-        weight: highlight ? FontWeight.w700 : FontWeight.w400,
-        color: highlight ? p.textPrimary : p.textMuted,
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: statusTone.withValues(alpha: p.isDark ? 0.16 : 0.12),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: statusTone.withValues(alpha: 0.55)),
       ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 5.5,
+            height: 5.5,
+            decoration: BoxDecoration(
+              color: statusTone,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(
+              resort.statusBadgeLabel,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: monoStyle(
+                context,
+                size: 8.5,
+                weight: FontWeight.w700,
+                color: isOpen
+                    ? (p.isDark ? const Color(0xFF4ADE80) : const Color(0xFF15803D))
+                    : (p.isDark ? const Color(0xFFF87171) : const Color(0xFFB91C1C)),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _pillBadge(
+    BuildContext context, {
+    required String label,
+    required Color bg,
+    required Color fg,
+    required Color border,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: border),
+      ),
+      child: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: monoStyle(
+          context,
+          size: 8.5,
+          weight: FontWeight.w700,
+          color: fg,
+        ),
+      ),
+    );
+  }
+
+  Widget _metricDivider(CotaPalette p) {
+    return Container(
+      width: 1,
+      height: 22,
+      margin: const EdgeInsets.symmetric(horizontal: 6),
+      color: p.border,
+    );
+  }
+
+  Widget _metricCell(
+    BuildContext context, {
+    required String label,
+    required String value,
+    bool highlight = false,
+  }) {
+    final p = context.cota;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: monoStyle(
+            context,
+            size: 8,
+            weight: FontWeight.w600,
+            color: p.textMuted,
+            letterSpacing: 0.4,
+          ),
+        ),
+        const SizedBox(height: 2),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            value,
+            maxLines: 1,
+            style: monoStyle(
+              context,
+              size: 11.5,
+              weight: highlight ? FontWeight.w700 : FontWeight.w600,
+              color: highlight ? p.textPrimary : p.textSecondary,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

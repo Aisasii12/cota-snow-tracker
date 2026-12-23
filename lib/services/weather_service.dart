@@ -572,6 +572,33 @@ class WeatherService {
       );
     }
 
+    // Unifica la cota de nieve para toda la estación (no varía entre Base/Media/Cima)
+    final midBand = result['mid'];
+    if (midBand != null) {
+      for (final key in ['base', 'summit']) {
+        final b = result[key];
+        if (b == null) continue;
+        result[key] = ElevationBandWeather(
+          band: b.band,
+          label: b.label,
+          elevationM: b.elevationM,
+          tempC: b.tempC,
+          feelsLikeC: b.feelsLikeC,
+          windKmh: b.windKmh,
+          windGustsKmh: b.windGustsKmh,
+          cloudCoverPct: b.cloudCoverPct,
+          visibilityKm: b.visibilityKm,
+          uvIndex: b.uvIndex,
+          snowlineM: midBand.snowlineM,
+          freezingLevelM: midBand.freezingLevelM,
+          weatherCode: b.weatherCode,
+          currentSnowfallCmH: b.currentSnowfallCmH,
+          isLive: b.isLive,
+          hourly: b.hourly,
+        );
+      }
+    }
+
     return result;
   }
 
@@ -855,7 +882,7 @@ class WeatherService {
       final resp = await http.get(
         uri,
         headers: const {
-          'User-Agent': 'COTA-Snow-App/1.3.14 (https://github.com/Aisasii12/cota-snow-tracker)',
+          'User-Agent': 'COTA-Snow-App/1.3.15 (https://github.com/Aisasii12/cota-snow-tracker)',
         },
       ).timeout(const Duration(seconds: 12));
       if (resp.statusCode != 200) return const {};

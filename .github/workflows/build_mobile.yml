@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Versión a publicar (ej. v1.3.14). Déjalo vacío para compilar sin publicar Release.'
+        description: 'Versión a publicar (ej. v1.3.15). Déjalo vacío para compilar sin publicar Release.'
         required: false
         default: ''
       build_ios:

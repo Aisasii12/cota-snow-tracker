@@ -418,6 +418,26 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                                 ],
                               ),
                             ),
+                            const SizedBox(height: 5),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.ac_unit_rounded, size: 12, color: p.textMuted),
+                                const SizedBox(width: 4),
+                                Flexible(
+                                  child: Text(
+                                    'Cota de nieve ${resort.temp.snowline} m',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: monoStyle(
+                                      context,
+                                      size: 10.5,
+                                      color: p.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ],
                         ),
                       ),
