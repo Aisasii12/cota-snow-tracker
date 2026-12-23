@@ -827,7 +827,7 @@ class WeatherService {
       final resp = await http.get(
         uri,
         headers: const {
-          'User-Agent': 'COTA-Snow-App/1.3.12 (https://github.com/Aisasii12/cota-snow-tracker)',
+          'User-Agent': 'COTA-Snow-App/1.3.13 (https://github.com/Aisasii12/cota-snow-tracker)',
         },
       ).timeout(const Duration(seconds: 12));
       if (resp.statusCode != 200) return const {};

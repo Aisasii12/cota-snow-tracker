@@ -166,6 +166,8 @@
       let lastUserGps = null;
       let activeGpsKind = null; // 'piste' | 'lift' | null
       let activeGpsId = null;
+      let isReloadingStyle = false;
+      let contextLost = false;
 
       const POI_CODE = { wc: 'WC', cafe: 'CF', rental: 'AL', school: 'ES', parking: 'P', medical: '+' };
 
@@ -334,7 +336,7 @@
         };
       }
 
-      function buildStyle() {
+      function buildStyle(includeTerrain = true) {
         const hasOsm = !!(currentData && (currentData.pistes || []).length > 0);
         const activePisteFilterId = (activeGpsKind === 'piste' && activeGpsId) ? activeGpsId : '__none__';
         const activeLiftFilterId = (activeGpsKind === 'lift' && activeGpsId) ? activeGpsId : '__none__';
@@ -646,7 +648,9 @@
             'sky-horizon-blend': 0.55
           }
         };
-        style.terrain = { source: 'terrarium-dem', exaggeration: 1.42 };
+        if (includeTerrain) {
+          style.terrain = { source: 'terrarium-dem', exaggeration: 1.42 };
+        }
         return style;
       }
 
@@ -935,6 +939,18 @@
             attributionControl: false
           });
 
+          map.on('webglcontextlost', (ev) => {
+            contextLost = true;
+            if (ev && ev.originalEvent && ev.originalEvent.preventDefault) {
+              ev.originalEvent.preventDefault();
+            }
+          });
+
+          map.on('webglcontextrestored', () => {
+            contextLost = false;
+            reloadStylePreservingOverlays();
+          });
+
           const finishInitialLoad = () => {
             const el = document.getElementById('loading');
             if (el) el.classList.add('hidden');
@@ -1084,20 +1100,49 @@
       };
 
       function reloadStylePreservingOverlays() {
-        if (!map) return;
+        if (!map || isReloadingStyle) return;
+        isReloadingStyle = true;
         const center = map.getCenter();
         const zoom = map.getZoom();
         const pitch = map.getPitch();
         const bearing = map.getBearing();
-        // diff: false ensures raster tiles refresh from newly cached offline files AND
-        // reliably fires style.load while pistes/lifts/mask are already embedded in buildStyle().
-        map.setStyle(buildStyle(), { diff: false });
+
+        // Desmonta el terreno 3D antes de recargar el estilo para evitar pantallas negras en WebView
+        try {
+          if (map.getTerrain()) map.setTerrain(null);
+        } catch (_) { }
+
+        const unlockTimer = setTimeout(() => { isReloadingStyle = false; }, 4000);
+
+        map.setStyle(buildStyle(false), { diff: false });
         map.once('style.load', () => {
+          clearTimeout(unlockTimer);
+          isReloadingStyle = false;
           map.jumpTo({ center, zoom, pitch, bearing });
           applyGeoJsonData();
           renderUserMarker();
+          requestAnimationFrame(() => {
+            if (!map) return;
+            try {
+              if (!map.getTerrain()) {
+                map.setTerrain({ source: 'terrarium-dem', exaggeration: 1.42 });
+              }
+              map.triggerRepaint();
+            } catch (_) { }
+          });
         });
       }
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden || !map) return;
+        if (contextLost) {
+          contextLost = false;
+          reloadStylePreservingOverlays();
+        } else {
+          map.resize();
+          map.triggerRepaint();
+        }
+      });
 
       window.reloadTiles = function () {
         reloadStylePreservingOverlays();

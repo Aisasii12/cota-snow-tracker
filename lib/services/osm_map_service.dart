@@ -4,6 +4,18 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import '../models/resort.dart';
 
+class _PisteOverride {
+  final String? name;
+  final String? difficulty;
+  final bool isConnector;
+
+  const _PisteOverride({
+    this.name,
+    this.difficulty,
+    this.isConnector = false,
+  });
+}
+
 class _RawPistePart {
   final String id;
   final String name;
@@ -27,6 +39,7 @@ class OsmPiste {
   final double lengthKm;
   final List<List<double>> coords; // [[lon, lat], ...]
   final List<List<List<double>>> segments; // [[[lon, lat], ...], ...]
+  final bool isConnector;
   bool open;
 
   OsmPiste({
@@ -36,6 +49,7 @@ class OsmPiste {
     required this.lengthKm,
     required this.coords,
     List<List<List<double>>>? segments,
+    this.isConnector = false,
     this.open = true,
   }) : segments = (segments != null && segments.isNotEmpty)
             ? segments
@@ -94,6 +108,72 @@ class OsmResortMapData {
 /// alquiler, escuela, parking, enfermería) bundled in assets/data/osm_resorts.json.gz.
 class OsmMapService {
   static Map<String, dynamic>? _rawIndex;
+
+  /// Correcciones oficiales por (resortId -> { osmId: _PisteOverride })
+  /// para pistas sin etiquetar, variantes, colores o enlaces en OpenStreetMap.
+  static const Map<String, Map<String, _PisteOverride>> _pisteOverrides = {
+    'alto-campoo': {
+      '259337120': _PisteOverride(name: 'Variante de El Castro I'),
+      '816800320': _PisteOverride(name: 'Las Hoyas (Itinerario)'),
+      '816800324': _PisteOverride(name: 'Enlace rojo', isConnector: true),
+    },
+    'baqueira-beret': {
+      '333799719': _PisteOverride(name: 'Ta Baqueira 1'),
+    },
+    'fuentes-de-invierno': {
+      '329460114': _PisteOverride(name: 'Fuera de pistas'),
+    },
+    'grandvalira': {
+      '271448758': _PisteOverride(name: 'Diagonal'),
+      '721756957': _PisteOverride(name: 'Enlace verde', isConnector: true),
+      '758768532': _PisteOverride(name: 'Pista Escola'),
+    },
+    'la-molina': {
+      '312299774': _PisteOverride(name: 'Volta Muntanya Sagrada'),
+    },
+    'larra-belagua': {
+      '52127998': _PisteOverride(name: 'Iniciación'),
+    },
+    'masella': {
+      '312406765': _PisteOverride(name: 'Debutants'),
+    },
+    'pal-arinsal': {
+      '269224751': _PisteOverride(name: 'Port Vell', difficulty: 'blue'),
+    },
+    'port-aine': {
+      '296776821': _PisteOverride(name: "El Tub de l'Olla"),
+      '296776823': _PisteOverride(name: 'Baixant de Port-Ainé'),
+      '296776832': _PisteOverride(name: 'Prat dels Clots'),
+      '296776838': _PisteOverride(name: "Planells de l'Olla"),
+      '296776841': _PisteOverride(name: 'Passeig Port Ainé'),
+      '296776843': _PisteOverride(name: 'Passeig Port Ainé'),
+    },
+    'puerto-navacerrada': {
+      '254524817': _PisteOverride(name: 'Iniciación 1'),
+      '1458528028': _PisteOverride(name: 'Iniciación 2', difficulty: 'blue'),
+      '103406446': _PisteOverride(name: 'Escaparate'),
+      '29350021': _PisteOverride(name: 'Escaparate'),
+      '29350030': _PisteOverride(name: 'Telégrafo'),
+      '103430498': _PisteOverride(name: 'Telégrafo'),
+      '103430501': _PisteOverride(name: 'Guarramillas II'),
+      '103442139': _PisteOverride(name: 'Guarramillas II'),
+      '103430492': _PisteOverride(name: 'Guarramillas II'),
+      '103406442': _PisteOverride(name: 'Bosque'),
+      '103442157': _PisteOverride(name: 'Guarramillas I'),
+      '103442118': _PisteOverride(name: 'Pala Montañeros'),
+    },
+    'sierra-nevada': {
+      '1122956099': _PisteOverride(name: 'Principiantes 1'),
+    },
+    'tavascan': {
+      '375788949': _PisteOverride(name: 'Mascarida', difficulty: 'red'),
+    },
+    'valdezcaray': {
+      '200681600': _PisteOverride(name: 'Salegares 1'),
+      '200681604': _PisteOverride(name: 'Salegares'),
+      '200681605': _PisteOverride(name: 'Salegares 2'),
+    },
+  };
 
   static Future<void> _ensureLoaded() async {
     if (_rawIndex != null) return;
@@ -302,18 +382,56 @@ class OsmMapService {
     return chained;
   }
 
+  static bool _isClosedPolygon(List<List<double>> coords) {
+    return coords.length >= 4 && _pointDistM(coords.first, coords.last) <= 1.0;
+  }
+
+  static double _endpointToEndpointGapM(List<List<double>> a, List<List<double>> b) {
+    final d1 = _pointDistM(a.first, b.first);
+    final d2 = _pointDistM(a.first, b.last);
+    final d3 = _pointDistM(a.last, b.first);
+    final d4 = _pointDistM(a.last, b.last);
+    return math.min(math.min(d1, d2), math.min(d3, d4));
+  }
+
   static String _pickBestPisteName(List<_RawPistePart> cluster) {
-    var best = cluster.first.name;
+    final namedParts = cluster.where((p) => p.name.isNotEmpty).toList();
+    if (namedParts.isEmpty) return '';
+    var best = namedParts.first.name;
     int score(String s) {
       int sc = 0;
       if (RegExp(r'[ÁÉÍÓÚÀÈÒÄËÏÖÜÑÇáéíóúàèòäëïöüñç]').hasMatch(s)) sc += 2;
       if (s != s.toLowerCase() && s != s.toUpperCase()) sc += 1;
       return sc;
     }
-    for (final p in cluster.skip(1)) {
+
+    for (final p in namedParts.skip(1)) {
       if (score(p.name) > score(best)) best = p.name;
     }
     return best;
+  }
+
+  static String _connectorName(String diff) {
+    switch (diff) {
+      case 'green':
+        return 'Enlace verde';
+      case 'blue':
+        return 'Enlace azul';
+      case 'red':
+        return 'Enlace rojo';
+      default:
+        return 'Enlace negro';
+    }
+  }
+
+  static String _unnamedPisteName(String diff, int idx, int totalOfDiff) {
+    final base = switch (diff) {
+      'green' => 'Pista verde (sin nombre)',
+      'blue' => 'Pista azul (sin nombre)',
+      'red' => 'Pista roja (sin nombre)',
+      _ => 'Pista negra (sin nombre)',
+    };
+    return totalOfDiff > 1 ? '$base $idx' : base;
   }
 
   static List<OsmPiste> _buildPistesSync(Resort resort) {
@@ -322,25 +440,46 @@ class OsmMapService {
     if (entry == null) return pistes;
 
     final rawPistes = entry['pistes'] as List<dynamic>? ?? [];
+    final overrides = _pisteOverrides[resort.id];
+    final hasAnyOriginalNamed = rawPistes.any(
+      (p) => p is Map<String, dynamic> && ((p['n'] as String?) ?? '').trim().isNotEmpty,
+    );
+
     final namedGroups = <String, List<_RawPistePart>>{};
     final namedOrder = <String>[];
-    final unnamed = <OsmPiste>[];
+    final rawUnnamed = <_RawPistePart>[];
+    final forcedConnectors = <OsmPiste>[];
 
     for (int i = 0; i < rawPistes.length; i++) {
       final p = rawPistes[i] as Map<String, dynamic>;
-      final diff = (p['d'] as String?) ?? 'blue';
-      final rawName = (p['n'] as String? ?? '').trim();
+      final id = (p['id'] ?? 'p$i').toString();
+      final ov = overrides?[id];
+      final diff = ov?.difficulty ?? (p['d'] as String?) ?? 'blue';
+      final rawName = (ov?.name ?? (p['n'] as String? ?? '')).trim();
       final coords = (p['c'] as List<dynamic>)
           .map((pt) => [(pt[0] as num).toDouble(), (pt[1] as num).toDouble()])
           .toList();
       if (coords.length < 2) continue;
-      final id = (p['id'] ?? 'p$i').toString();
       final lenKm = (p['l'] as num?)?.toDouble() ?? _polylineLengthKm(coords);
 
-      if (rawName.isEmpty) {
-        unnamed.add(OsmPiste(
+      if (ov?.isConnector == true) {
+        forcedConnectors.add(OsmPiste(
           id: id,
-          name: _defaultPisteName(diff, unnamed.length + 1),
+          name: rawName.isEmpty ? _connectorName(diff) : rawName,
+          difficulty: diff,
+          lengthKm: lenKm,
+          coords: coords,
+          isConnector: true,
+        ));
+        continue;
+      }
+
+      if (rawName.isEmpty) {
+        // En estaciones con pistas nombradas, los anillos cerrados sin nombre son polígonos area=yes (no pistas)
+        if (hasAnyOriginalNamed && _isClosedPolygon(coords)) continue;
+        rawUnnamed.add(_RawPistePart(
+          id: id,
+          name: '',
           difficulty: diff,
           lengthKm: lenKm,
           coords: coords,
@@ -361,34 +500,153 @@ class OsmMapService {
       }
     }
 
+    // 1) Agrupar tramos con nombre en clusters cercanos
+    final namedClusters = <List<_RawPistePart>>[];
     for (final key in namedOrder) {
       final parts = namedGroups[key]!;
       final clusters = parts.length == 1
           ? [parts]
           : _clusterNearbyParts(parts, maxGapM: 1200.0);
-
-      for (final cluster in clusters) {
-        final segments = cluster.length == 1
-            ? [cluster.first.coords]
-            : _chainSegments(cluster.map((e) => e.coords).toList());
-        final flatCoords = <List<double>>[
-          for (final seg in segments) ...seg,
-        ];
-        final totalKm = double.parse(
-          cluster.fold<double>(0.0, (sum, e) => sum + e.lengthKm).toStringAsFixed(2),
-        );
-        pistes.add(OsmPiste(
-          id: cluster.first.id,
-          name: _pickBestPisteName(cluster),
-          difficulty: cluster.first.difficulty,
-          lengthKm: totalKm,
-          coords: flatCoords,
-          segments: segments,
-        ));
+      for (final c in clusters) {
+        namedClusters.add(List<_RawPistePart>.from(c));
       }
     }
 
-    pistes.addAll(unnamed);
+    // 2) Absorber fragmentos cortos sin nombre (<= 0.35 km) pegados (<= 30 m)
+    // a una pista con nombre de la misma dificultad (máx. 3 pasadas)
+    var remainingUnnamed = rawUnnamed;
+    if (namedClusters.isNotEmpty && remainingUnnamed.isNotEmpty) {
+      for (int pass = 0; pass < 3; pass++) {
+        final nextRemaining = <_RawPistePart>[];
+        var changed = false;
+
+        for (final u in remainingUnnamed) {
+          if (u.lengthKm > 0.35) {
+            nextRemaining.add(u);
+            continue;
+          }
+          int bestClusterIdx = -1;
+          double bestGap = 30.0;
+          for (int ci = 0; ci < namedClusters.length; ci++) {
+            final cluster = namedClusters[ci];
+            if (cluster.first.difficulty != u.difficulty) continue;
+            for (final np in cluster) {
+              final gap = _minSegmentGapM(u.coords, np.coords);
+              if (gap <= bestGap) {
+                bestGap = gap;
+                bestClusterIdx = ci;
+              }
+            }
+          }
+          if (bestClusterIdx != -1) {
+            namedClusters[bestClusterIdx].add(u);
+            changed = true;
+          } else {
+            nextRemaining.add(u);
+          }
+        }
+
+        remainingUnnamed = nextRemaining;
+        if (!changed) break;
+      }
+
+      // 3) Absorber continuaciones exactas punta-con-punta (<= 25 m, misma dificultad)
+      final afterContinuations = <_RawPistePart>[];
+      for (final u in remainingUnnamed) {
+        if (u.lengthKm < 0.25) {
+          afterContinuations.add(u);
+          continue;
+        }
+        int bestClusterIdx = -1;
+        double bestEpGap = 25.0;
+        for (int ci = 0; ci < namedClusters.length; ci++) {
+          final cluster = namedClusters[ci];
+          if (cluster.first.difficulty != u.difficulty) continue;
+          for (final np in cluster) {
+            final epGap = _endpointToEndpointGapM(u.coords, np.coords);
+            if (epGap <= bestEpGap) {
+              bestEpGap = epGap;
+              bestClusterIdx = ci;
+            }
+          }
+        }
+        if (bestClusterIdx != -1) {
+          namedClusters[bestClusterIdx].add(u);
+        } else {
+          afterContinuations.add(u);
+        }
+      }
+      remainingUnnamed = afterContinuations;
+    }
+
+    // 4) Construir pistas con nombre (incluidos fragmentos y continuaciones absorbidos)
+    for (final cluster in namedClusters) {
+      final segments = cluster.length == 1
+          ? [cluster.first.coords]
+          : _chainSegments(cluster.map((e) => e.coords).toList());
+      final flatCoords = <List<double>>[
+        for (final seg in segments) ...seg,
+      ];
+      final totalKm = double.parse(
+        cluster.fold<double>(0.0, (sum, e) => sum + e.lengthKm).toStringAsFixed(2),
+      );
+      pistes.add(OsmPiste(
+        id: cluster.first.id,
+        name: _pickBestPisteName(cluster),
+        difficulty: cluster.first.difficulty,
+        lengthKm: totalKm,
+        coords: flatCoords,
+        segments: segments,
+      ));
+    }
+
+    // 5) Conectores marcados manualmente y tramos sin nombre restantes
+    pistes.addAll(forcedConnectors);
+
+    if (namedClusters.isEmpty) {
+      // Estaciones sin ningún nombre en OSM: se mantienen todos como pistas visibles
+      for (int i = 0; i < remainingUnnamed.length; i++) {
+        final u = remainingUnnamed[i];
+        pistes.add(OsmPiste(
+          id: u.id,
+          name: _defaultPisteName(u.difficulty, i + 1),
+          difficulty: u.difficulty,
+          lengthKm: u.lengthKm,
+          coords: u.coords,
+        ));
+      }
+    } else {
+      final longUnnamed = remainingUnnamed.where((u) => u.lengthKm >= 0.25).toList();
+      final totalByDiff = <String, int>{};
+      for (final u in longUnnamed) {
+        totalByDiff[u.difficulty] = (totalByDiff[u.difficulty] ?? 0) + 1;
+      }
+      final seenByDiff = <String, int>{};
+
+      for (final u in remainingUnnamed) {
+        if (u.lengthKm < 0.25) {
+          pistes.add(OsmPiste(
+            id: u.id,
+            name: _connectorName(u.difficulty),
+            difficulty: u.difficulty,
+            lengthKm: u.lengthKm,
+            coords: u.coords,
+            isConnector: true,
+          ));
+        } else {
+          final idx = (seenByDiff[u.difficulty] ?? 0) + 1;
+          seenByDiff[u.difficulty] = idx;
+          pistes.add(OsmPiste(
+            id: u.id,
+            name: _unnamedPisteName(u.difficulty, idx, totalByDiff[u.difficulty] ?? 1),
+            difficulty: u.difficulty,
+            lengthKm: u.lengthKm,
+            coords: u.coords,
+          ));
+        }
+      }
+    }
+
     return pistes;
   }
 
@@ -618,8 +876,14 @@ class OsmMapService {
     };
 
     for (final diff in ['green', 'blue', 'red', 'black']) {
-      final group = pistes.where((p) => p.difficulty == diff).toList();
-      if (group.isEmpty) continue;
+      final group = pistes.where((p) => p.difficulty == diff && !p.isConnector).toList();
+      final connectors = pistes.where((p) => p.difficulty == diff && p.isConnector).toList();
+      if (group.isEmpty) {
+        for (final c in connectors) {
+          c.open = pistesOpen > 0;
+        }
+        continue;
+      }
       // Prefer pistes closer to the resort core/base to be open first
       group.sort((a, b) {
         final da = _dist2(a.coords.first[1], a.coords.first[0], resort.lat, resort.lon);
@@ -645,6 +909,9 @@ class OsmMapService {
 
       for (int i = 0; i < group.length; i++) {
         group[i].open = i < openTarget;
+      }
+      for (final c in connectors) {
+        c.open = openTarget > 0;
       }
     }
   }

@@ -66,6 +66,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   final Map<String, LastSnowfall> _savedLastSnowfalls = {};
   final Map<String, Map<String, String>> _seasonDates = {};
   final Map<String, Map<String, String>> _savedResortStatuses = {};
+  final Map<String, Map<String, dynamic>> _cachedResortsState = {};
   DateTime? _lastRemoteHistorySyncAt;
 
   ThemeMode get themeMode {
@@ -202,6 +203,25 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
         });
       } catch (_) {}
     }
+
+    final cachedResortsRaw = p.getString('cota_cached_resorts_state');
+      if (cachedResortsRaw != null) {
+        try {
+          final map = jsonDecode(cachedResortsRaw) as Map<String, dynamic>;
+          map.forEach((resortId, snap) {
+            if (snap is Map<String, dynamic>) {
+              _cachedResortsState[resortId] = snap;
+            }
+          });
+        } catch (_) {}
+      }
+    _applyCachedResortsState();
+
+    final savedSyncMs = p.getInt('cota_last_synced_at_ms');
+    if (savedSyncMs != null && savedSyncMs > 0) {
+      lastSyncedAt = DateTime.fromMillisecondsSinceEpoch(savedSyncMs);
+    }
+
     _applySavedLastSnowfalls();
 
     final savedSeasonRaw = p.getString('cota_season_dates');
@@ -273,6 +293,12 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     );
     await p.setString('cota_season_dates', jsonEncode(_seasonDates));
     await p.setString('cota_last_resort_statuses', jsonEncode(_savedResortStatuses));
+    if (_cachedResortsState.isNotEmpty) {
+      await p.setString('cota_cached_resorts_state', jsonEncode(_cachedResortsState));
+    }
+    if (lastSyncedAt != null) {
+      await p.setInt('cota_last_synced_at_ms', lastSyncedAt!.millisecondsSinceEpoch);
+    }
 
     final watchedList = resorts
         .where((r) => subscribedResorts.contains(r.id))
@@ -432,6 +458,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       _recordTodaySnapshots();
       _captureRealLastSnowfalls();
       _captureResortStatuses();
+      _captureCachedResortsState();
       await _evaluateAlertTransitions();
     }
 
@@ -541,6 +568,22 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  void _applyCachedResortsState() {
+    for (final r in resorts) {
+      final snap = _cachedResortsState[r.id];
+      if (snap != null) {
+        r.applyCachedSnapshot(snap);
+      }
+    }
+  }
+
+  void _captureCachedResortsState() {
+    for (final r in resorts) {
+      if (!r.hasLiveSnowReport && !r.hasLiveWeather) continue;
+      _cachedResortsState[r.id] = r.toCachedSnapshot();
+    }
+  }
+
   /// Fetches live per-color pistes breakdown (Verdes/Azules/Rojas/Negras), avalanche danger,
   /// and real 30-day Open-Meteo snow_depth history when opening a resort detail screen.
   Future<void> refreshResortDetail(String resortId, {bool forceRefresh = false}) async {
@@ -555,6 +598,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     _recordTodaySnapshots();
     _captureRealLastSnowfalls();
     _captureResortStatuses();
+    _captureCachedResortsState();
     await _persist();
     notifyListeners();
   }

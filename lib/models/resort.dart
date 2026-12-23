@@ -806,6 +806,156 @@ class Resort {
     return isStatusUnconfirmed ? '$base (sin confirmar)' : base;
   }
 
+  /// Instantánea ligera de los datos dinámicos recibidos en vivo (excluye metadatos estáticos).
+  Map<String, dynamic> toCachedSnapshot() => {
+        'status': status,
+        if (reportDateLabel != null) 'reportDateLabel': reportDateLabel,
+        'isSnowingNow': isSnowingNow,
+        'currentSnowRateCmH': currentSnowRateCmH,
+        'snowDepthMin': snowDepthMin,
+        'snowDepthMax': snowDepthMax,
+        'snowQuality': snowQuality,
+        'kmTotal': kmTotal,
+        'kmOpen': kmOpen,
+        'kmOpenAvailable': kmOpenAvailable,
+        'kmOpenEstimated': kmOpenEstimated,
+        'pistesTotal': pistesTotal,
+        'pistesOpen': pistesOpen,
+        'pistesBreakdown': {
+          'green': pistesBreakdown.green,
+          'blue': pistesBreakdown.blue,
+          'red': pistesBreakdown.red,
+          'black': pistesBreakdown.black,
+        },
+        'liftsOpen': liftsOpen,
+        'liftsTotal': liftsTotal,
+        if (avalancheLevel != null) 'avalancheLevel': avalancheLevel,
+        if (avalancheText != null) 'avalancheText': avalancheText,
+        'temp': {
+          'current': temp.current,
+          'min': temp.min,
+          'max': temp.max,
+          'feelsLike': temp.feelsLike,
+          'windKmh': temp.windKmh,
+          'snowline': temp.snowline,
+        },
+        'forecast': forecast
+            .map((f) => {
+                  'offsetDays': f.offsetDays,
+                  if (f.dateIso != null) 'dateIso': f.dateIso,
+                  'snowCm': f.snowCm,
+                  'probSnow': f.probSnow,
+                  'tempMin': f.tempMin,
+                  'tempMax': f.tempMax,
+                  'condition': f.condition,
+                  'snowline': f.snowline,
+                })
+            .toList(),
+        'roads': roads
+            .map((r) => {
+                  'code': r.code,
+                  'status': r.status,
+                  'dgtLevel': r.dgtLevel,
+                  'note': r.note,
+                  'source': r.source,
+                  'isLiveOfficial': r.isLiveOfficial,
+                })
+            .toList(),
+      };
+
+  /// Aplica los últimos datos reales guardados antes de que termine la sincronización inicial.
+  void applyCachedSnapshot(Map<String, dynamic> j) {
+    final savedStatus = j['status'] as String?;
+    if (savedStatus != null && savedStatus.isNotEmpty) {
+      status = savedStatus;
+      hasSavedStatus = true;
+    }
+    if (j['reportDateLabel'] is String) {
+      reportDateLabel = j['reportDateLabel'] as String;
+    }
+    if (j['isSnowingNow'] is bool) isSnowingNow = j['isSnowingNow'] as bool;
+    if (j['currentSnowRateCmH'] is num) {
+      currentSnowRateCmH = (j['currentSnowRateCmH'] as num).toDouble();
+    }
+    if (j['snowDepthMin'] is num) snowDepthMin = (j['snowDepthMin'] as num).round();
+    if (j['snowDepthMax'] is num) snowDepthMax = (j['snowDepthMax'] as num).round();
+    if (j['snowQuality'] is String && (j['snowQuality'] as String).isNotEmpty) {
+      snowQuality = j['snowQuality'] as String;
+    }
+    if (j['kmTotal'] is num) kmTotal = (j['kmTotal'] as num).toDouble();
+    if (j['kmOpen'] is num) kmOpen = (j['kmOpen'] as num).toDouble();
+    if (j['kmOpenAvailable'] is bool) kmOpenAvailable = j['kmOpenAvailable'] as bool;
+    if (j['kmOpenEstimated'] is bool) kmOpenEstimated = j['kmOpenEstimated'] as bool;
+    if (j['pistesTotal'] is num) pistesTotal = (j['pistesTotal'] as num).round();
+    if (j['pistesOpen'] is num) pistesOpen = (j['pistesOpen'] as num).round();
+    if (j['liftsOpen'] is num) liftsOpen = (j['liftsOpen'] as num).round();
+    if (j['liftsTotal'] is num) liftsTotal = (j['liftsTotal'] as num).round();
+    if (j['avalancheLevel'] is num) avalancheLevel = (j['avalancheLevel'] as num).round();
+    if (j['avalancheText'] is String) avalancheText = j['avalancheText'] as String;
+
+    final pbRaw = j['pistesBreakdown'];
+    if (pbRaw is Map<String, dynamic>) {
+      List<int> pair(dynamic raw, List<int> fallback) {
+        if (raw is List && raw.length >= 2) {
+          return [(raw[0] as num).round(), (raw[1] as num).round()];
+        }
+        return fallback;
+      }
+
+      pistesBreakdown = PistesBreakdown(
+        green: pair(pbRaw['green'], pistesBreakdown.green),
+        blue: pair(pbRaw['blue'], pistesBreakdown.blue),
+        red: pair(pbRaw['red'], pistesBreakdown.red),
+        black: pair(pbRaw['black'], pistesBreakdown.black),
+      );
+    }
+
+    final tRaw = j['temp'];
+    if (tRaw is Map<String, dynamic>) {
+      if (tRaw['current'] is num) temp.current = (tRaw['current'] as num).round();
+      if (tRaw['min'] is num) temp.min = (tRaw['min'] as num).round();
+      if (tRaw['max'] is num) temp.max = (tRaw['max'] as num).round();
+      if (tRaw['feelsLike'] is num) temp.feelsLike = (tRaw['feelsLike'] as num).round();
+      if (tRaw['windKmh'] is num) temp.windKmh = (tRaw['windKmh'] as num).round();
+      if (tRaw['snowline'] is num) temp.snowline = (tRaw['snowline'] as num).round();
+    }
+
+    final fcRaw = j['forecast'];
+    if (fcRaw is List && fcRaw.isNotEmpty) {
+      final restored = <ForecastDay>[];
+      for (final item in fcRaw) {
+        if (item is! Map<String, dynamic>) continue;
+        restored.add(ForecastDay(
+          offsetDays: (item['offsetDays'] as num?)?.round() ?? restored.length + 1,
+          dateIso: item['dateIso'] as String?,
+          snowCm: (item['snowCm'] as num?)?.round() ?? 0,
+          probSnow: (item['probSnow'] as num?)?.round() ?? 0,
+          tempMin: (item['tempMin'] as num?)?.round() ?? 0,
+          tempMax: (item['tempMax'] as num?)?.round() ?? 0,
+          condition: (item['condition'] as String?) ?? 'cloudy',
+          snowline: (item['snowline'] as num?)?.round() ?? 1600,
+        ));
+      }
+      if (restored.isNotEmpty) forecast = restored;
+    }
+
+    final roadsRaw = j['roads'];
+    if (roadsRaw is List && roadsRaw.isNotEmpty) {
+      for (int i = 0; i < roads.length && i < roadsRaw.length; i++) {
+        final rItem = roadsRaw[i];
+        if (rItem is! Map<String, dynamic>) continue;
+        final cachedCode = rItem['code'] as String?;
+        if (cachedCode != null && cachedCode != roads[i].code) continue;
+        if (rItem['status'] is String) roads[i].status = rItem['status'] as String;
+        if (rItem['dgtLevel'] is String) roads[i].dgtLevel = rItem['dgtLevel'] as String;
+        if (rItem['note'] is String) roads[i].note = rItem['note'] as String;
+        if (rItem['source'] is String) roads[i].source = rItem['source'] as String;
+        if (rItem['isLiveOfficial'] is bool) {
+          roads[i].isLiveOfficial = rItem['isLiveOfficial'] as bool;
+        }
+      }
+    }
+  }
 
   /// Returns live 3-elevation Open-Meteo data for [band] ('base' | 'mid' | 'summit'),
   /// or a physically consistent lapse-rate estimate (-0.65 °C / 100 m) before live detail loads.

@@ -639,14 +639,15 @@ class _SkiMap3DState extends State<SkiMap3D> {
   Widget build(BuildContext context) {
     final p = context.cota;
     final allPistes = _osmData?.pistes ?? const <OsmPiste>[];
+    final listedPistes = allPistes.where((e) => !e.isConnector).toList();
     final allLifts = _osmData?.lifts ?? const <OsmLift>[];
     final allPois = _osmData?.pois ?? const <OsmPoi>[];
-    final openCount = allPistes.where((e) => e.open).length;
-    final closedCount = allPistes.length - openCount;
+    final openCount = listedPistes.where((e) => e.open).length;
+    final closedCount = listedPistes.length - openCount;
     final openLiftsCount = allLifts.where((e) => e.open).length;
     final closedLiftsCount = allLifts.length - openLiftsCount;
 
-    final filteredPistes = allPistes.where((e) {
+    final filteredPistes = listedPistes.where((e) {
       if (_openFilter == 'open') return e.open;
       if (_openFilter == 'closed') return !e.open;
       return true;
@@ -687,7 +688,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '${allPistes.length} pistas · ${allPois.length} servicios',
+                        '${listedPistes.length} pistas · ${allPois.length} servicios',
                         style: const TextStyle(
                           fontFamily: 'monospace',
                           fontSize: 11,
@@ -793,7 +794,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
-                _statusFilterChip('Todas (${allPistes.length})', 'all'),
+                _statusFilterChip('Todas (${listedPistes.length})', 'all'),
                 _statusFilterChip('Abiertas ($openCount)', 'open'),
                 _statusFilterChip('Cerradas ($closedCount)', 'closed'),
               ],
@@ -1428,6 +1429,11 @@ class _SkiMap3DState extends State<SkiMap3D> {
   Widget _buildPisteInspector(OsmPiste piste, CotaPalette p) {
     final diffCol = difficultyColor(piste.difficulty, p.isDark);
     final isBlack = piste.difficulty == 'black';
+    final openGreen = p.isDark ? const Color(0xFF4ADE80) : const Color(0xFF15803D);
+    final closedRed = p.isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626);
+    final statusColor = piste.open ? openGreen : closedRed;
+    final statusBase = piste.open ? const Color(0xFF22C55E) : const Color(0xFFEF4444);
+
     return Container(
       padding: const EdgeInsets.all(11),
       decoration: BoxDecoration(
@@ -1472,8 +1478,9 @@ class _SkiMap3DState extends State<SkiMap3D> {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                       decoration: BoxDecoration(
-                        color: piste.open ? p.accent : p.surface2,
+                        color: statusBase.withValues(alpha: 0.14),
                         borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: statusBase.withValues(alpha: 0.45)),
                       ),
                       child: Text(
                         piste.open ? 'ABIERTA' : 'CERRADA',
@@ -1481,7 +1488,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
                           context,
                           size: 9,
                           weight: FontWeight.w700,
-                          color: piste.open ? p.accentInk : p.textMuted,
+                          color: statusColor,
                         ),
                       ),
                     ),
@@ -1489,7 +1496,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  '${difficultyLabel(piste.difficulty)} · ${piste.lengthKm.toStringAsFixed(2)} km · Traza GPS real (OSM)',
+                  '${difficultyLabel(piste.difficulty)} · ${piste.lengthKm.toStringAsFixed(2)} km · ${piste.isConnector ? 'Enlace / conexión (OSM)' : 'Traza GPS real (OSM)'}',
                   style: monoStyle(context, size: 10, color: p.textSecondary),
                 ),
               ],
