@@ -522,6 +522,8 @@ void main() {
     expect(find.text('Ver en webcam'), findsOneWidget);
 
     // Switch elevation bands and tap an hourly forecast slot on 360dp @ 1.2x scale
+    await tester.ensureVisible(find.text('Cima'));
+    await tester.pump(const Duration(milliseconds: 120));
     await tester.tap(find.text('Cima'));
     await tester.pump(const Duration(milliseconds: 180));
     expect(find.textContaining('Riesgo cierre remontes'), findsOneWidget);
