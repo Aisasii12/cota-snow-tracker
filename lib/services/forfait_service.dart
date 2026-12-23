@@ -139,7 +139,7 @@ class ForfaitService {
     }
   }
 
-  Future?> fetchRemoteDailyForfaits({
+  Future<Map<String, dynamic>?> fetchRemoteDailyForfaits({
     required String repoSlug,
     required String githubToken,
     required String appVersion,
