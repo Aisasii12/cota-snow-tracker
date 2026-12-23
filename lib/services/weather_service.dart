@@ -611,12 +611,40 @@ class WeatherService {
       return null;
     }
 
-    final afterSnap = dailyLog?[endDayIso];
-    final beforeSnap = dailyLog?[beforeDayIso];
+    Map<String, dynamic>? nearestSnapOnOrBefore(String maxIso) {
+      String bestDay = '';
+      Map<String, dynamic>? bestSnap;
+      dailyLog?.forEach((dIso, snap) {
+        if (dIso.compareTo(maxIso) <= 0 && dIso.compareTo(bestDay) >= 0) {
+          bestDay = dIso;
+          bestSnap = snap;
+        }
+      });
+      return bestSnap;
+    }
+
+    int? latestLoggedDepth(String maxIso) {
+      String bestDay = '';
+      int? bestVal;
+      dailyLog?.forEach((dIso, snap) {
+        if (dIso.compareTo(maxIso) <= 0 && dIso.compareTo(bestDay) >= 0) {
+          final v = (snap['depth'] as num?)?.round();
+          if (v != null && v > 0) {
+            bestDay = dIso;
+            bestVal = v;
+          }
+        }
+      });
+      return bestVal;
+    }
+
+    final afterSnap = nearestSnapOnOrBefore(endDayIso);
+    final beforeSnap = nearestSnapOnOrBefore(beforeDayIso);
     final afterHist = histForIso(endDayIso);
     final beforeHist = histForIso(beforeDayIso);
 
-    final loggedAfterDepth = (afterSnap?['depth'] as num?)?.round();
+    final loggedAfterDepth =
+        (afterSnap?['depth'] as num?)?.round() ?? latestLoggedDepth(endDayIso);
     int depthAfter = endDayIso == todayIso
         ? math.max(resort.snowDepthMax, loggedAfterDepth ?? 0)
         : (loggedAfterDepth ?? afterHist?.snowDepthCm ?? resort.snowDepthMax);
@@ -827,7 +855,7 @@ class WeatherService {
       final resp = await http.get(
         uri,
         headers: const {
-          'User-Agent': 'COTA-Snow-App/1.3.13 (https://github.com/Aisasii12/cota-snow-tracker)',
+          'User-Agent': 'COTA-Snow-App/1.3.14 (https://github.com/Aisasii12/cota-snow-tracker)',
         },
       ).timeout(const Duration(seconds: 12));
       if (resp.statusCode != 200) return const {};

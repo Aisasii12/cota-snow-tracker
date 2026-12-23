@@ -225,7 +225,10 @@ class LastSnowfall {
 
       final fullCmp = aEnd.compareTo(bEnd);
       if (fullCmp != 0) return fullCmp > 0;
-      return newSnowCm > other.newSnowCm;
+      if (newSnowCm != other.newSnowCm) return newSnowCm > other.newSnowCm;
+      if (depthAfterCm != other.depthAfterCm) return depthAfterCm > other.depthAfterCm;
+      if (pistesAfter != other.pistesAfter) return pistesAfter > other.pistesAfter;
+      return kmAfter > other.kmAfter;
     }
 
     return effectiveDaysAgo < other.effectiveDaysAgo;

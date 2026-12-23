@@ -149,6 +149,7 @@
       let map = null;
       let currentData = null;
       let openFilter = 'all';        // 'all' | 'open' | 'closed'
+      let showPistes = true;
       let showLifts = true;
       let liftFilter = 'all';        // 'all' | 'open' | 'closed'
       let visiblePois = new Set(['wc', 'cafe', 'rental', 'school', 'parking', 'medical']);
@@ -287,6 +288,7 @@
         if (!currentData) return { type: 'FeatureCollection', features: [] };
         const filteredPistes = (currentData.pistes || []).filter(p => {
           if (activeGpsKind === 'piste' && activeGpsId && p.id === activeGpsId) return true;
+          if (!showPistes) return false;
           if (openFilter === 'open') return p.open === true;
           if (openFilter === 'closed') return p.open === false;
           return true;
@@ -409,7 +411,7 @@
             id: 'opensnow-bg',
             type: 'raster',
             source: 'opensnowmap',
-            paint: { 'raster-opacity': hasOsm ? 0.16 : 0.72 }
+            paint: { 'raster-opacity': showPistes ? (hasOsm ? 0.16 : 0.72) : 0 }
           },
           // Subtle translucent mask dimming terrain outside the ski resort perimeter
           {
@@ -677,7 +679,11 @@
         applyActiveGpsFilters();
         if (map.getLayer('opensnow-bg')) {
           const hasOsm = (currentData.pistes || []).length > 0;
-          map.setPaintProperty('opensnow-bg', 'raster-opacity', hasOsm ? 0.16 : 0.72);
+          map.setPaintProperty(
+            'opensnow-bg',
+            'raster-opacity',
+            showPistes ? (hasOsm ? 0.16 : 0.72) : 0
+          );
         }
 
         rebuildPoiMarkers();
@@ -908,6 +914,7 @@
         isDarkTheme = currentData.isDark !== false;
         is3DMode = currentData.is3D !== false;
         openFilter = currentData.openFilter || 'all';
+        showPistes = currentData.showPistes !== false;
         showLifts = currentData.showLifts !== false;
         liftFilter = currentData.liftFilter || 'all';
         visiblePois = new Set(currentData.visiblePois || ['wc', 'cafe', 'rental', 'school', 'parking', 'medical']);
@@ -977,6 +984,7 @@
       window.updateFilters = function (jsonStr) {
         const cfg = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr;
         if (cfg.openFilter !== undefined) openFilter = cfg.openFilter;
+        if (cfg.showPistes !== undefined) showPistes = cfg.showPistes;
         if (cfg.showLifts !== undefined) showLifts = cfg.showLifts;
         if (cfg.liftFilter !== undefined) liftFilter = cfg.liftFilter;
         if (cfg.visiblePois !== undefined) visiblePois = new Set(cfg.visiblePois);
@@ -1071,7 +1079,7 @@
         activeGpsKind = nextKind;
         activeGpsId = nextId;
         const needsSourceRefresh =
-          ((nextKind === 'piste' || prevKind === 'piste') && openFilter !== 'all') ||
+          ((nextKind === 'piste' || prevKind === 'piste') && (!showPistes || openFilter !== 'all')) ||
           ((nextKind === 'lift' || prevKind === 'lift') && (!showLifts || liftFilter !== 'all'));
         if (map && currentData && needsSourceRefresh) {
           applyGeoJsonData();
@@ -1086,7 +1094,7 @@
         activeGpsKind = null;
         activeGpsId = null;
         const needsSourceRefresh =
-          (prevKind === 'piste' && openFilter !== 'all') ||
+          (prevKind === 'piste' && (!showPistes || openFilter !== 'all')) ||
           (prevKind === 'lift' && (!showLifts || liftFilter !== 'all'));
         if (map && currentData && needsSourceRefresh) {
           applyGeoJsonData();

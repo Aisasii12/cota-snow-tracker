@@ -113,12 +113,26 @@ class OsmMapService {
   /// para pistas sin etiquetar, variantes, colores o enlaces en OpenStreetMap.
   static const Map<String, Map<String, _PisteOverride>> _pisteOverrides = {
     'alto-campoo': {
+      '259337100': _PisteOverride(name: 'El Chivo', difficulty: 'blue'),
+      '259337104': _PisteOverride(name: 'El Chivo', difficulty: 'blue'),
       '259337120': _PisteOverride(name: 'Variante de El Castro I'),
       '816800320': _PisteOverride(name: 'Las Hoyas (Itinerario)'),
       '816800324': _PisteOverride(name: 'Enlace rojo', isConnector: true),
     },
+    'astun': {
+      '166430949': _PisteOverride(name: 'Pista Salida'),
+      '232780007': _PisteOverride(name: 'Balsas'),
+      '259144821': _PisteOverride(name: 'Toboganes'),
+      '259144827': _PisteOverride(name: 'Pista Salida'),
+      '259200412': _PisteOverride(name: 'Balsas'),
+      '259200413': _PisteOverride(name: 'Enlace Anayet'),
+      '319983245': _PisteOverride(name: 'Pista Salida'),
+    },
     'baqueira-beret': {
       '333799719': _PisteOverride(name: 'Ta Baqueira 1'),
+    },
+    'boi-taull': {
+      '423216633': _PisteOverride(name: 'Vista Aneto', difficulty: 'black'),
     },
     'fuentes-de-invierno': {
       '329460114': _PisteOverride(name: 'Fuera de pistas'),
@@ -144,9 +158,11 @@ class OsmMapService {
       '296776821': _PisteOverride(name: "El Tub de l'Olla"),
       '296776823': _PisteOverride(name: 'Baixant de Port-Ainé'),
       '296776832': _PisteOverride(name: 'Prat dels Clots'),
+      '296776837': _PisteOverride(name: 'Enlace azul', isConnector: true),
       '296776838': _PisteOverride(name: "Planells de l'Olla"),
       '296776841': _PisteOverride(name: 'Passeig Port Ainé'),
       '296776843': _PisteOverride(name: 'Passeig Port Ainé'),
+      '422489229': _PisteOverride(name: 'Estadi'),
     },
     'puerto-navacerrada': {
       '254524817': _PisteOverride(name: 'Iniciación 1'),
@@ -162,6 +178,9 @@ class OsmMapService {
       '103442157': _PisteOverride(name: 'Guarramillas I'),
       '103442118': _PisteOverride(name: 'Pala Montañeros'),
     },
+    'sierra-bejar': {
+      '300567260': _PisteOverride(name: 'Valdesancho'),
+    },
     'sierra-nevada': {
       '1122956099': _PisteOverride(name: 'Principiantes 1'),
     },
@@ -173,7 +192,46 @@ class OsmMapService {
       '200681604': _PisteOverride(name: 'Salegares'),
       '200681605': _PisteOverride(name: 'Salegares 2'),
     },
+    'valgrande-pajares': {
+      '86441306': _PisteOverride(name: 'Muro'),
+    },
+    'valle-laciana-leitariegos': {
+      '53772917': _PisteOverride(name: 'Autovía de Arbas'),
+      '53772926': _PisteOverride(name: 'Autovía de Arbas'),
+      '54580012': _PisteOverride(name: 'Autovía de Arbas'),
+    },
   };
+
+  /// Pistas ajenas a la estación, trazos aislados o itinerarios de travesía a excluir.
+  static const Map<String, Set<String>> _ignoredPisteIds = {
+    'boi-taull': {'1303918100'}, // Tramo suelto a 1,46 km hacia Vall Fosca
+    'fuentes-de-invierno': {'1503527533'}, // Itinerario esquí de montaña a 1,68 km
+    'grandvalira': {'1122964916'}, // Martin Bonis (Porté-Puymorens)
+  };
+
+  /// Remontes desmantelados, cerrados o fuera del encuadre esquiable.
+  static const Map<String, Set<String>> _ignoredLiftIds = {
+    'boi-taull': {'1554552741'}, // Unfinished Uni-G detachable quad Vall Fosca
+    'cerler': {'1503685096'}, // Telecabina Benasque - Cerler
+    'la-molina': {'393890764', '393890765'}, // Antiguo Telesilla Turó de la Perdiu (cerrado)
+    'port-aine': {'179954332'}, // Telecadira Pic de l'Orri (retirado)
+    'port-del-comte': {
+      '153175074', // Telesquí Prat de l'Orri (Estivella cerrado)
+      '153175075', // Telesquí Clot Rodó
+      '153175077', // Telecadira l'Estivella
+      '153175079', // Telesquí els Carbassers
+    },
+  };
+
+  /// Límite este (longitud máxima) para recortar estaciones vecinas coladas en OSM.
+  static const Map<String, double> _resortMaxLon = {
+    'larra-belagua': -0.757, // Excluye la estación francesa vecina
+  };
+
+  static bool _exceedsMaxLon(List<List<double>> coords, double? maxLon) {
+    if (maxLon == null) return false;
+    return coords.any((pt) => pt[0] > maxLon);
+  }
 
   static Future<void> _ensureLoaded() async {
     if (_rawIndex != null) return;
@@ -441,6 +499,8 @@ class OsmMapService {
 
     final rawPistes = entry['pistes'] as List<dynamic>? ?? [];
     final overrides = _pisteOverrides[resort.id];
+    final ignoredPistes = _ignoredPisteIds[resort.id];
+    final maxLon = _resortMaxLon[resort.id];
     final hasAnyOriginalNamed = rawPistes.any(
       (p) => p is Map<String, dynamic> && ((p['n'] as String?) ?? '').trim().isNotEmpty,
     );
@@ -453,6 +513,7 @@ class OsmMapService {
     for (int i = 0; i < rawPistes.length; i++) {
       final p = rawPistes[i] as Map<String, dynamic>;
       final id = (p['id'] ?? 'p$i').toString();
+      if (ignoredPistes != null && ignoredPistes.contains(id)) continue;
       final ov = overrides?[id];
       final diff = ov?.difficulty ?? (p['d'] as String?) ?? 'blue';
       final rawName = (ov?.name ?? (p['n'] as String? ?? '')).trim();
@@ -460,6 +521,7 @@ class OsmMapService {
           .map((pt) => [(pt[0] as num).toDouble(), (pt[1] as num).toDouble()])
           .toList();
       if (coords.length < 2) continue;
+      if (_exceedsMaxLon(coords, maxLon)) continue;
       final lenKm = (p['l'] as num?)?.toDouble() ?? _polylineLengthKm(coords);
 
       if (ov?.isConnector == true) {
@@ -658,17 +720,23 @@ class OsmMapService {
     final pois = <OsmPoi>[];
 
     if (entry != null) {
+      final ignoredLifts = _ignoredLiftIds[resort.id];
+      final maxLon = _resortMaxLon[resort.id];
       final rawLifts = entry['lifts'] as List<dynamic>? ?? [];
       for (int i = 0; i < rawLifts.length; i++) {
         final l = rawLifts[i] as Map<String, dynamic>;
+        final liftId = (l['id'] ?? 'l$i').toString();
+        if (ignoredLifts != null && ignoredLifts.contains(liftId)) continue;
         final coords = (l['c'] as List<dynamic>)
             .map((pt) => [(pt[0] as num).toDouble(), (pt[1] as num).toDouble()])
             .toList();
         if (coords.length < 2) continue;
+        if (_exceedsMaxLon(coords, maxLon)) continue;
+
         final type = (l['t'] as String?) ?? 'chair';
         final rawName = (l['n'] as String? ?? '').trim();
         lifts.add(OsmLift(
-          id: (l['id'] ?? 'l$i').toString(),
+          id: liftId,
           name: rawName.isEmpty ? 'Remonte #${i + 1}' : rawName,
           type: type,
           coords: coords,
@@ -680,11 +748,13 @@ class OsmMapService {
       final rawPois = entry['pois'] as List<dynamic>? ?? [];
       for (int i = 0; i < rawPois.length; i++) {
         final po = rawPois[i] as Map<String, dynamic>;
+        final lon = (po['x'] as num).toDouble();
+        if (maxLon != null && lon > maxLon) continue;
         pois.add(OsmPoi(
-          id: 'poi-$i',
+          id: 'poi$i',
           type: (po['t'] as String?) ?? 'cafe',
-          name: (po['n'] as String? ?? 'Servicio').trim(),
-          lon: (po['x'] as num).toDouble(),
+          name: (po['n'] as String?) ?? 'Servicio',
+          lon: lon,
           lat: (po['y'] as num).toDouble(),
         ));
       }

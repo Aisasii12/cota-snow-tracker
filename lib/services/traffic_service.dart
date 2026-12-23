@@ -238,7 +238,7 @@ class TrafficService {
       final resp = await http.get(
         Uri.parse(url),
         headers: const {
-          'User-Agent': 'COTA-Snow-App/1.3.13',
+          'User-Agent': 'COTA-Snow-App/1.3.14',
           'Accept': 'application/xml, text/xml;q=0.9, */*;q=0.8',
         },
       ).timeout(const Duration(seconds: 12));

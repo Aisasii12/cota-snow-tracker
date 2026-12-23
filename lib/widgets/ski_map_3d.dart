@@ -34,6 +34,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
   String? _tileProxyBase;
 
   bool _is3D = true;
+  bool _showPistes = true;
   String _openFilter = 'all'; // 'all' | 'open' | 'closed'
   bool _showLifts = true;
   String _liftFilter = 'all'; // 'all' | 'open' | 'closed'
@@ -401,6 +402,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
       'isDark': isDark,
       'is3D': _is3D,
       'openFilter': _openFilter,
+      'showPistes': _showPistes,
       'showLifts': _showLifts,
       'liftFilter': _liftFilter,
       'visiblePois': _visiblePois.toList(),
@@ -439,6 +441,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
     if (ctrl == null || !_webReady) return;
     final cfg = {
       'openFilter': _openFilter,
+      'showPistes': _showPistes,
       'showLifts': _showLifts,
       'liftFilter': _liftFilter,
       'visiblePois': _visiblePois.toList(),
@@ -599,6 +602,38 @@ class _SkiMap3DState extends State<SkiMap3D> {
     }
   }
 
+  static int _difficultyOrder(String diff) {
+    switch (diff) {
+      case 'green':
+        return 0;
+      case 'blue':
+        return 1;
+      case 'red':
+        return 2;
+      case 'black':
+      default:
+        return 3;
+    }
+  }
+
+  static String _alphaKey(String raw) {
+    final s = raw.trim().toLowerCase();
+    const accents = {
+      'á': 'a', 'à': 'a', 'ä': 'a', 'â': 'a',
+      'é': 'e', 'è': 'e', 'ë': 'e', 'ê': 'e',
+      'í': 'i', 'ì': 'i', 'ï': 'i', 'î': 'i',
+      'ó': 'o', 'ò': 'o', 'ö': 'o', 'ô': 'o',
+      'ú': 'u', 'ù': 'u', 'ü': 'u', 'û': 'u',
+      'ñ': 'n', 'ç': 'c',
+    };
+    final buf = StringBuffer();
+    for (int i = 0; i < s.length; i++) {
+      final ch = s[i];
+      buf.write(accents[ch] ?? ch);
+    }
+    return buf.toString();
+  }
+
   static IconData poiIcon(String type) {
     switch (type) {
       case 'wc':
@@ -651,13 +686,28 @@ class _SkiMap3DState extends State<SkiMap3D> {
       if (_openFilter == 'open') return e.open;
       if (_openFilter == 'closed') return !e.open;
       return true;
-    }).toList();
+    }).toList()
+      ..sort((a, b) {
+        // 1) Verde -> Azul -> Roja -> Negra
+        final diffCmp = _difficultyOrder(a.difficulty).compareTo(_difficultyOrder(b.difficulty));
+        if (diffCmp != 0) return diffCmp;
+        // 2) Abiertas primero, cerradas después
+        if (a.open != b.open) return a.open ? -1 : 1;
+        // 3) Orden alfabético A -> Z (sin tildes)
+        return _alphaKey(a.name).compareTo(_alphaKey(b.name));
+      });
 
     final filteredLifts = allLifts.where((e) {
       if (_liftFilter == 'open') return e.open;
       if (_liftFilter == 'closed') return !e.open;
       return true;
-    }).toList();
+    }).toList()
+      ..sort((a, b) {
+        // 1) Abiertos primero, cerrados después
+        if (a.open != b.open) return a.open ? -1 : 1;
+        // 2) Orden alfabético A -> Z (sin tildes)
+        return _alphaKey(a.name).compareTo(_alphaKey(b.name));
+      });
 
     final mapViewport = ClipRRect(
       borderRadius: BorderRadius.circular(14),
@@ -794,6 +844,20 @@ class _SkiMap3DState extends State<SkiMap3D> {
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
+                _toggleLayerChip(
+                  'Pistas (${listedPistes.length})',
+                  Icons.downhill_skiing_rounded,
+                  _showPistes,
+                  () {
+                    widget.onTapHaptic?.call();
+                    setState(() {
+                      _showPistes = !_showPistes;
+                      if (!_showPistes) _selectedPiste = null;
+                    });
+                    _pushFiltersToWebView();
+                  },
+                ),
+                const SizedBox(width: 6),
                 _statusFilterChip('Todas (${listedPistes.length})', 'all'),
                 _statusFilterChip('Abiertas ($openCount)', 'open'),
                 _statusFilterChip('Cerradas ($closedCount)', 'closed'),
@@ -862,7 +926,7 @@ class _SkiMap3DState extends State<SkiMap3D> {
             const SizedBox(height: 10),
             _buildPoiInspector(_selectedPoi!, p),
           ],
-          if (filteredPistes.isNotEmpty) ...[
+          if (_showPistes && filteredPistes.isNotEmpty) ...[
             const SizedBox(height: 10),
             SizedBox(
               height: 32,
@@ -1328,13 +1392,21 @@ class _SkiMap3DState extends State<SkiMap3D> {
 
   Widget _statusFilterChip(String label, String key) {
     final p = context.cota;
-    final active = _openFilter == key;
+    final active = _showPistes && _openFilter == key;
     return Padding(
       padding: const EdgeInsets.only(right: 6),
       child: GestureDetector(
         onTap: () {
           widget.onTapHaptic?.call();
-          setState(() => _openFilter = key);
+          setState(() {
+            _showPistes = true;
+            _openFilter = key;
+            if (_selectedPiste != null &&
+                ((key == 'open' && !_selectedPiste!.open) ||
+                    (key == 'closed' && _selectedPiste!.open))) {
+              _selectedPiste = null;
+            }
+          });
           _pushFiltersToWebView();
         },
         child: Container(

@@ -1,7 +1,7 @@
 name: cota_snow
 description: COTA — Tracker minimalista de nevadas, mapas 3D de pistas, carreteras y webcams para estaciones de esquí de España y Andorra.
 publish_to: 'none'
-version: 1.3.13+18
+version: 1.3.14+19
 
 environment:
   sdk: ^3.10.0

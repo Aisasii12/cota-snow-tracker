@@ -173,6 +173,29 @@ def merge_day_entry(prev: dict | None, new: dict, is_today: bool) -> dict:
     return out
 
 
+def _latest_depth_on_or_before(daily_map: dict[str, dict], iso_day: str) -> int | None:
+    best_day = ""
+    best_depth: int | None = None
+    for d_iso, snap in daily_map.items():
+        if not isinstance(snap, dict) or d_iso > iso_day:
+            continue
+        depth = snap.get("depth")
+        if isinstance(depth, (int, float)) and depth > 0 and d_iso >= best_day:
+            best_day = d_iso
+            best_depth = int(round(depth))
+    return best_depth
+
+
+def _nearest_snap_on_or_before(daily_map: dict[str, dict], iso_day: str) -> dict:
+    best_day = ""
+    best_snap: dict = {}
+    for d_iso, snap in daily_map.items():
+        if isinstance(snap, dict) and d_iso <= iso_day and d_iso >= best_day:
+            best_day = d_iso
+            best_snap = snap
+    return best_snap
+
+
 def fill_closed_depth_gaps(
     resorts_map: dict[str, dict[str, dict]], max_gap_days: int = 10
 ) -> None:
@@ -285,13 +308,16 @@ def _build_last_snowfall_payload(
     end_dt = date.fromisoformat(end_day)
     days_ago = max(0, (today - end_dt).days)
 
-    after_snap = daily_map.get(end_day) or {}
+    after_snap = _nearest_snap_on_or_before(daily_map, end_day)
     before_day = (date.fromisoformat(start_day) - timedelta(days=1)).isoformat()
-    before_snap = daily_map.get(before_day) or {}
+    before_snap = _nearest_snap_on_or_before(daily_map, before_day)
 
-    depth_after = int(after_snap.get("depth") or cm_rounded)
-    if depth_after < cm_rounded:
-        depth_after = cm_rounded
+    logged_after_depth = _latest_depth_on_or_before(daily_map, end_day)
+    depth_after = (
+        max(logged_after_depth, cm_rounded)
+        if logged_after_depth is not None
+        else cm_rounded
+    )
     depth_before = max(0, depth_after - cm_rounded)
 
     pistes_after = int(after_snap.get("pistes") or 0)
