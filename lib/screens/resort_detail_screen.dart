@@ -789,10 +789,10 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                                         : 'Sin tarjeta')
                                     : 'Sin tarifa',
                                 footRight: forfaitQuote != null
-                                  ? (forfaitQuote.isOffSeasonStandard
-                                      ? 'Temp. ant.'
-                                      : '${forfaitQuote.isLiveDaily ? 'Hoy · ' : ''}${forfaitQuote.insuranceIncludedInPass ? 'Seg. incl.' : (forfaitQuote.insuranceRequested && forfaitQuote.insurancePrice > 0 ? 'Con seg.' : 'Sin seg.')}')
-                                  : '—',
+                                    ? (forfaitQuote.isOffSeasonStandard
+                                        ? 'Temp. ant.'
+                                        : '${forfaitQuote.isLiveDaily ? (forfaitQuote.isForTomorrow ? 'Mañ. · ' : 'Hoy · ') : ''}${forfaitQuote.insuranceIncludedInPass ? 'Seg. incl.' : (forfaitQuote.insuranceRequested && forfaitQuote.insurancePrice > 0 ? 'Con seg.' : 'Sin seg.')}')
+                                    : '—',
                               ),
                             ),
                           ],
