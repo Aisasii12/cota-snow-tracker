@@ -2,7 +2,7 @@
   "date": "2026-12-24",
   "targetDate": "2026-12-25",
   "targetDay": "tomorrow",
-  "updatedAtUtc": "2026-12-24T18:44:03Z",
+  "updatedAtUtc": "2026-12-24T19:11:48Z",
   "season": "2026-2027",
   "seasonMode": "high",
   "resorts": {
@@ -24,7 +24,8 @@
         "mayor +70": 5.0
       },
       "targetDate": "2026-12-25",
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "consecutiveMisses": 0
     },
     "aransa": {
       "mode": "live_official",
@@ -42,7 +43,8 @@
         "veterano": 9.0
       },
       "targetDate": "2026-12-25",
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "consecutiveMisses": 0
     },
     "astun": {
       "mode": "live_official",
@@ -60,7 +62,8 @@
         "sénior": 46.5
       },
       "targetDate": "2026-12-25",
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "consecutiveMisses": 0
     },
     "baqueira-beret": {
       "mode": "live_official",
@@ -76,7 +79,8 @@
         "infantil": 49.0
       },
       "targetDate": "2026-12-25",
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "consecutiveMisses": 0
     },
     "boi-taull": {
       "mode": "live_official",
@@ -100,7 +104,8 @@
         "veterano ii": 7.0
       },
       "targetDate": "2026-12-25",
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "consecutiveMisses": 0
     },
     "candanchu": {
       "mode": "live_official",
@@ -118,7 +123,8 @@
         "sénior": 46.5
       },
       "targetDate": "2026-12-25",
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "consecutiveMisses": 0
     },
     "cerler": {
       "mode": "live_official",
@@ -138,7 +144,8 @@
         "veterano": 47.0
       },
       "targetDate": "2026-12-25",
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "consecutiveMisses": 0
     },
     "espot-esqui": {
       "mode": "live_official",
@@ -161,7 +168,8 @@
         "veterano ii": 14.0
       },
       "targetDate": "2026-12-25",
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "consecutiveMisses": 0
     },
     "formigal-panticosa": {
       "mode": "live_official",
@@ -181,7 +189,8 @@
         "veterano": 50.5
       },
       "targetDate": "2026-12-25",
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "consecutiveMisses": 0
     },
     "fuentes-de-invierno": {
       "mode": "live_official",
@@ -199,7 +208,8 @@
         "veterano": 22.0
       },
       "targetDate": "2026-12-25",
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "consecutiveMisses": 0
     },
     "grandvalira": {
       "mode": "live_official",
@@ -217,7 +227,8 @@
         "infantil": 48.27
       },
       "targetDate": "2026-12-25",
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "consecutiveMisses": 0
     },
     "guils-fontanera": {
       "mode": "live_official",
@@ -235,7 +246,12 @@
         "veterano": 9.0
       },
       "targetDate": "2026-12-25",
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "consecutiveMisses": 0
+    },
+    "javalambre": {
+      "stale": true,
+      "consecutiveMisses": 1
     },
     "la-molina": {
       "mode": "live_official",
@@ -255,7 +271,8 @@
         "veterano ii": 12.0
       },
       "targetDate": "2026-12-25",
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "consecutiveMisses": 0
     },
     "llessui-lles": {
       "mode": "live_official",
@@ -273,7 +290,8 @@
         "veterano": 9.0
       },
       "targetDate": "2026-12-25",
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "consecutiveMisses": 0
     },
     "masella": {
       "mode": "live_official",
@@ -297,7 +315,8 @@
         "veterano ii": 10.0
       },
       "targetDate": "2026-12-25",
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "consecutiveMisses": 0
     },
     "ordino-arcalis": {
       "mode": "live_official",
@@ -315,7 +334,8 @@
         "infantil": 41.0
       },
       "targetDate": "2026-12-25",
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "consecutiveMisses": 0
     },
     "pal-arinsal": {
       "mode": "live_official",
@@ -333,7 +353,8 @@
         "infantil": 42.0
       },
       "targetDate": "2026-12-25",
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "consecutiveMisses": 0
     },
     "port-aine": {
       "mode": "live_official",
@@ -357,7 +378,8 @@
         "veterano ii": 7.0
       },
       "targetDate": "2026-12-25",
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "consecutiveMisses": 0
     },
     "san-isidro": {
       "mode": "live_official",
@@ -375,7 +397,8 @@
         "veterano": 26.0
       },
       "targetDate": "2026-12-25",
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "consecutiveMisses": 0
     },
     "sierra-nevada": {
       "mode": "live_official",
@@ -390,7 +413,8 @@
         "sénior": 64.68
       },
       "targetDate": "2026-12-25",
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "consecutiveMisses": 0
     },
     "somport-candanchu": {
       "mode": "live_official",
@@ -404,7 +428,8 @@
         "adulto": 12.0
       },
       "targetDate": "2026-12-25",
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "consecutiveMisses": 0
     },
     "tavascan": {
       "mode": "live_official",
@@ -420,7 +445,8 @@
         "infantil": 18.0
       },
       "targetDate": "2026-12-25",
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "consecutiveMisses": 0
     },
     "tuixent-la-vansa": {
       "mode": "live_official",
@@ -438,7 +464,8 @@
         "veterano": 9.0
       },
       "targetDate": "2026-12-25",
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "consecutiveMisses": 0
     },
     "valdelinares": {
       "mode": "live_official",
@@ -458,7 +485,8 @@
         "veterano": 34.0
       },
       "targetDate": "2026-12-25",
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "consecutiveMisses": 0
     },
     "valdesqui": {
       "mode": "live_official",
@@ -476,7 +504,8 @@
         "veterano": 41.0
       },
       "targetDate": "2026-12-25",
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "consecutiveMisses": 0
     },
     "valdezcaray": {
       "mode": "live_official",
@@ -496,7 +525,8 @@
         "menor": 4.0
       },
       "targetDate": "2026-12-25",
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "consecutiveMisses": 0
     },
     "valgrande-pajares": {
       "mode": "live_official",
@@ -514,7 +544,8 @@
         "veterano": 25.0
       },
       "targetDate": "2026-12-25",
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "consecutiveMisses": 0
     },
     "vall-de-nuria": {
       "mode": "live_official",
@@ -536,7 +567,8 @@
         "veterano ii": 7.0
       },
       "targetDate": "2026-12-25",
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "consecutiveMisses": 0
     },
     "valle-laciana-leitariegos": {
       "mode": "live_official",
@@ -554,7 +586,8 @@
         "veterano": 16.0
       },
       "targetDate": "2026-12-25",
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "consecutiveMisses": 0
     },
     "vallter-2000": {
       "mode": "live_official",
@@ -578,7 +611,8 @@
         "veterano ii": 7.0
       },
       "targetDate": "2026-12-25",
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "consecutiveMisses": 0
     }
   }
 }
