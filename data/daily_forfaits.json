@@ -2,7 +2,7 @@
   "date": "2026-12-24",
   "targetDate": "2026-12-25",
   "targetDay": "tomorrow",
-  "updatedAtUtc": "2026-12-24T18:35:29Z",
+  "updatedAtUtc": "2026-12-24T18:44:03Z",
   "season": "2026-2027",
   "seasonMode": "high",
   "resorts": {
@@ -120,6 +120,26 @@
       "targetDate": "2026-12-25",
       "updatedDate": "2026-12-24"
     },
+    "cerler": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "aramon.com (mañana)",
+      "tiers": {
+        "adulto": 59.0,
+        "infantil": 47.0,
+        "chiquitín": 10.0,
+        "veterano": 47.0
+      },
+      "lastSeasonStandard": {
+        "adulto": 59.0,
+        "infantil": 47.0,
+        "chiquitín": 10.0,
+        "veterano": 47.0
+      },
+      "targetDate": "2026-12-25",
+      "updatedDate": "2026-12-24"
+    },
     "espot-esqui": {
       "mode": "live_official",
       "season": "2026-2027",
@@ -139,6 +159,26 @@
         "veterano i": 28.5,
         "menor": 7.0,
         "veterano ii": 14.0
+      },
+      "targetDate": "2026-12-25",
+      "updatedDate": "2026-12-24"
+    },
+    "formigal-panticosa": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "aramon.com (mañana)",
+      "tiers": {
+        "adulto": 63.0,
+        "infantil": 50.5,
+        "chiquitín": 10.0,
+        "veterano": 50.5
+      },
+      "lastSeasonStandard": {
+        "adulto": 63.0,
+        "infantil": 50.5,
+        "chiquitín": 10.0,
+        "veterano": 50.5
       },
       "targetDate": "2026-12-25",
       "updatedDate": "2026-12-24"
@@ -396,6 +436,26 @@
         "adulto": 17.5,
         "infantil": 9.0,
         "veterano": 9.0
+      },
+      "targetDate": "2026-12-25",
+      "updatedDate": "2026-12-24"
+    },
+    "valdelinares": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "aramon.com (mañana)",
+      "tiers": {
+        "adulto": 42.5,
+        "infantil": 34.0,
+        "chiquitín": 10.0,
+        "veterano": 34.0
+      },
+      "lastSeasonStandard": {
+        "adulto": 42.5,
+        "infantil": 34.0,
+        "chiquitín": 10.0,
+        "veterano": 34.0
       },
       "targetDate": "2026-12-25",
       "updatedDate": "2026-12-24"
