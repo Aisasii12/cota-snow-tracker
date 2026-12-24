@@ -618,8 +618,10 @@ def scrape_fgc_pirineu365(slug: str, browser: _BrowserSession, today: date) -> d
                             dyn_tiers["infantil"] = c
                     if dyn_tiers:
                         return {"tiers": dyn_tiers, "source": "pirineu365.cat (dinámico)"}
-        except Exception:
-            pass
+                    browser.log_miss_details(f"fgc-{slug}", page, json_urls)
+        except Exception as exc:
+            if browser.debug:
+                print(f"  [DEBUG fgc-{slug} EXC] {type(exc).__name__}: {exc}")
         finally:
             if pair is not None:
                 try:
