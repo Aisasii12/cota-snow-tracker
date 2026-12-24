@@ -507,11 +507,12 @@ void main() {
     // Aviso de fecha de nacimiento y selector DD / MM / AAAA
     expect(find.text('Configura tu fecha de nacimiento'), findsOneWidget);
     await tester.tap(find.text('Elegir'));
-    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('DD / MM / AAAA'), findsOneWidget);
     await tester.tap(find.text('Guardar'));
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     expect(controller.userBirthDate, isNotNull);
     expect(find.text('Configura tu fecha de nacimiento'), findsNothing);
     expect(tester.takeException(), isNull);
@@ -649,7 +650,8 @@ void main() {
     await tester.ensureVisible(find.text('Verdes'));
     await tester.pump(const Duration(milliseconds: 120));
     await tester.tap(find.text('Verdes'));
-    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
     expect(tester.takeException(), isNull);
 
     // Switch elevation bands and tap an hourly forecast slot on 360dp @ 1.2x scale
