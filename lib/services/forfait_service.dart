@@ -234,6 +234,26 @@ class ForfaitService {
             remoteMode == 'live_official' &&
             remoteUpdated == todayIso &&
             remote['stale'] != true;
+      } else if (!effectiveOffSeason && canUseLiveTiers && profile.isDynamic) {
+        final liveAdult = _matchTierPrice(tierMap, 'adulto') ??
+            (remote['adult'] is num ? (remote['adult'] as num).toDouble() : null);
+        ForfaitAgeTier? refAdultTier;
+        for (final t in profile.tiers) {
+          if (t.label.toLowerCase().contains('adult')) {
+            refAdultTier = t;
+            break;
+          }
+        }
+        final refAdultPrice = refAdultTier == null
+            ? 0.0
+            : (highSeason ? refAdultTier.highPrice : refAdultTier.lowPrice);
+        if (liveAdult != null && refAdultPrice > 0 && basePrice > 0) {
+          final ratio = (liveAdult / refAdultPrice).clamp(0.55, 1.45);
+          basePrice = ((basePrice * ratio) * 2).round() / 2.0;
+          isLiveDaily = remoteMode == 'live_official' &&
+              remoteUpdated == todayIso &&
+              remote['stale'] != true;
+        }
       } else if (!effectiveOffSeason && canUseLiveTiers) {
         final lbl = selectedTier.label.toLowerCase();
         if (lbl.contains('adult') && remote['adult'] is num) {

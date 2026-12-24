@@ -43,7 +43,7 @@ jobs:
           python3 -m playwright install --with-deps chromium
 
       - name: Update daily forfait prices (official websites)
-        run: python3 scripts/update_daily_forfaits.py --use-browser
+        run: python3 scripts/update_daily_forfaits.py --use-browser --debug
 
       - name: Commit & push updated daily data
         run: |
