@@ -267,26 +267,35 @@ def extract_tiers_from_json_payloads(
 
 
 class _BrowserSession:
-    def __init__(self, enabled: bool) -> None:
+    def __init__(self, enabled: bool, debug: bool = False) -> None:
         self.enabled = enabled
+        self.debug = debug
         self._pw = None
         self._browser = None
+        self._failed = False
 
     def _ensure_browser(self):
-        if not self.enabled:
+        if not self.enabled or self._failed:
             return None
         if self._browser is None:
-            from playwright.sync_api import sync_playwright  # type: ignore
+            try:
+                from playwright.sync_api import sync_playwright  # type: ignore
 
-            self._pw = sync_playwright().start()
-            self._browser = self._pw.chromium.launch(
-                headless=True,
-                args=[
-                    "--disable-blink-features=AutomationControlled",
-                    "--no-sandbox",
-                    "--disable-dev-shm-usage",
-                ],
-            )
+                self._pw = sync_playwright().start()
+                self._browser = self._pw.chromium.launch(
+                    headless=True,
+                    args=[
+                        "--disable-blink-features=AutomationControlled",
+                        "--no-sandbox",
+                        "--disable-dev-shm-usage",
+                    ],
+                )
+                if self.debug:
+                    print("  [BROWSER] Chromium headless arrancado correctamente")
+            except Exception as exc:
+                self._failed = True
+                print(f"  [BROWSER ERROR] No se pudo arrancar Playwright/Chromium: {exc}")
+                return None
         return self._browser
 
     def new_page(self):
@@ -302,6 +311,11 @@ class _BrowserSession:
         page = context.new_page()
         page.set_default_timeout(15000)
         return context, page
+
+    @staticmethod
+    def latest_page(context, fallback_page):
+        pages = context.pages
+        return pages[-1] if pages else fallback_page
 
     @staticmethod
     def dismiss_cookies(page) -> None:
@@ -328,8 +342,9 @@ class _BrowserSession:
                 continue
 
     @staticmethod
-    def attach_json_collector(page) -> list[Any]:
+    def attach_json_collector(context) -> tuple[list[Any], list[str]]:
         collected: list[Any] = []
+        interesting_urls: list[str] = []
 
         def on_response(resp) -> None:
             try:
@@ -347,14 +362,32 @@ class _BrowserSession:
                     )
                 ):
                     return
-                if len(collected) >= 40:
+                if any(
+                    kw in url_l
+                    for kw in ("price", "precio", "tarif", "forfait", "pass", "calendar", "product", "ticket", "ski")
+                ):
+                    if len(interesting_urls) < 8:
+                        interesting_urls.append(resp.url[:140])
+                if len(collected) >= 50:
                     return
                 collected.append(resp.json())
             except Exception:
                 pass
 
-        page.on("response", on_response)
-        return collected
+        context.on("response", on_response)
+        return collected, interesting_urls
+
+    def log_miss_details(self, tag: str, page, json_urls: list[str]) -> None:
+        if not self.debug:
+            return
+        try:
+            title = (page.title() or "").strip()
+            body = re.sub(r"\s+", " ", page.inner_text("body")).strip()
+            euro_hits = re.findall(r".{0,20}\d{1,3}(?:[.,]\d{1,2})?\s*€.{0,12}", body)[:6]
+            print(f"  [DEBUG {tag}] url={page.url} | title={title!r} | json={json_urls}")
+            print(f"  [DEBUG {tag}] euros={euro_hits} | sample={body[:220]!r}")
+        except Exception as exc:
+            print(f"  [DEBUG {tag}] sin lectura DOM: {exc}")
 
     def close(self) -> None:
         try:
@@ -365,27 +398,52 @@ class _BrowserSession:
         except Exception:
             pass
 
-
 # ── EXTRACTORES HTML OFICIALES ───────────────────────────────────────────────
 
-def scrape_baqueira() -> dict[str, Any] | None:
-    raw = fetch_html("https://www.baqueira.es/es/tarifas")
-    if not raw:
+def scrape_baqueira(browser: _BrowserSession) -> dict[str, Any] | None:
+    url = "https://www.baqueira.es/es/tarifas"
+    raw = fetch_html(url)
+    txt = clean_text(raw) if raw else ""
+
+    if "1 DÍA ADULTO" not in txt.upper() and "1 DIA ADULTO" not in txt.upper():
+        pair = browser.new_page()
+        if pair is not None:
+            ctx, page = pair
+            try:
+                page.goto(url, wait_until="domcontentloaded", timeout=22000)
+                page.wait_for_timeout(2500)
+                browser.dismiss_cookies(page)
+                txt = re.sub(r"\s+", " ", page.inner_text("body")).strip()
+            except Exception:
+                pass
+            finally:
+                try:
+                    ctx.close()
+                except Exception:
+                    pass
+
+    if not txt:
         return None
-    txt = clean_text(raw)
     adult_pass, _ = find_two_prices_after(txt, r"1\s*D[ÍI]A\s+ADULTO", 30, 110)
     if adult_pass is None:
         adult_pass = find_price_after(txt, r"1\s*D[ÍI]A\s+ADULTO", 30, 110)
     child_pass, _ = find_two_prices_after(txt, r"1\s*D[ÍI]A\s+INFANTIL", 20, 90)
     if child_pass is None:
         child_pass = find_price_after(txt, r"1\s*D[ÍI]A\s+INFANTIL", 20, 90)
+    m_esp = re.search(r"ESPECIALES(.*?)(?:SEGUROS|$)", txt, re.I)
+    senior_day = find_price_after(m_esp.group(1), r"SENIOR", 1, 30) if m_esp else None
+    baby_day = find_price_after(m_esp.group(1), r"BABY", 1, 30) if m_esp else None
+
     tiers: dict[str, float] = {}
     if adult_pass:
         tiers["adulto"] = adult_pass
     if child_pass:
         tiers["infantil"] = child_pass
+    if senior_day:
+        tiers["sénior"] = senior_day
+    if baby_day:
+        tiers["baby"] = baby_day
     return {"tiers": tiers, "source": "baqueira.es"} if tiers else None
-
 
 def scrape_fgc_static_table(slug: str) -> dict[str, Any] | None:
     if slug == "valldenuria":
@@ -399,7 +457,7 @@ def scrape_fgc_static_table(slug: str) -> dict[str, Any] | None:
                 continue
             txt = clean_text(raw)
             m = re.search(
-                r"FORFAIT\s+DE\s+D[ÍI]A\s*\+\s*CREMALLERA(.*?)(?:Tarifas|Comprar|$)",
+                r"(?:Ver\s+tarifas|Ver\s+tarifes)?\s*1\s*d[íi]a\s+(?:Tipo|Tipus)\s+(?:Precio|Preu)(.*?)(?:Desde\s+\d|Des\s+de\s+\d|2\s*d[íi][ae]s|1\s*tarde|1\s*tarda|1\s*d[íi]a\s*[–-]|$)",
                 txt,
                 re.I,
             )
@@ -480,7 +538,7 @@ def scrape_fgc_pirineu365(slug: str, browser: _BrowserSession, today: date) -> d
             pair = browser.new_page()
             if pair is not None:
                 ctx, page = pair
-                json_hits = browser.attach_json_collector(page)
+                json_hits, json_urls = browser.attach_json_collector(ctx)
                 page.goto(url, wait_until="domcontentloaded", timeout=20000)
                 page.wait_for_timeout(1800)
                 browser.dismiss_cookies(page)
@@ -1029,9 +1087,9 @@ def main() -> None:
             shared_cache[key] = fn()
         return shared_cache[key]
 
-    browser = _BrowserSession(args.use_browser)
+    browser = _BrowserSession(args.use_browser, debug=args.debug)
     scrapers: dict[str, Any] = {
-        "baqueira-beret": scrape_baqueira,
+        "baqueira-beret": lambda: scrape_baqueira(browser),
         "la-molina": lambda: scrape_fgc_pirineu365("lamolina", browser, today),
         "boi-taull": lambda: scrape_fgc_pirineu365("boitaull", browser, today),
         "port-aine": lambda: scrape_fgc_pirineu365("portaine", browser, today),
