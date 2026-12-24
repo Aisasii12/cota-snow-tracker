@@ -404,8 +404,9 @@ class _BrowserSession:
                 const t = (el.innerText || el.value || el.textContent || '').trim().replace(/\s+/g, ' ');
                 if (!t || t.length > 35) continue;
                 if (re.test(t)) {
+                    const s = window.getComputedStyle(el);
                     const r = el.getBoundingClientRect();
-                    if (r.width > 15 && r.height > 12) {
+                    if (s.display !== 'none' && s.visibility !== 'hidden' && parseFloat(s.opacity || '1') > 0.1 && r.width > 15 && r.height > 12) {
                         el.click();
                         return t;
                     }
@@ -439,8 +440,6 @@ class _BrowserSession:
 
         def on_response(resp) -> None:
             try:
-                if resp.status != 200:
-                    return
                 url_l = resp.url.lower()
                 if any(skip in url_l for skip in skip_hosts):
                     return
@@ -449,9 +448,10 @@ class _BrowserSession:
                 is_xhr = resp.request.resource_type in ("xhr", "fetch")
                 if not is_json_ct and not is_xhr:
                     return
-                if len(api_urls) < 16 and resp.url not in api_urls:
-                    api_urls.append(resp.url[:160])
-                if len(collected) >= 60:
+                entry = f"{resp.status} {resp.url[:140]}"
+                if len(api_urls) < 16 and entry not in api_urls:
+                    api_urls.append(entry)
+                if resp.status != 200 or len(collected) >= 60:
                     return
                 if is_json_ct:
                     collected.append(resp.json())
@@ -948,9 +948,8 @@ def scrape_aramon_dynamic(
 ) -> dict[str, Any] | None:
     """
     Flujo real en aramon.com:
-    - Oculta capa de cookies y cierra cualquier aviso 'Entendido' (p.ej. Horario de Navidad).
-    - Pulsa la tarjeta concreta 'Un día' (elemento más interno, nunca el contenedor de las 4).
-    - Pulsa 'Hoy' o 'Mañana' con clic real de ratón y lee el precio real + tramos en Paso 2.
+    - Cierra TODOS los avisos 'Entendido' realmente visibles (usando Playwright is_visible).
+    - Pulsa 'Un día' y después el botón visible 'Hoy' o 'Mañana' para leer el precio real.
     """
     if not browser.enabled:
         return None
@@ -960,41 +959,58 @@ def scrape_aramon_dynamic(
     day_tag = "mañana" if is_tomorrow else "hoy"
     pair = None
 
-    def close_aramon_popups(page) -> None:
+    def close_aramon_popups(page) -> int:
+        closed = 0
         for _ in range(3):
-            closed = page.evaluate(
-                r"""() => {
-                    const els = Array.from(document.querySelectorAll('button, a, div, span'));
-                    for (const el of els) {
-                        if (el.children.length > 2) continue;
-                        const t = (el.innerText || '').trim().toLowerCase();
-                        if (t === 'entendido' || t === '¡entendido!' || t === 'no, seguir comprando') {
-                            const s = window.getComputedStyle(el);
-                            const r = el.getBoundingClientRect();
-                            if (s.display !== 'none' && s.visibility !== 'hidden' && r.width > 15 && r.height > 12) {
-                                el.click();
-                                return t;
-                            }
-                        }
-                    }
-                    return null;
-                }"""
-            )
-            if not closed:
+            found_this_pass = False
+            for sel in [
+                "button:has-text('Entendido')",
+                "a:has-text('Entendido')",
+                "button:has-text('No, seguir comprando')",
+            ]:
+                try:
+                    locs = page.locator(sel)
+                    cnt = locs.count()
+                    for idx in range(cnt):
+                        item = locs.nth(idx)
+                        if item.is_visible(timeout=250):
+                            item.click(timeout=1500, force=True)
+                            page.wait_for_timeout(450)
+                            closed += 1
+                            found_this_pass = True
+                except Exception:
+                    continue
+            if not found_this_pass:
                 break
-            page.wait_for_timeout(450)
+        return closed
 
-    def click_innermost_text(page, exact_or_prefix: str, max_len: int = 70) -> str | None:
+    def click_visible_button(page, exact_text: str) -> str | None:
+        for sel in [
+            f"button:text-is('{exact_text}')",
+            f"[role='button']:text-is('{exact_text}')",
+            f"label:text-is('{exact_text}')",
+        ]:
+            try:
+                locs = page.locator(sel)
+                for idx in range(locs.count()):
+                    item = locs.nth(idx)
+                    if item.is_visible(timeout=300):
+                        item.scroll_into_view_if_needed(timeout=1500)
+                        item.click(timeout=2000)
+                        return f"{sel}#{idx}"
+            except Exception:
+                continue
+
         rect = page.evaluate(
-            r"""({needle, maxLen}) => {
+            r"""(needle) => {
                 const low = needle.toLowerCase();
                 const all = Array.from(document.querySelectorAll('button, label, div, li, span, p, h3, h4, a'));
                 const matches = [];
                 for (const el of all) {
                     const s = window.getComputedStyle(el);
-                    if (s.display === 'none' || s.visibility === 'hidden' || parseFloat(s.opacity || '1') <= 0.05) continue;
+                    if (s.display === 'none' || s.visibility === 'hidden' || parseFloat(s.opacity || '1') <= 0.1) continue;
                     const t = (el.innerText || '').trim().replace(/\s+/g, ' ');
-                    if (!t || t.length > maxLen) continue;
+                    if (!t || t.length > 65) continue;
                     const tl = t.toLowerCase();
                     if (tl === low || tl.startsWith(low + ' ')) {
                         const r = el.getBoundingClientRect();
@@ -1010,7 +1026,7 @@ def scrape_aramon_dynamic(
                 const r = pick.getBoundingClientRect();
                 return {x: r.left + r.width / 2, y: r.top + r.height / 2, t: matches[0].t, tag: pick.tagName};
             }""",
-            {"needle": exact_or_prefix, "maxLen": max_len},
+            exact_text,
         )
         if not rect:
             return None
@@ -1042,21 +1058,24 @@ def scrape_aramon_dynamic(
         except Exception:
             pass
 
-        close_aramon_popups(page)
+        popups_closed = close_aramon_popups(page)
 
-        # Selecciona la tarjeta específica 'Un día' (max_len=65 evita el contenedor de las 4 opciones)
-        clicked_1d = click_innermost_text(page, "Un día", max_len=65)
+        clicked_1d = click_visible_button(page, "Un día")
         page.wait_for_timeout(1200)
-        close_aramon_popups(page)
+        popups_closed += close_aramon_popups(page)
 
-        # Selecciona 'Hoy' o 'Mañana'
-        clicked_day = click_innermost_text(page, day_label, max_len=25)
-        page.wait_for_timeout(800)
-        close_aramon_popups(page)
+        if not page.locator(f"button:has-text('{day_label}')").first.is_visible(timeout=400):
+            clicked_1d = click_visible_button(page, "Un día") or clicked_1d
+            page.wait_for_timeout(1200)
+            popups_closed += close_aramon_popups(page)
+
+        clicked_day = click_visible_button(page, day_label)
+        page.wait_for_timeout(1000)
+        popups_closed += close_aramon_popups(page)
 
         adult_price: float | None = None
         saw_zero = False
-        for _ in range(14):
+        for _ in range(16):
             page.wait_for_timeout(500)
             body = re.sub(r"\s+", " ", page.inner_text("body")).strip()
             for m in re.finditer(r"Precio\s+adulto\s*:\s*(\d{1,3}(?:[.,]\d{1,2})?)\s*€", body, re.I):
@@ -1075,7 +1094,7 @@ def scrape_aramon_dynamic(
 
         if adult_price is not None:
             try:
-                if click_innermost_text(page, "Continuar", max_len=25):
+                if click_visible_button(page, "Continuar"):
                     page.wait_for_timeout(2500)
                     close_aramon_popups(page)
                     step2_body = re.sub(r"\s+", " ", page.inner_text("body")).strip()
@@ -1094,7 +1113,7 @@ def scrape_aramon_dynamic(
                 pass
 
         if not tiers:
-            note = f"clicked_1d={clicked_1d!r}, clicked_day={clicked_day!r}, saw_zero={saw_zero}"
+            note = f"popups={popups_closed}, clicked_1d={clicked_1d!r}, clicked_day={clicked_day!r}, saw_zero={saw_zero}"
             browser.log_miss_details(slug, page, api_urls, extra=note)
         return {"tiers": tiers, "source": f"aramon.com ({day_tag})"} if tiers else None
     except Exception as exc:
