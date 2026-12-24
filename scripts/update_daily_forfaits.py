@@ -948,9 +948,9 @@ def scrape_aramon_dynamic(
 ) -> dict[str, Any] | None:
     """
     Flujo real en aramon.com:
-    - Oculta la capa fija de cookies (sin pulsar 'Cerrar proceso de alquiler').
-    - Cierra solo avisos con 'Entendido' (p.ej. horario especial Navidad).
-    - Selecciona la tarjeta 'Un día' y luego 'Hoy' o 'Mañana' para leer el precio real.
+    - Oculta capa de cookies y cierra cualquier aviso 'Entendido' (p.ej. Horario de Navidad).
+    - Pulsa la tarjeta concreta 'Un día' (elemento más interno, nunca el contenedor de las 4).
+    - Pulsa 'Hoy' o 'Mañana' con clic real de ratón y lee el precio real + tramos en Paso 2.
     """
     if not browser.enabled:
         return None
@@ -959,6 +959,64 @@ def scrape_aramon_dynamic(
     day_label = "Mañana" if is_tomorrow else "Hoy"
     day_tag = "mañana" if is_tomorrow else "hoy"
     pair = None
+
+    def close_aramon_popups(page) -> None:
+        for _ in range(3):
+            closed = page.evaluate(
+                r"""() => {
+                    const els = Array.from(document.querySelectorAll('button, a, div, span'));
+                    for (const el of els) {
+                        if (el.children.length > 2) continue;
+                        const t = (el.innerText || '').trim().toLowerCase();
+                        if (t === 'entendido' || t === '¡entendido!' || t === 'no, seguir comprando') {
+                            const s = window.getComputedStyle(el);
+                            const r = el.getBoundingClientRect();
+                            if (s.display !== 'none' && s.visibility !== 'hidden' && r.width > 15 && r.height > 12) {
+                                el.click();
+                                return t;
+                            }
+                        }
+                    }
+                    return null;
+                }"""
+            )
+            if not closed:
+                break
+            page.wait_for_timeout(450)
+
+    def click_innermost_text(page, exact_or_prefix: str, max_len: int = 70) -> str | None:
+        rect = page.evaluate(
+            r"""({needle, maxLen}) => {
+                const low = needle.toLowerCase();
+                const all = Array.from(document.querySelectorAll('button, label, div, li, span, p, h3, h4, a'));
+                const matches = [];
+                for (const el of all) {
+                    const s = window.getComputedStyle(el);
+                    if (s.display === 'none' || s.visibility === 'hidden' || parseFloat(s.opacity || '1') <= 0.05) continue;
+                    const t = (el.innerText || '').trim().replace(/\s+/g, ' ');
+                    if (!t || t.length > maxLen) continue;
+                    const tl = t.toLowerCase();
+                    if (tl === low || tl.startsWith(low + ' ')) {
+                        const r = el.getBoundingClientRect();
+                        if (r.width > 18 && r.height > 14) {
+                            matches.push({el, len: t.length, exact: tl === low, t});
+                        }
+                    }
+                }
+                if (!matches.length) return null;
+                matches.sort((a, b) => (b.exact - a.exact) || (a.len - b.len));
+                const pick = matches[0].el;
+                pick.scrollIntoView({block: 'center'});
+                const r = pick.getBoundingClientRect();
+                return {x: r.left + r.width / 2, y: r.top + r.height / 2, t: matches[0].t, tag: pick.tagName};
+            }""",
+            {"needle": exact_or_prefix, "maxLen": max_len},
+        )
+        if not rect:
+            return None
+        page.mouse.click(rect["x"], rect["y"])
+        return f"{rect['tag']}:{rect['t']}"
+
     try:
         pair = browser.new_page()
         if pair is None:
@@ -984,62 +1042,17 @@ def scrape_aramon_dynamic(
         except Exception:
             pass
 
-        # Cierra SOLO popups de aviso ('Entendido' / 'No, seguir comprando'), NUNCA 'Cerrar proceso'
-        for _ in range(3):
-            closed_any = False
-            for ok_txt in ("Entendido", "No, seguir comprando"):
-                try:
-                    loc = page.get_by_text(ok_txt, exact=True).first
-                    if loc.is_visible(timeout=400):
-                        loc.click(timeout=1000, force=True)
-                        page.wait_for_timeout(400)
-                        closed_any = True
-                except Exception:
-                    continue
-            if not closed_any:
-                break
+        close_aramon_popups(page)
 
-        clicked_1d = page.evaluate(
-            r"""() => {
-                const candidates = Array.from(document.querySelectorAll('div, label, button, li, section, span, p, h3, h4'));
-                for (const el of candidates) {
-                    const t = (el.innerText || '').trim().replace(/\s+/g, ' ');
-                    if (t === 'Un día' || t.startsWith('Un día Forfait para un día')) {
-                        const r = el.getBoundingClientRect();
-                        if (r.width > 20 && r.height > 15) {
-                            el.scrollIntoView({block: 'center'});
-                            el.click();
-                            if (el.parentElement) el.parentElement.click();
-                            return t;
-                        }
-                    }
-                }
-                return null;
-            }"""
-        )
+        # Selecciona la tarjeta específica 'Un día' (max_len=65 evita el contenedor de las 4 opciones)
+        clicked_1d = click_innermost_text(page, "Un día", max_len=65)
         page.wait_for_timeout(1200)
+        close_aramon_popups(page)
 
-        clicked_day = page.evaluate(
-            r"""(lbl) => {
-                const target = lbl.toLowerCase();
-                const els = Array.from(document.querySelectorAll('button, label, div, span, li, a, input'));
-                for (const el of els) {
-                    const s = window.getComputedStyle(el);
-                    if (s.display === 'none' || s.visibility === 'hidden') continue;
-                    const t = (el.innerText || el.value || '').trim().replace(/\s+/g, ' ').toLowerCase();
-                    if (t === target) {
-                        const r = el.getBoundingClientRect();
-                        if (r.width > 15 && r.height > 12) {
-                            el.scrollIntoView({block: 'center'});
-                            el.click();
-                            return `${el.tagName}:${t}`;
-                        }
-                    }
-                }
-                return null;
-            }""",
-            day_label,
-        )
+        # Selecciona 'Hoy' o 'Mañana'
+        clicked_day = click_innermost_text(page, day_label, max_len=25)
+        page.wait_for_timeout(800)
+        close_aramon_popups(page)
 
         adult_price: float | None = None
         saw_zero = False
@@ -1062,10 +1075,9 @@ def scrape_aramon_dynamic(
 
         if adult_price is not None:
             try:
-                cont = page.get_by_text("Continuar", exact=True).first
-                if cont.is_visible(timeout=1200):
-                    cont.click(timeout=2000, force=True)
+                if click_innermost_text(page, "Continuar", max_len=25):
                     page.wait_for_timeout(2500)
+                    close_aramon_popups(page)
                     step2_body = re.sub(r"\s+", " ", page.inner_text("body")).strip()
                     inf = find_price_after(step2_body, r"Infantil", 12.0, 80.0)
                     chiq = find_price_after(step2_body, r"Chiquit[íi]n", 1.0, 35.0)
@@ -1106,11 +1118,6 @@ def scrape_grandvalira_resorts_dynamic(
     min_adult: float,
     max_adult: float,
 ) -> dict[str, Any] | None:
-    """
-    Flujo real en assistant.grandvalira.com / assistant.ordinoarcalis.com / assistant.palarinsal.com:
-    - Paso 1: pulsa el día target_date con clic real de ratón (dos veces si es selector de rango).
-    - Pulsa SOLO botones visibles del asistente (ignorando el modal oculto de 'Inicio de sesión').
-    """
     if not browser.enabled:
         return None
     target_iso = target_date.isoformat()
@@ -1247,12 +1254,12 @@ def scrape_grandvalira_resorts_dynamic(
             a = find_price_after(body, r"Adulto\s*(?:\(18[^)]*\))?", min_adult, max_adult)
             if a:
                 tiers["adulto"] = a
-        if "joven" not in tiers:
+        if "joven" not in tiers and "júnior" not in tiers:
             j = find_price_after(body, r"J[úu]nior\s*(?:\(12[^)]*\))?", min_adult * 0.6, max_adult)
             if j:
                 tiers["júnior"] = j
         if "infantil" not in tiers:
-            i = find_price_after(body, r"Infantil\s*(?:\(6[^)]*\))?", min_adult * 0.45, max_adult)
+            i = find_price_after(body, r"(?:Infantil|Ni[ñn]o|Infant)\s*(?:\(6[^)]*\))?", min_adult * 0.45, max_adult)
             if i:
                 tiers["infantil"] = i
 
@@ -1276,12 +1283,6 @@ def scrape_grandvalira_resorts_dynamic(
 def scrape_sierra_nevada_dynamic(
     browser: _BrowserSession, target_date: date, madrid_today: date, day_tag: str
 ) -> dict[str, Any] | None:
-    """
-    Flujo real en centrocomercio.sierranevada.es/forfait-dias-consecutivos:
-    - Espera a que termine 'Cargando...' y selecciona target_date en el calendario.
-    - Lee el precio mostrado junto a 'tipos de beneficiarios' para Adulto (por defecto),
-      y luego hace clic en 'Infantil' y 'Senior' para capturar sus tarifas dinámicas reales.
-    """
     if not browser.enabled:
         return None
     url = "https://centrocomercio.sierranevada.es/forfait-dias-consecutivos"
