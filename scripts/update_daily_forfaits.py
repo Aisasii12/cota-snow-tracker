@@ -3,12 +3,13 @@
 Actualizador diario de tarifas oficiales de forfaits para COTA.
 
 - En temporada:
-  1. Consulta webs oficiales HTML (Baqueira, Masella, Astún/Candanchú, Alto Campoo,
-     Asturias, León, Valdezcaray, Valdesquí, Tavascan, Tot Nòrdic, Somport y tablas
-     de respaldo de Pirineu365).
-  2. Con `--use-browser` (Playwright Chromium), interactúa con las 4 tiendas dinámicas
-     (Aramón, Grandvalira Resorts, Sierra Nevada y Pirineu365/FGC Turisme): acepta
-     cookies, selecciona 1 día para HOY e intercepta tanto JSON de red como el DOM.
+  1. Consulta webs oficiales HTML (Baqueira con respaldo Infonieve ante 403, Masella,
+     Astún/Candanchú, Alto Campoo, Asturias, León, Valdezcaray, Valdesquí, Tavascan,
+     Tot Nòrdic, Somport y tablas oficiales de Pirineu365).
+  2. Con `--use-browser` (Playwright + Chrome del sistema en GitHub Actions),
+     interactúa con las 4 plataformas dinámicas (Aramón, Grandvalira Resorts,
+     Sierra Nevada y Pirineu365/FGC): acepta cookies, espera carga real del SPA,
+     selecciona 1 día para HOY e intercepta JSON de red + DOM.
 - Fuera de temporada:
   Congela la tarifa estándar de la última temporada activa (`mode: "off_season_standard"`).
 """
@@ -18,8 +19,8 @@ from __future__ import annotations
 import argparse
 import html as html_lib
 import json
-import re
 import os
+import re
 import ssl
 import urllib.request
 from datetime import date, datetime, timezone
@@ -30,7 +31,7 @@ OUT_PATH = Path("data/daily_forfaits.json")
 HISTORY_PATH = Path("data/daily_history.json")
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 COTA-Forfait-Bot/1.4.3"
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
 
@@ -172,7 +173,8 @@ def extract_tiers_from_json_payloads(
     tiers: dict[str, float] = {}
     dmy_slash = f"{today_iso[8:10]}/{today_iso[5:7]}/{today_iso[0:4]}"
     dmy_dash = f"{today_iso[8:10]}-{today_iso[5:7]}-{today_iso[0:4]}"
-    date_tokens = {today_iso, dmy_slash, dmy_dash}
+    ymd_compact = today_iso.replace("-", "")
+    date_tokens = {today_iso, dmy_slash, dmy_dash, ymd_compact}
 
     def classify_label(label: str) -> str | None:
         s = label.lower()
@@ -180,7 +182,7 @@ def extract_tiers_from_json_payloads(
             bad in s
             for bad in (
                 "temporada", "season", "alquiler", "rental", "hotel", "pack",
-                "seguro", "insurance", "medio", "tarde", "half",
+                "seguro", "insurance", "medio", "tarde", "half", "alp2500",
                 "2 d", "3 d", "4 d", "5 d", "nocturn", "peaton", "peatón", "debutant",
             )
         ):
@@ -210,7 +212,7 @@ def extract_tiers_from_json_payloads(
         if isinstance(node, dict):
             node_dates = [
                 str(node.get(k) or "")[:10]
-                for k in ("date", "fecha", "day", "dia", "startDate", "from", "validFrom")
+                for k in ("date", "fecha", "day", "dia", "startDate", "from", "validFrom", "fechaInicio")
                 if node.get(k) is not None
             ]
             if node_dates:
@@ -219,7 +221,7 @@ def extract_tiers_from_json_payloads(
                 elif any(re.match(r"^\d{4}-\d{2}-\d{2}$", nd) for nd in node_dates):
                     return
 
-            for dk in ("days", "dias", "numDays", "duration", "num_days"):
+            for dk in ("days", "dias", "numDays", "duration", "num_days", "numDias"):
                 dv = node.get(dk)
                 if isinstance(dv, (int, float)) and dv != 1:
                     return
@@ -228,7 +230,7 @@ def extract_tiers_from_json_payloads(
                 str(node.get(k) or "")
                 for k in (
                     "name", "title", "label", "tariff", "tarifa", "category",
-                    "categoria", "type", "tipo", "ageGroup", "description",
+                    "categoria", "type", "tipo", "ageGroup", "description", "nombre",
                 )
                 if isinstance(node.get(k), str)
             ]
@@ -237,11 +239,13 @@ def extract_tiers_from_json_payloads(
 
             for pk in (
                 "price", "pvp", "amount", "onlinePrice", "webPrice",
-                "finalPrice", "precio", "importe", "rate",
+                "finalPrice", "precio", "importe", "rate", "precioWeb", "precioAdulto",
             ):
                 pv = num_val(node.get(pk))
                 if pv is not None and pv > 0:
-                    if tier == "adulto" and min_adult <= pv <= max_adult:
+                    if pk == "precioAdulto" and min_adult <= pv <= max_adult:
+                        tiers.setdefault("adulto", pv)
+                    elif tier == "adulto" and min_adult <= pv <= max_adult:
                         tiers.setdefault("adulto", pv)
                     elif tier and tier != "adulto" and 1.0 <= pv <= max_adult:
                         tiers.setdefault(tier, pv)
@@ -259,7 +263,7 @@ def extract_tiers_from_json_payloads(
                 else:
                     walk(v, local_label, date_matched)
         elif isinstance(node, list):
-            for item in node[:120]:
+            for item in node[:150]:
                 walk(item, ctx_label, date_matched)
 
     for payload in payloads:
@@ -310,11 +314,9 @@ class _BrowserSession:
                     )
                     if self.debug:
                         print("  [BROWSER] Chromium Playwright arrancado")
-                if self.debug:
-                    print("  [BROWSER] Chromium headless arrancado correctamente")
             except Exception as exc:
                 self._failed = True
-                print(f"  [BROWSER ERROR] No se pudo arrancar Playwright/Chromium: {exc}")
+                print(f"  [BROWSER ERROR] No se pudo arrancar navegador: {exc}")
                 return None
         return self._browser
 
@@ -341,71 +343,117 @@ class _BrowserSession:
     def dismiss_cookies(page) -> None:
         selectors = [
             "#onetrust-accept-btn-handler",
+            "#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll",
             "button:has-text('Aceptar todas')",
             "button:has-text('Aceptar todo')",
+            "button:has-text('Aceptar cookies')",
             "button:has-text('Aceptar y cerrar')",
+            "button:has-text('Aceptar y continuar')",
+            "button:has-text('Permitir todas')",
             "button:has-text('Aceptar')",
             "button:has-text('Acceptar')",
             "button:has-text('Accept all')",
             "button:has-text('Accept')",
+            "a:has-text('Aceptar todas')",
+            "a:has-text('Aceptar')",
             "[id*='cookie'] button",
             "[class*='cookie'] button",
         ]
         for sel in selectors:
             try:
                 loc = page.locator(sel).first
-                if loc.is_visible(timeout=600):
-                    loc.click(timeout=1500)
+                if loc.is_visible(timeout=500):
+                    loc.click(timeout=1500, force=True)
                     page.wait_for_timeout(400)
                     return
             except Exception:
                 continue
+        # Respaldo JS para banners con shadow DOM o botones sin texto estándar
+        try:
+            page.evaluate(
+                """() => {
+                    const btns = Array.from(document.querySelectorAll('button, a, [role="button"]'));
+                    for (const el of btns) {
+                        const t = (el.innerText || el.textContent || '').trim().toLowerCase();
+                        if (/^(aceptar|aceptar todas|aceptar todo|accept|accept all|acceptar|permitir)/.test(t)) {
+                            const r = el.getBoundingClientRect();
+                            if (r.width > 20 && r.height > 15) {
+                                el.click();
+                                return true;
+                            }
+                        }
+                    }
+                    return false;
+                }"""
+            )
+            page.wait_for_timeout(400)
+        except Exception:
+            pass
 
     @staticmethod
     def attach_json_collector(context) -> tuple[list[Any], list[str]]:
         collected: list[Any] = []
-        interesting_urls: list[str] = []
+        api_urls: list[str] = []
+
+        skip_hosts = (
+            "google-analytics", "googletagmanager", "doubleclick", "facebook",
+            "hotjar", "sentry", "clarity", "cookiebot", "onetrust", "oct8ne",
+            "cookielaw", "bing.com", "tiktok", "linkedin", "gstatic", "fonts.",
+            "recaptcha", "hubspot", "intercom", "zendesk",
+        )
 
         def on_response(resp) -> None:
             try:
                 if resp.status != 200:
                     return
-                ctype = (resp.headers.get("content-type") or "").lower()
-                if "json" not in ctype:
-                    return
                 url_l = resp.url.lower()
-                if any(
-                    skip in url_l
-                    for skip in (
-                        "google-analytics", "googletagmanager", "facebook",
-                        "hotjar", "sentry", "clarity", "cookie", "consent",
-                    )
-                ):
+                if any(skip in url_l for skip in skip_hosts):
                     return
-                if any(
-                    kw in url_l
-                    for kw in ("price", "precio", "tarif", "forfait", "pass", "calendar", "product", "ticket", "ski")
-                ):
-                    if len(interesting_urls) < 8:
-                        interesting_urls.append(resp.url[:140])
-                if len(collected) >= 50:
+                ctype = (resp.headers.get("content-type") or "").lower()
+                is_json_ct = "json" in ctype
+                is_xhr = resp.request.resource_type in ("xhr", "fetch")
+                if not is_json_ct and not is_xhr:
                     return
-                collected.append(resp.json())
+                if len(api_urls) < 12 and resp.url not in api_urls:
+                    api_urls.append(resp.url[:160])
+                if len(collected) >= 60:
+                    return
+                if is_json_ct:
+                    collected.append(resp.json())
+                else:
+                    body = resp.text().strip()
+                    if body.startswith("{") or body.startswith("["):
+                        collected.append(json.loads(body))
             except Exception:
                 pass
 
         context.on("response", on_response)
-        return collected, interesting_urls
+        return collected, api_urls
 
-    def log_miss_details(self, tag: str, page, json_urls: list[str]) -> None:
+    def log_miss_details(self, tag: str, page, api_urls: list[str], extra: str = "") -> None:
         if not self.debug:
             return
         try:
             title = (page.title() or "").strip()
             body = re.sub(r"\s+", " ", page.inner_text("body")).strip()
-            euro_hits = re.findall(r".{0,20}\d{1,3}(?:[.,]\d{1,2})?\s*€.{0,12}", body)[:6]
-            print(f"  [DEBUG {tag}] url={page.url} | title={title!r} | json={json_urls}")
-            print(f"  [DEBUG {tag}] euros={euro_hits} | sample={body[:220]!r}")
+            euro_hits = re.findall(r".{0,22}\d{1,3}(?:[.,]\d{1,2})?\s*€.{0,12}", body)[:6]
+            btns = page.evaluate(
+                """() => Array.from(document.querySelectorAll('button, a, [role="button"]'))
+                    .filter(el => {
+                        const r = el.getBoundingClientRect();
+                        return r.width > 10 && r.height > 10;
+                    })
+                    .map(el => ((el.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 40) +
+                                (el.href ? ' -> ' + el.href.slice(0, 80) : '')))
+                    .filter(s => s.length > 1)
+                    .slice(0, 12)"""
+            )
+            print(f"  [DEBUG {tag}] url={page.url} | title={title!r}")
+            print(f"  [DEBUG {tag}] apis={api_urls[:8]}")
+            print(f"  [DEBUG {tag}] euros={euro_hits} | btns={btns[:8]}")
+            if extra:
+                print(f"  [DEBUG {tag}] extra={extra}")
+            print(f"  [DEBUG {tag}] sample={body[:260]!r}")
         except Exception as exc:
             print(f"  [DEBUG {tag}] sin lectura DOM: {exc}")
 
@@ -418,9 +466,11 @@ class _BrowserSession:
         except Exception:
             pass
 
+
 # ── EXTRACTORES HTML OFICIALES ───────────────────────────────────────────────
 
 def scrape_baqueira(browser: _BrowserSession) -> dict[str, Any] | None:
+    """Lee tarifas de baqueira.es; si el WAF devuelve 403 en CI, cae a Infonieve ficha técnica."""
     url = "https://www.baqueira.es/es/tarifas"
     raw = fetch_html(url)
     txt = clean_text(raw) if raw else ""
@@ -430,43 +480,55 @@ def scrape_baqueira(browser: _BrowserSession) -> dict[str, Any] | None:
         if pair is not None:
             ctx, page = pair
             try:
-                page.goto(url, wait_until="domcontentloaded", timeout=22000)
-                page.wait_for_timeout(2500)
+                page.goto(url, wait_until="domcontentloaded", timeout=18000)
+                page.wait_for_timeout(2000)
                 browser.dismiss_cookies(page)
                 txt = re.sub(r"\s+", " ", page.inner_text("body")).strip()
             except Exception as exc:
-              if browser.debug:
-                  print(f"  [DEBUG baqueira EXC] {type(exc).__name__}: {exc}")
+                if browser.debug:
+                    print(f"  [DEBUG baqueira EXC] {type(exc).__name__}: {exc}")
             finally:
                 try:
                     ctx.close()
                 except Exception:
                     pass
 
-    if not txt:
-        return None
-    adult_pass, _ = find_two_prices_after(txt, r"1\s*D[ÍI]A\s+ADULTO", 30, 110)
-    if adult_pass is None:
-        adult_pass = find_price_after(txt, r"1\s*D[ÍI]A\s+ADULTO", 30, 110)
-    child_pass, _ = find_two_prices_after(txt, r"1\s*D[ÍI]A\s+INFANTIL", 20, 90)
-    if child_pass is None:
-        child_pass = find_price_after(txt, r"1\s*D[ÍI]A\s+INFANTIL", 20, 90)
-    m_esp = re.search(r"ESPECIALES(.*?)(?:SEGUROS|$)", txt, re.I)
-    senior_day = find_price_after(m_esp.group(1), r"SENIOR", 1, 30) if m_esp else None
-    baby_day = find_price_after(m_esp.group(1), r"BABY", 1, 30) if m_esp else None
-
     tiers: dict[str, float] = {}
-    if adult_pass:
-        tiers["adulto"] = adult_pass
-    if child_pass:
-        tiers["infantil"] = child_pass
-    if senior_day:
-        tiers["sénior"] = senior_day
-    if baby_day:
-        tiers["baby"] = baby_day
-    if not tiers and browser.debug:
-      print(f"  [DEBUG baqueira] len(txt)={len(txt)} | sample={txt[:240]!r}")
-    return {"tiers": tiers, "source": "baqueira.es"} if tiers else None
+    if txt and "403 FORBIDDEN" not in txt.upper():
+        adult_pass, _ = find_two_prices_after(txt, r"1\s*D[ÍI]A\s+ADULTO", 30, 110)
+        if adult_pass is None:
+            adult_pass = find_price_after(txt, r"1\s*D[ÍI]A\s+ADULTO", 30, 110)
+        child_pass, _ = find_two_prices_after(txt, r"1\s*D[ÍI]A\s+INFANTIL", 20, 90)
+        if child_pass is None:
+            child_pass = find_price_after(txt, r"1\s*D[ÍI]A\s+INFANTIL", 20, 90)
+        m_esp = re.search(r"ESPECIALES(.*?)(?:SEGUROS|$)", txt, re.I)
+        senior_day = find_price_after(m_esp.group(1), r"SENIOR", 1, 30) if m_esp else None
+        baby_day = find_price_after(m_esp.group(1), r"BABY", 1, 30) if m_esp else None
+        if adult_pass:
+            tiers["adulto"] = adult_pass
+        if child_pass:
+            tiers["infantil"] = child_pass
+        if senior_day:
+            tiers["sénior"] = senior_day
+        if baby_day:
+            tiers["baby"] = baby_day
+        if tiers:
+            return {"tiers": tiers, "source": "baqueira.es"}
+
+    # Fallback ante 403 Forbidden desde IP de GitHub Actions: ficha en Infonieve
+    info_raw = fetch_html("https://www.infonieve.es/estacion-esqui/baqueira-beret/ficha-tecnica/")
+    if info_raw:
+        itxt = clean_text(info_raw)
+        a_ticket = find_price_after(itxt, r"Adulto\s+1\s*d[íi]a\s*:", 40, 110)
+        c_ticket = find_price_after(itxt, r"Infantil\s+1\s*d[íi]a\s*:", 25, 90)
+        if a_ticket:
+            tiers["adulto"] = a_ticket
+        if c_ticket:
+            tiers["infantil"] = c_ticket
+        if tiers:
+            return {"tiers": tiers, "source": "infonieve.es (baqueira)"}
+    return None
+
 
 def scrape_fgc_static_table(slug: str) -> dict[str, Any] | None:
     if slug == "valldenuria":
@@ -480,7 +542,7 @@ def scrape_fgc_static_table(slug: str) -> dict[str, Any] | None:
                 continue
             txt = clean_text(raw)
             m = re.search(
-                r"(?:Ver\s+tarifas|Ver\s+tarifes)?\s*1\s*d[íi]a\s+(?:Tipo|Tipus)\s+(?:Precio|Preu)(.*?)(?:Desde\s+\d|Des\s+de\s+\d|2\s*d[íi][ae]s|1\s*tarde|1\s*tarda|1\s*d[íi]a\s*[–-]|$)",
+                r"FORFAIT\s+DE\s+D[ÍI]A\s*\+\s*CREMALLERA(.*?)(?:Tarifas|Comprar|$)",
                 txt,
                 re.I,
             )
@@ -516,17 +578,28 @@ def scrape_fgc_static_table(slug: str) -> dict[str, Any] | None:
     if not txt:
         return None
 
-    m = re.search(
-        r"(?:Ver\s+tarifas|Ver\s+tarifes)?\s*1\s*d[íi]a\s+(?:Tipo|Tipus)\s+(?:Precio|Preu)(.*?)(?:2\s*d[íi][ae]s|1\s*tarde|1\s*tarda|1\s*d[íi]a\s*[–-]|$)",
+    # Busca tabla "1 día Tipo Precio" excluyendo Alp2500, Pack Familiar, Debutante, Snowpark, etc.
+    block = None
+    for m in re.finditer(
+        r"(?:Ver\s+tarifas|Ver\s+tarifes)?\s*1\s*d[íi]a\s+(?:Tipo|Tipus)\s+(?:Precio|Preu)(.*?)(?:Desde\s+\d|Des\s+de\s+\d|2\s*d[íi][ae]s|1\s*tarde|1\s*tarda|1\s*d[íi]a\s*[–-]|$)",
         txt,
         re.I,
-    )
-    if not m:
+    ):
+        prefix = txt[max(0, m.start() - 70) : m.start()].lower()
+        if any(
+            bad in prefix
+            for bad in ("alp2500", "alp 2500", "pack familiar", "debutant", "snowpark", "numerosa", "discapacidad")
+        ):
+            continue
+        block = m.group(1)
+        break
+    if not block:
         return None
+
     block_clean = re.sub(
         r"(?:Adult[oa]?|Jov[ea]n?|Infant(?:il)?|Veter[aà]n?o?\s*I)\s*\([^)]*\)\s*[−–-]\s*Persona\s+con\s+discapacidad[^€]{0,30}\d+[.,]\d+\s*€",
         " ",
-        m.group(1),
+        block,
         flags=re.I,
     )
     tiers: dict[str, float] = {}
@@ -536,6 +609,8 @@ def scrape_fgc_static_table(slug: str) -> dict[str, Any] | None:
     vet1 = find_price_after(block_clean, r"Veter[aà]n?o?\s*I\s*\(65", 12, 75)
     minor = find_price_after(block_clean, r"Menor\s*\((?:hasta|fins)", 1, 25)
     vet2 = find_price_after(block_clean, r"Veter[aà]n?o?\s*II", 1, 25, max_gap=145)
+    if vet2 and minor and vet2 > minor:
+        vet2 = None
     if adult:
         tiers["adulto"] = adult
     if youth:
@@ -546,15 +621,18 @@ def scrape_fgc_static_table(slug: str) -> dict[str, Any] | None:
         tiers["veterano i"] = vet1
     if minor:
         tiers["menor"] = minor
-    if vet2 and minor and vet2 > minor:
-        vet2 = None
     if vet2:
         tiers["veterano ii"] = vet2
     return {"tiers": tiers, "source": "pirineu365.cat"} if tiers else None
 
 
 def scrape_fgc_pirineu365(slug: str, browser: _BrowserSession, today: date) -> dict[str, Any] | None:
-    """Consulta la tienda dinámica de Pirineu365 (FGC) para HOY y cae a la tabla oficial si falla."""
+    """
+    1. En pirineu365.cat/es/{slug}/estacion/tarifas/ localiza el enlace real de la tienda
+       online de 1 día (evitando el botón de temporada y enlaces internos a /tarifas/).
+    2. Navega a esa tienda dinámica, selecciona HOY e intercepta JSON + precios del DOM.
+    3. Si no obtiene precio dinámico de hoy, cae a la tabla oficial de pirineu365.cat.
+    """
     today_iso = today.isoformat()
     if browser.enabled:
         url = f"https://pirineu365.cat/es/{slug}/estacion/tarifas/"
@@ -563,31 +641,67 @@ def scrape_fgc_pirineu365(slug: str, browser: _BrowserSession, today: date) -> d
             pair = browser.new_page()
             if pair is not None:
                 ctx, page = pair
-                json_hits, json_urls = browser.attach_json_collector(ctx)
+                json_hits, api_urls = browser.attach_json_collector(ctx)
                 page.goto(url, wait_until="domcontentloaded", timeout=20000)
                 page.wait_for_timeout(1800)
                 browser.dismiss_cookies(page)
 
-                clicked = False
-                for sel in [
-                    "a:has-text('Comprar ahora')",
-                    "button:has-text('Comprar ahora')",
-                    "a:has-text('Compra')",
-                    "a:has-text('Tienda')",
-                ]:
-                    try:
-                        loc = page.locator(sel).first
-                        if loc.is_visible(timeout=1200):
-                            loc.click(timeout=2500)
-                            clicked = True
+                shop_links = page.evaluate(
+                    """() => {
+                        const out = [];
+                        for (const a of document.querySelectorAll('a[href]')) {
+                            const href = a.href || '';
+                            const txt = (a.innerText || '').trim().replace(/\\s+/g, ' ');
+                            if (!href || href.startsWith('javascript:') || href.startsWith('#')) continue;
+                            const h = href.toLowerCase();
+                            const t = txt.toLowerCase();
+                            const nearText = (a.closest('article, section, div, li')?.innerText || '').toLowerCase();
+                            const near1d = nearText.includes('1 día') || nearText.includes('1 dia');
+                            if (
+                                t === 'compra' || t === 'compra aquí' || t === 'comprar ahora' ||
+                                h.includes('botiga') || h.includes('shop') || h.includes('tienda') ||
+                                h.includes('ticket') || h.includes('venta') || h.includes('axess') ||
+                                h.includes('skidata') || h.includes('spotlio') || h.includes('altai') ||
+                                h.includes('forfet') || h.includes('forfait')
+                            ) {
+                                out.push({href, txt, near1d});
+                            }
+                        }
+                        return out;
+                    }"""
+                )
+                target_url = None
+                for item in shop_links or []:
+                    h = item["href"]
+                    if item.get("near1d") and "/tarifas" not in h and "temporada" not in h.lower():
+                        target_url = h
+                        break
+                if not target_url:
+                    for item in shop_links or []:
+                        h = item["href"]
+                        if "pirineu365.cat/es/" not in h and "pirineu365.cat/ca/" not in h:
+                            target_url = h
                             break
-                    except Exception:
-                        continue
+                if not target_url:
+                    for item in shop_links or []:
+                        if item["txt"].lower() in ("compra", "compra aquí", "comprar ahora") and "/tarifas" not in item["href"]:
+                            target_url = item["href"]
+                            break
 
-                if clicked:
+                if target_url:
+                    page.goto(target_url, wait_until="domcontentloaded", timeout=22000)
                     page.wait_for_timeout(3500)
                     page = browser.latest_page(ctx, page)
                     browser.dismiss_cookies(page)
+
+                    try:
+                        page.wait_for_function(
+                            "() => document.body && document.body.innerText.trim().length > 80 && !document.body.innerText.includes('Cargando...')",
+                            timeout=8000,
+                        )
+                    except Exception:
+                        pass
+
                     day_str = str(today.day)
                     for cal_sel in [
                         f"[data-date='{today_iso}']",
@@ -598,18 +712,18 @@ def scrape_fgc_pirineu365(slug: str, browser: _BrowserSession, today: date) -> d
                         try:
                             cloc = page.locator(cal_sel).first
                             if cloc.is_visible(timeout=800):
-                                cloc.click(timeout=1500)
+                                cloc.click(timeout=1500, force=True)
                                 page.wait_for_timeout(2000)
                                 break
                         except Exception:
                             continue
 
-                    dyn_tiers = extract_tiers_from_json_payloads(json_hits, today_iso, 18.0, 90.0)
+                    dyn_tiers = extract_tiers_from_json_payloads(json_hits, today_iso, 15.0, 90.0)
                     if not dyn_tiers:
                         body = re.sub(r"\s+", " ", page.inner_text("body")).strip()
-                        a = find_price_after(body, r"Adult[oa]?\s*\(25", 18, 90)
-                        y = find_price_after(body, r"Jov[ea]n?\s*\(12", 15, 85)
-                        c = find_price_after(body, r"Infant(?:il)?\s*\(7", 12, 75)
+                        a = find_price_after(body, r"Adult[oa]?\s*(?:\(25|\(14)?", 15, 90)
+                        y = find_price_after(body, r"Jov[ea]n?\s*(?:\(12)?", 12, 85)
+                        c = find_price_after(body, r"Infant(?:il)?\s*(?:\(7|\(4)?", 10, 75)
                         if a:
                             dyn_tiers["adulto"] = a
                         if y:
@@ -618,7 +732,13 @@ def scrape_fgc_pirineu365(slug: str, browser: _BrowserSession, today: date) -> d
                             dyn_tiers["infantil"] = c
                     if dyn_tiers:
                         return {"tiers": dyn_tiers, "source": "pirineu365.cat (dinámico)"}
-                    browser.log_miss_details(f"fgc-{slug}", page, json_urls)
+                    browser.log_miss_details(
+                        f"fgc-{slug}", page, api_urls, extra=f"target_url={target_url}"
+                    )
+                else:
+                    browser.log_miss_details(
+                        f"fgc-{slug}", page, api_urls, extra=f"shop_links={(shop_links or [])[:6]}"
+                    )
         except Exception as exc:
             if browser.debug:
                 print(f"  [DEBUG fgc-{slug} EXC] {type(exc).__name__}: {exc}")
@@ -836,7 +956,10 @@ def scrape_somport() -> dict[str, Any] | None:
 # ── EXTRACTORES INTERACTIVOS PARA TIENDAS DINÁMICAS ──────────────────────────
 
 def scrape_aramon_dynamic(slug: str, browser: _BrowserSession, today: date) -> dict[str, Any] | None:
-    """Acepta cookies, pulsa 'Un día' -> 'Hoy' y lee el precio real sustituyendo el 310€."""
+    """
+    Cierra el banner de cookies de Aramón, selecciona 'Un día' -> 'Hoy' y lee el precio real.
+    Nota: pasadas las ~17:00h CET Aramón puede mostrar '0€' para Hoy al cerrar la venta del día.
+    """
     if not browser.enabled:
         return None
     url = f"https://www.aramon.com/{slug}/comprar-forfait-{slug}"
@@ -847,16 +970,29 @@ def scrape_aramon_dynamic(slug: str, browser: _BrowserSession, today: date) -> d
         if pair is None:
             return None
         ctx, page = pair
-        json_hits, json_urls = browser.attach_json_collector(ctx)
+        json_hits, api_urls = browser.attach_json_collector(ctx)
         page.goto(url, wait_until="domcontentloaded", timeout=22000)
-        page.wait_for_timeout(1800)
+        page.wait_for_timeout(2500)
         browser.dismiss_cookies(page)
+
+        try:
+            page.evaluate(
+                """() => {
+                    for (const el of document.querySelectorAll('[id*="cookie" i], [class*="cookie" i]')) {
+                        const btn = el.querySelector('button, a');
+                        if (btn) btn.click();
+                    }
+                }"""
+            )
+            page.wait_for_timeout(500)
+        except Exception:
+            pass
 
         for ok_sel in ["button:has-text('Entendido')", "button:has-text('Cerrar')"]:
             try:
                 loc = page.locator(ok_sel).first
                 if loc.is_visible(timeout=500):
-                    loc.click(timeout=1000)
+                    loc.click(timeout=1000, force=True)
                     page.wait_for_timeout(300)
             except Exception:
                 pass
@@ -864,9 +1000,9 @@ def scrape_aramon_dynamic(slug: str, browser: _BrowserSession, today: date) -> d
         for sel in ["text=Un día", "button:has-text('Un día')", "label:has-text('Un día')"]:
             try:
                 loc = page.locator(sel).first
-                if loc.is_visible(timeout=1000):
-                    loc.click(timeout=2000)
-                    page.wait_for_timeout(600)
+                if loc.is_visible(timeout=1200):
+                    loc.click(timeout=2000, force=True)
+                    page.wait_for_timeout(700)
                     break
             except Exception:
                 continue
@@ -875,15 +1011,18 @@ def scrape_aramon_dynamic(slug: str, browser: _BrowserSession, today: date) -> d
             try:
                 loc = page.locator(sel).first
                 if loc.is_visible(timeout=1200):
-                    loc.click(timeout=2000)
+                    loc.click(timeout=2000, force=True)
                     break
             except Exception:
                 continue
 
         adult_price: float | None = None
-        for _ in range(12):
+        saw_zero_today = False
+        for _ in range(14):
             page.wait_for_timeout(500)
             body = re.sub(r"\s+", " ", page.inner_text("body")).strip()
+            if re.search(r"Precio\s+adulto\s*:\s*0(?:[.,]00?)?\s*€", body, re.I):
+                saw_zero_today = True
             cand = find_price_after(body, r"Precio\s+adulto\s*:", 20.0, 95.0)
             if cand is not None:
                 adult_price = cand
@@ -897,7 +1036,7 @@ def scrape_aramon_dynamic(slug: str, browser: _BrowserSession, today: date) -> d
             try:
                 cont = page.locator("button:has-text('Continuar')").first
                 if cont.is_visible(timeout=1000):
-                    cont.click(timeout=2000)
+                    cont.click(timeout=2000, force=True)
                     page.wait_for_timeout(2200)
                     step2_body = re.sub(r"\s+", " ", page.inner_text("body")).strip()
                     inf = find_price_after(step2_body, r"Infantil", 12.0, 80.0)
@@ -915,7 +1054,8 @@ def scrape_aramon_dynamic(slug: str, browser: _BrowserSession, today: date) -> d
                 pass
 
         if not tiers:
-            browser.log_miss_details(slug, page, json_urls)
+            note = "Hoy devolvió 0€ (venta de hoy cerrada por hora o sin stock)" if saw_zero_today else ""
+            browser.log_miss_details(slug, page, api_urls, extra=note)
         return {"tiers": tiers, "source": "aramon.com (hoy)"} if tiers else None
     except Exception as exc:
         if browser.debug:
@@ -930,13 +1070,14 @@ def scrape_aramon_dynamic(slug: str, browser: _BrowserSession, today: date) -> d
 
 
 def scrape_grandvalira_resorts_dynamic(
-    url: str,
+    assistant_url: str,
     source: str,
     browser: _BrowserSession,
     today: date,
     min_adult: float,
     max_adult: float,
 ) -> dict[str, Any] | None:
+    """Abre directamente el asistente de forfaits de Grandvalira / Ordino / Pal Arinsal."""
     if not browser.enabled:
         return None
     today_iso = today.isoformat()
@@ -946,40 +1087,46 @@ def scrape_grandvalira_resorts_dynamic(
         if pair is None:
             return None
         ctx, page = pair
-        json_hits, json_urls = browser.attach_json_collector(ctx)
-        page.goto(url, wait_until="domcontentloaded", timeout=22000)
-        page.wait_for_timeout(1800)
+        json_hits, api_urls = browser.attach_json_collector(ctx)
+        page.goto(assistant_url, wait_until="domcontentloaded", timeout=25000)
+        page.wait_for_timeout(3000)
         browser.dismiss_cookies(page)
 
-        for sel in [
-            "a:has-text('Compra forfait')",
-            "button:has-text('Compra forfait')",
-            "a:has-text('Comprar forfait')",
-            "button:has-text('Comprar forfait')",
-            "a:has-text('Comprar ahora')",
-        ]:
-            try:
-                loc = page.locator(sel).first
-                if loc.is_visible(timeout=1200):
-                    loc.click(timeout=2500)
-                    page.wait_for_timeout(3500)
-                    break
-            except Exception:
-                continue
+        try:
+            page.wait_for_function(
+                """() => {
+                    const t = (document.body && document.body.innerText) || '';
+                    return t.length > 220 || t.includes('€') || t.includes('Adult') || t.includes('Seleccion');
+                }""",
+                timeout=12000,
+            )
+        except Exception:
+            pass
 
-        page = browser.latest_page(ctx, page)
-        browser.dismiss_cookies(page)
         day_str = str(today.day)
         for sel in [
+            "button:has-text('1 día')",
+            "button:has-text('1 dia')",
             f"[data-date='{today_iso}']",
             "td.today:not(.disabled)",
+            f"button[aria-label*='{today.day}']:not([disabled])",
             f"button:text-is('{day_str}'):not([disabled])",
         ]:
             try:
                 loc = page.locator(sel).first
-                if loc.is_visible(timeout=1000):
-                    loc.click(timeout=1500)
-                    page.wait_for_timeout(2200)
+                if loc.is_visible(timeout=900):
+                    loc.click(timeout=1500, force=True)
+                    page.wait_for_timeout(2000)
+                    break
+            except Exception:
+                continue
+
+        for next_sel in ["button:has-text('Continuar')", "button:has-text('Siguiente')"]:
+            try:
+                loc = page.locator(next_sel).first
+                if loc.is_visible(timeout=800) and loc.is_enabled(timeout=800):
+                    loc.click(timeout=1500, force=True)
+                    page.wait_for_timeout(2500)
                     break
             except Exception:
                 continue
@@ -999,9 +1146,8 @@ def scrape_grandvalira_resorts_dynamic(
             if i:
                 tiers["infantil"] = i
 
-
         if not tiers:
-            browser.log_miss_details(source, page, json_urls)
+            browser.log_miss_details(source, page, api_urls)
         return {"tiers": tiers, "source": f"{source} (hoy)"} if tiers else None
     except Exception as exc:
         if browser.debug:
@@ -1016,6 +1162,7 @@ def scrape_grandvalira_resorts_dynamic(
 
 
 def scrape_sierra_nevada_dynamic(browser: _BrowserSession, today: date) -> dict[str, Any] | None:
+    """Espera a que el SPA de Sierra Nevada termine 'Cargando...' y extrae precios de hoy."""
     if not browser.enabled:
         return None
     url = "https://centrocomercio.sierranevada.es/forfait-dias-consecutivos"
@@ -1026,10 +1173,23 @@ def scrape_sierra_nevada_dynamic(browser: _BrowserSession, today: date) -> dict[
         if pair is None:
             return None
         ctx, page = pair
-        json_hits, json_urls = browser.attach_json_collector(ctx)
-        page.goto(url, wait_until="domcontentloaded", timeout=22000)
-        page.wait_for_timeout(2500)
+        json_hits, api_urls = browser.attach_json_collector(ctx)
+        page.goto(url, wait_until="domcontentloaded", timeout=25000)
+        page.wait_for_timeout(2000)
         browser.dismiss_cookies(page)
+
+        try:
+            page.wait_for_function(
+                """() => {
+                    const t = (document.body && document.body.innerText) || '';
+                    const loadingCount = (t.match(/Cargando\.\.\./g) || []).length;
+                    return loadingCount < 2 && (t.includes('€') || t.includes('Adulto') || t.includes('1 día') || t.includes('Fecha'));
+                }""",
+                timeout=18000,
+            )
+            page.wait_for_timeout(1500)
+        except Exception:
+            page.wait_for_timeout(4000)
 
         day_str = str(today.day)
         for sel in [
@@ -1041,7 +1201,7 @@ def scrape_sierra_nevada_dynamic(browser: _BrowserSession, today: date) -> dict[
             try:
                 loc = page.locator(sel).first
                 if loc.is_visible(timeout=1000):
-                    loc.click(timeout=1500)
+                    loc.click(timeout=1500, force=True)
                     page.wait_for_timeout(2200)
                     break
             except Exception:
@@ -1067,7 +1227,7 @@ def scrape_sierra_nevada_dynamic(browser: _BrowserSession, today: date) -> dict[
                 tiers["sénior"] = s
 
         if not tiers:
-            browser.log_miss_details("sierra-nevada", page, json_urls)
+            browser.log_miss_details("sierra-nevada", page, api_urls)
         return {"tiers": tiers, "source": "sierranevada.es (hoy)"} if tiers else None
     except Exception as exc:
         if browser.debug:
@@ -1098,7 +1258,7 @@ def main() -> None:
     parser.add_argument(
         "--use-browser",
         action="store_true",
-        help="Usa Playwright Chromium para las tiendas dinámicas JS.",
+        help="Usa Playwright + Chrome para las tiendas dinámicas JS.",
     )
     parser.add_argument(
         "--debug",
@@ -1171,13 +1331,28 @@ def main() -> None:
         "javalambre": lambda: scrape_aramon_dynamic("javalambre", browser, today),
         "valdelinares": lambda: scrape_aramon_dynamic("valdelinares", browser, today),
         "grandvalira": lambda: scrape_grandvalira_resorts_dynamic(
-            "https://www.grandvalira.com/es/forfait/dia", "grandvalira.com", browser, today, 45.0, 95.0
+            "https://assistant.grandvalira.com/assistant/forfait?step=seleccionfecha",
+            "grandvalira.com",
+            browser,
+            today,
+            45.0,
+            95.0,
         ),
         "ordino-arcalis": lambda: scrape_grandvalira_resorts_dynamic(
-            "https://www.ordinoarcalis.com/es/forfait/dia", "ordinoarcalis.com", browser, today, 38.0, 90.0
+            "https://assistant.ordinoarcalis.com/oa/assistant/forfait?step=seleccionfecha",
+            "ordinoarcalis.com",
+            browser,
+            today,
+            38.0,
+            90.0,
         ),
         "pal-arinsal": lambda: scrape_grandvalira_resorts_dynamic(
-            "https://www.palarinsal.com/es/forfait/forfait-dia", "palarinsal.com", browser, today, 38.0, 90.0
+            "https://assistant.palarinsal.com/pa/assistant/forfait?step=seleccionfecha",
+            "palarinsal.com",
+            browser,
+            today,
+            38.0,
+            90.0,
         ),
         "sierra-nevada": lambda: scrape_sierra_nevada_dynamic(browser, today),
     }
