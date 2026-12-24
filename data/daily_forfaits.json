@@ -2,7 +2,7 @@
   "date": "2026-12-24",
   "targetDate": "2026-12-25",
   "targetDay": "tomorrow",
-  "updatedAtUtc": "2026-12-24T19:11:48Z",
+  "updatedAtUtc": "2026-12-24T21:25:23Z",
   "season": "2026-2027",
   "seasonMode": "high",
   "resorts": {
@@ -251,7 +251,7 @@
     },
     "javalambre": {
       "stale": true,
-      "consecutiveMisses": 1
+      "consecutiveMisses": 2
     },
     "la-molina": {
       "mode": "live_official",
