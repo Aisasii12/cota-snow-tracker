@@ -1568,6 +1568,7 @@ def main() -> None:
                         "lastSeasonStandard": prev_standard,
                         "targetDate": prev.get("targetDate") or target_iso,
                         "updatedDate": prev.get("updatedDate") or today_iso,
+                        "consecutiveMisses": 0,
                     }
                 if args.debug:
                     print(f"  [OFF_SEASON] {rid}")
@@ -1599,16 +1600,20 @@ def main() -> None:
                     "lastSeasonStandard": merged_standard,
                     "targetDate": target_iso,
                     "updatedDate": today_iso,
+                    "consecutiveMisses": 0,
                 }
                 if args.debug:
                     print(f"  [OK] {rid} ({scraped.get('source')}): {scraped['tiers']}")
             else:
                 failed_ids.append(rid)
+                prev_misses = int(prev.get("consecutiveMisses") or 0)
+                misses_now = prev_misses + 1
                 if args.debug:
-                    print(f"  [MISS] {rid} -> mantiene fallback/previo")
-                if prev:
-                    kept = dict(prev)
-                    kept["stale"] = True
+                    print(f"  [MISS] {rid} (fallos seguidos={misses_now}) -> mantiene fallback/previo")
+                kept = dict(prev) if prev else {}
+                kept["stale"] = True
+                kept["consecutiveMisses"] = misses_now
+                if kept:
                     resorts_out[rid] = kept
     finally:
         browser.close()
@@ -1625,9 +1630,41 @@ def main() -> None:
 
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     OUT_PATH.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    # Reporte de salud para alerta automática en GitHub Actions (fuera del repo git)
+    persistent_misses = []
+    for rid in failed_ids:
+        entry = resorts_out.get(rid) or {}
+        cm = int(entry.get("consecutiveMisses") or 1)
+        if cm >= 3:
+            persistent_misses.append({
+                "id": rid,
+                "consecutiveMisses": cm,
+                "lastOkDate": entry.get("updatedDate") or "sin datos",
+            })
+
+    alert_needed = len(persistent_misses) > 0 or len(failed_ids) >= 3
+    alert_report = {
+        "alertNeeded": alert_needed,
+        "targetDate": target_iso,
+        "madridTime": now_madrid.strftime("%Y-%m-%d %H:%M %Z"),
+        "liveCount": live_count,
+        "offSeasonCount": off_season_count,
+        "missedCount": len(failed_ids),
+        "currentMisses": failed_ids,
+        "persistentMisses": persistent_misses,
+    }
+    try:
+        Path("/tmp/forfaits_alert.json").write_text(
+            json.dumps(alert_report, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+    except Exception:
+        pass
+
     print(
         f"Wrote {OUT_PATH} (live_official={live_count}, off_season={off_season_count}, "
-        f"missed={len(failed_ids)}, total={len(resorts_out)}, targetDate={target_iso}, seasonMode={payload['seasonMode']})"
+        f"missed={len(failed_ids)}, total={len(resorts_out)}, targetDate={target_iso}, "
+        f"seasonMode={payload['seasonMode']}, alertNeeded={alert_needed})"
     )
     if failed_ids:
         print("Missed resorts:", ", ".join(failed_ids))

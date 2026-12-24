@@ -48,6 +48,15 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
     // Fetch live exact per-color pistes breakdown (Verdes/Azules/Rojas/Negras),
     // avalanche danger, and real 30-day Open-Meteo snow depth history for this resort.
     widget.controller.refreshResortDetail(widget.resortId);
+    _refreshDynamicForfait();
+  }
+  
+  Future<void> _refreshDynamicForfait() async {
+    final updated = await ForfaitService.instance
+        .refreshLiveResortForfait(widget.resortId);
+    if (updated && mounted) {
+      setState(() {});
+    }
   }
 
   @override

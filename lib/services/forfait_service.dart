@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import 'fgc_dynamic_forfait_client.dart';
 
 class ForfaitAgeTier {
   final String label;
@@ -144,6 +145,37 @@ class ForfaitService {
       });
       _remoteResorts = parsed;
     }
+  }
+
+  Future<bool> refreshLiveResortForfait(String resortId) async {
+    if (!FgcDynamicForfaitClient.supportsResort(resortId)) return false;
+
+    final now = DateTime.now();
+    final isForTomorrow = now.hour >= skiDayCutoffHour;
+    final targetDate = isForTomorrow
+        ? DateTime(now.year, now.month, now.day + 1)
+        : now;
+
+    final live = await FgcDynamicForfaitClient.fetchForResort(
+      resortId: resortId,
+      targetDate: targetDate,
+    );
+    if (live == null || live.tiers.isEmpty) return false;
+
+    final todayIso =
+        '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final existing = _remoteResorts[resortId];
+    final merged = <String, dynamic>{
+      if (existing is Map<String, dynamic>) ...existing,
+      'mode': 'live_official',
+      'source': live.source,
+      'tiers': live.tiers,
+      'targetDate': live.targetDateIso,
+      'updatedDate': todayIso,
+      'stale': false,
+    };
+    _remoteResorts[resortId] = merged;
+    return true;
   }
 
   Future<Map<String, dynamic>?> fetchRemoteDailyForfaits({
