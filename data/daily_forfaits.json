@@ -2,7 +2,7 @@
   "date": "2026-12-24",
   "targetDate": "2026-12-25",
   "targetDay": "tomorrow",
-  "updatedAtUtc": "2026-12-24T18:15:56Z",
+  "updatedAtUtc": "2026-12-24T18:25:37Z",
   "season": "2026-2027",
   "seasonMode": "high",
   "resorts": {
@@ -161,6 +161,22 @@
       "targetDate": "2026-12-25",
       "updatedDate": "2026-12-24"
     },
+    "grandvalira": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "grandvalira.com (mañana)",
+      "tiers": {
+        "adulto": 73.96,
+        "júnior": 63.06
+      },
+      "lastSeasonStandard": {
+        "adulto": 73.96,
+        "júnior": 63.06
+      },
+      "targetDate": "2026-12-25",
+      "updatedDate": "2026-12-24"
+    },
     "guils-fontanera": {
       "mode": "live_official",
       "season": "2026-2027",
@@ -241,6 +257,38 @@
       "targetDate": "2026-12-25",
       "updatedDate": "2026-12-24"
     },
+    "ordino-arcalis": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "ordinoarcalis.com (mañana)",
+      "tiers": {
+        "adulto": 50.0,
+        "júnior": 44.0
+      },
+      "lastSeasonStandard": {
+        "adulto": 50.0,
+        "júnior": 44.0
+      },
+      "targetDate": "2026-12-25",
+      "updatedDate": "2026-12-24"
+    },
+    "pal-arinsal": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "palarinsal.com (mañana)",
+      "tiers": {
+        "adulto": 54.0,
+        "júnior": 47.5
+      },
+      "lastSeasonStandard": {
+        "adulto": 54.0,
+        "júnior": 47.5
+      },
+      "targetDate": "2026-12-25",
+      "updatedDate": "2026-12-24"
+    },
     "port-aine": {
       "mode": "live_official",
       "season": "2026-2027",
@@ -287,17 +335,16 @@
       "mode": "live_official",
       "season": "2026-2027",
       "seasonMode": "high",
-      "source": "sierranevada.es (hoy)",
+      "source": "sierranevada.es (mañana)",
       "tiers": {
-        "adulto": 64.68,
-        "sénior": 64.68
+        "adulto": 64.68
       },
       "lastSeasonStandard": {
         "adulto": 64.68,
         "sénior": 64.68
       },
-      "updatedDate": "2026-12-24",
-      "stale": true
+      "targetDate": "2026-12-25",
+      "updatedDate": "2026-12-24"
     },
     "somport-candanchu": {
       "mode": "live_official",
