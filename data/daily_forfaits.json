@@ -1,6 +1,6 @@
 {
   "date": "2026-12-24",
-  "updatedAtUtc": "2026-12-24T16:45:53Z",
+  "updatedAtUtc": "2026-12-24T17:48:46Z",
   "season": "2026-2027",
   "seasonMode": "high",
   "resorts": {
@@ -107,8 +107,7 @@
         "joven": 32.5,
         "infantil": 28.5,
         "veterano i": 28.5,
-        "menor": 7.0,
-        "veterano ii": 14.0
+        "menor": 7.0
       },
       "lastSeasonStandard": {
         "adulto": 39.0,
@@ -254,6 +253,21 @@
         "adulto": 30.0,
         "infantil": 26.0,
         "veterano": 26.0
+      },
+      "updatedDate": "2026-12-24"
+    },
+    "sierra-nevada": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "sierranevada.es (hoy)",
+      "tiers": {
+        "adulto": 64.68,
+        "sénior": 64.68
+      },
+      "lastSeasonStandard": {
+        "adulto": 64.68,
+        "sénior": 64.68
       },
       "updatedDate": "2026-12-24"
     },
