@@ -19,6 +19,7 @@ import argparse
 import html as html_lib
 import json
 import re
+import os
 import ssl
 import urllib.request
 from datetime import date, datetime, timezone
@@ -282,14 +283,33 @@ class _BrowserSession:
                 from playwright.sync_api import sync_playwright  # type: ignore
 
                 self._pw = sync_playwright().start()
-                self._browser = self._pw.chromium.launch(
-                    headless=True,
-                    args=[
-                        "--disable-blink-features=AutomationControlled",
-                        "--no-sandbox",
-                        "--disable-dev-shm-usage",
-                    ],
-                )
+                launch_args = [
+                    "--disable-blink-features=AutomationControlled",
+                    "--no-sandbox",
+                    "--disable-dev-shm-usage",
+                ]
+                chrome_paths = [
+                    "/usr/bin/google-chrome",
+                    "/usr/bin/google-chrome-stable",
+                    "/usr/bin/chromium-browser",
+                    "/usr/bin/chromium",
+                ]
+                exe = next((p for p in chrome_paths if os.path.exists(p)), None)
+                if exe:
+                    self._browser = self._pw.chromium.launch(
+                        headless=True,
+                        executable_path=exe,
+                        args=launch_args,
+                    )
+                    if self.debug:
+                        print(f"  [BROWSER] Chrome del sistema arrancado ({exe})")
+                else:
+                    self._browser = self._pw.chromium.launch(
+                        headless=True,
+                        args=launch_args,
+                    )
+                    if self.debug:
+                        print("  [BROWSER] Chromium Playwright arrancado")
                 if self.debug:
                     print("  [BROWSER] Chromium headless arrancado correctamente")
             except Exception as exc:
@@ -414,8 +434,9 @@ def scrape_baqueira(browser: _BrowserSession) -> dict[str, Any] | None:
                 page.wait_for_timeout(2500)
                 browser.dismiss_cookies(page)
                 txt = re.sub(r"\s+", " ", page.inner_text("body")).strip()
-            except Exception:
-                pass
+            except Exception as exc:
+              if browser.debug:
+                  print(f"  [DEBUG baqueira EXC] {type(exc).__name__}: {exc}")
             finally:
                 try:
                     ctx.close()
@@ -443,6 +464,8 @@ def scrape_baqueira(browser: _BrowserSession) -> dict[str, Any] | None:
         tiers["sénior"] = senior_day
     if baby_day:
         tiers["baby"] = baby_day
+    if not tiers and browser.debug:
+      print(f"  [DEBUG baqueira] len(txt)={len(txt)} | sample={txt[:240]!r}")
     return {"tiers": tiers, "source": "baqueira.es"} if tiers else None
 
 def scrape_fgc_static_table(slug: str) -> dict[str, Any] | None:
@@ -523,6 +546,8 @@ def scrape_fgc_static_table(slug: str) -> dict[str, Any] | None:
         tiers["veterano i"] = vet1
     if minor:
         tiers["menor"] = minor
+    if vet2 and minor and vet2 > minor:
+        vet2 = None
     if vet2:
         tiers["veterano ii"] = vet2
     return {"tiers": tiers, "source": "pirineu365.cat"} if tiers else None
@@ -890,7 +915,9 @@ def scrape_aramon_dynamic(slug: str, browser: _BrowserSession, today: date) -> d
         if not tiers:
             browser.log_miss_details(slug, page, json_urls)
         return {"tiers": tiers, "source": "aramon.com (hoy)"} if tiers else None
-    except Exception:
+    except Exception as exc:
+        if browser.debug:
+            print(f"  [DEBUG {slug} EXC] {type(exc).__name__}: {exc}")
         return None
     finally:
         if pair is not None:
@@ -974,7 +1001,9 @@ def scrape_grandvalira_resorts_dynamic(
         if not tiers:
             browser.log_miss_details(source, page, json_urls)
         return {"tiers": tiers, "source": f"{source} (hoy)"} if tiers else None
-    except Exception:
+    except Exception as exc:
+        if browser.debug:
+            print(f"  [DEBUG {source} EXC] {type(exc).__name__}: {exc}")
         return None
     finally:
         if pair is not None:
@@ -1038,7 +1067,9 @@ def scrape_sierra_nevada_dynamic(browser: _BrowserSession, today: date) -> dict[
         if not tiers:
             browser.log_miss_details("sierra-nevada", page, json_urls)
         return {"tiers": tiers, "source": "sierranevada.es (hoy)"} if tiers else None
-    except Exception:
+    except Exception as exc:
+        if browser.debug:
+            print(f"  [DEBUG sierra-nevada EXC] {type(exc).__name__}: {exc}")
         return None
     finally:
         if pair is not None:

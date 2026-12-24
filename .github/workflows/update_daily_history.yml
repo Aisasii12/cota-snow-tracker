@@ -41,11 +41,11 @@ jobs:
             python3 scripts/update_daily_history.py --days 30
           fi
 
-      - name: Install Playwright Chromium for dynamic ski shops
+      - name: Install Playwright Python (uses preinstalled Chrome)
         continue-on-error: true
         run: |
           python3 -m pip install --quiet --break-system-packages playwright || pip install --quiet playwright
-          python3 -m playwright install --with-deps chromium
+          which google-chrome || which chromium-browser || true
 
       - name: Update daily forfait prices (official websites)
         run: python3 scripts/update_daily_forfaits.py --use-browser --debug
