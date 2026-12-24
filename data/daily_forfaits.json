@@ -1,6 +1,6 @@
 {
   "date": "2026-12-24",
-  "updatedAtUtc": "2026-12-24T17:53:43Z",
+  "updatedAtUtc": "2026-12-24T18:03:57Z",
   "season": "2026-2027",
   "seasonMode": "high",
   "resorts": {
@@ -54,6 +54,21 @@
         "adulto": 54.5,
         "infantil": 46.5,
         "sénior": 46.5
+      },
+      "updatedDate": "2026-12-24"
+    },
+    "baqueira-beret": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "infonieve.es (baqueira)",
+      "tiers": {
+        "adulto": 74.0,
+        "infantil": 49.0
+      },
+      "lastSeasonStandard": {
+        "adulto": 74.0,
+        "infantil": 49.0
       },
       "updatedDate": "2026-12-24"
     },
@@ -174,7 +189,8 @@
         "menor": 12.0,
         "veterano ii": 12.0
       },
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "stale": true
     },
     "llessui-lles": {
       "mode": "live_official",
@@ -269,8 +285,7 @@
         "adulto": 64.68,
         "sénior": 64.68
       },
-      "updatedDate": "2026-12-24",
-      "stale": true
+      "updatedDate": "2026-12-24"
     },
     "somport-candanchu": {
       "mode": "live_official",
