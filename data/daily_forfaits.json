@@ -1,6 +1,8 @@
 {
   "date": "2026-12-24",
-  "updatedAtUtc": "2026-12-24T18:03:57Z",
+  "targetDate": "2026-12-25",
+  "targetDay": "tomorrow",
+  "updatedAtUtc": "2026-12-24T18:15:56Z",
   "season": "2026-2027",
   "seasonMode": "high",
   "resorts": {
@@ -21,6 +23,7 @@
         "menor": 5.0,
         "mayor +70": 5.0
       },
+      "targetDate": "2026-12-25",
       "updatedDate": "2026-12-24"
     },
     "aransa": {
@@ -38,6 +41,7 @@
         "infantil": 9.0,
         "veterano": 9.0
       },
+      "targetDate": "2026-12-25",
       "updatedDate": "2026-12-24"
     },
     "astun": {
@@ -55,6 +59,7 @@
         "infantil": 46.5,
         "sénior": 46.5
       },
+      "targetDate": "2026-12-25",
       "updatedDate": "2026-12-24"
     },
     "baqueira-beret": {
@@ -70,6 +75,7 @@
         "adulto": 74.0,
         "infantil": 49.0
       },
+      "targetDate": "2026-12-25",
       "updatedDate": "2026-12-24"
     },
     "boi-taull": {
@@ -93,6 +99,7 @@
         "menor": 7.0,
         "veterano ii": 7.0
       },
+      "targetDate": "2026-12-25",
       "updatedDate": "2026-12-24"
     },
     "candanchu": {
@@ -110,6 +117,7 @@
         "infantil": 46.5,
         "sénior": 46.5
       },
+      "targetDate": "2026-12-25",
       "updatedDate": "2026-12-24"
     },
     "espot-esqui": {
@@ -132,6 +140,7 @@
         "menor": 7.0,
         "veterano ii": 14.0
       },
+      "targetDate": "2026-12-25",
       "updatedDate": "2026-12-24"
     },
     "fuentes-de-invierno": {
@@ -149,6 +158,7 @@
         "infantil": 22.0,
         "veterano": 22.0
       },
+      "targetDate": "2026-12-25",
       "updatedDate": "2026-12-24"
     },
     "guils-fontanera": {
@@ -166,31 +176,28 @@
         "infantil": 9.0,
         "veterano": 9.0
       },
+      "targetDate": "2026-12-25",
       "updatedDate": "2026-12-24"
     },
     "la-molina": {
       "mode": "live_official",
       "season": "2026-2027",
       "seasonMode": "high",
-      "source": "pirineu365.cat",
+      "source": "infonieve.es (la-molina)",
       "tiers": {
-        "adulto": 57.0,
-        "joven": 51.0,
-        "infantil": 47.0,
-        "veterano i": 50.0,
-        "menor": 12.0,
-        "veterano ii": 12.0
+        "adulto": 49.0,
+        "infantil": 36.0
       },
       "lastSeasonStandard": {
-        "adulto": 57.0,
+        "adulto": 49.0,
         "joven": 51.0,
-        "infantil": 47.0,
+        "infantil": 36.0,
         "veterano i": 50.0,
         "menor": 12.0,
         "veterano ii": 12.0
       },
-      "updatedDate": "2026-12-24",
-      "stale": true
+      "targetDate": "2026-12-25",
+      "updatedDate": "2026-12-24"
     },
     "llessui-lles": {
       "mode": "live_official",
@@ -207,6 +214,7 @@
         "infantil": 9.0,
         "veterano": 9.0
       },
+      "targetDate": "2026-12-25",
       "updatedDate": "2026-12-24"
     },
     "masella": {
@@ -230,6 +238,7 @@
         "veterano i": 46.0,
         "veterano ii": 10.0
       },
+      "targetDate": "2026-12-25",
       "updatedDate": "2026-12-24"
     },
     "port-aine": {
@@ -253,6 +262,7 @@
         "menor": 7.0,
         "veterano ii": 7.0
       },
+      "targetDate": "2026-12-25",
       "updatedDate": "2026-12-24"
     },
     "san-isidro": {
@@ -270,6 +280,7 @@
         "infantil": 26.0,
         "veterano": 26.0
       },
+      "targetDate": "2026-12-25",
       "updatedDate": "2026-12-24"
     },
     "sierra-nevada": {
@@ -285,7 +296,8 @@
         "adulto": 64.68,
         "sénior": 64.68
       },
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "stale": true
     },
     "somport-candanchu": {
       "mode": "live_official",
@@ -298,6 +310,7 @@
       "lastSeasonStandard": {
         "adulto": 12.0
       },
+      "targetDate": "2026-12-25",
       "updatedDate": "2026-12-24"
     },
     "tavascan": {
@@ -313,6 +326,7 @@
         "adulto": 25.0,
         "infantil": 18.0
       },
+      "targetDate": "2026-12-25",
       "updatedDate": "2026-12-24"
     },
     "tuixent-la-vansa": {
@@ -330,6 +344,7 @@
         "infantil": 9.0,
         "veterano": 9.0
       },
+      "targetDate": "2026-12-25",
       "updatedDate": "2026-12-24"
     },
     "valdesqui": {
@@ -347,6 +362,7 @@
         "infantil": 41.0,
         "veterano": 41.0
       },
+      "targetDate": "2026-12-25",
       "updatedDate": "2026-12-24"
     },
     "valdezcaray": {
@@ -366,6 +382,7 @@
         "veterano": 5.5,
         "menor": 4.0
       },
+      "targetDate": "2026-12-25",
       "updatedDate": "2026-12-24"
     },
     "valgrande-pajares": {
@@ -383,6 +400,7 @@
         "infantil": 25.0,
         "veterano": 25.0
       },
+      "targetDate": "2026-12-25",
       "updatedDate": "2026-12-24"
     },
     "vall-de-nuria": {
@@ -404,6 +422,7 @@
         "menor": 7.0,
         "veterano ii": 7.0
       },
+      "targetDate": "2026-12-25",
       "updatedDate": "2026-12-24"
     },
     "valle-laciana-leitariegos": {
@@ -421,6 +440,7 @@
         "infantil": 16.0,
         "veterano": 16.0
       },
+      "targetDate": "2026-12-25",
       "updatedDate": "2026-12-24"
     },
     "vallter-2000": {
@@ -444,6 +464,7 @@
         "menor": 7.0,
         "veterano ii": 7.0
       },
+      "targetDate": "2026-12-25",
       "updatedDate": "2026-12-24"
     }
   }
