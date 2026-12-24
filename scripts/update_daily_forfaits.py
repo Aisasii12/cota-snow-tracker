@@ -561,6 +561,7 @@ def scrape_fgc_pirineu365(slug: str, browser: _BrowserSession, today: date) -> d
 
                 if clicked:
                     page.wait_for_timeout(3500)
+                    page = browser.latest_page(ctx, page)
                     browser.dismiss_cookies(page)
                     day_str = str(today.day)
                     for cal_sel in [
@@ -819,7 +820,7 @@ def scrape_aramon_dynamic(slug: str, browser: _BrowserSession, today: date) -> d
         if pair is None:
             return None
         ctx, page = pair
-        json_hits = browser.attach_json_collector(page)
+        json_hits, json_urls = browser.attach_json_collector(ctx)
         page.goto(url, wait_until="domcontentloaded", timeout=22000)
         page.wait_for_timeout(1800)
         browser.dismiss_cookies(page)
@@ -886,6 +887,8 @@ def scrape_aramon_dynamic(slug: str, browser: _BrowserSession, today: date) -> d
             except Exception:
                 pass
 
+        if not tiers:
+            browser.log_miss_details(slug, page, json_urls)
         return {"tiers": tiers, "source": "aramon.com (hoy)"} if tiers else None
     except Exception:
         return None
@@ -914,7 +917,7 @@ def scrape_grandvalira_resorts_dynamic(
         if pair is None:
             return None
         ctx, page = pair
-        json_hits = browser.attach_json_collector(page)
+        json_hits, json_urls = browser.attach_json_collector(ctx)
         page.goto(url, wait_until="domcontentloaded", timeout=22000)
         page.wait_for_timeout(1800)
         browser.dismiss_cookies(page)
@@ -935,6 +938,7 @@ def scrape_grandvalira_resorts_dynamic(
             except Exception:
                 continue
 
+        page = browser.latest_page(ctx, page)
         browser.dismiss_cookies(page)
         day_str = str(today.day)
         for sel in [
@@ -966,6 +970,9 @@ def scrape_grandvalira_resorts_dynamic(
             if i:
                 tiers["infantil"] = i
 
+
+        if not tiers:
+            browser.log_miss_details(source, page, json_urls)
         return {"tiers": tiers, "source": f"{source} (hoy)"} if tiers else None
     except Exception:
         return None
@@ -988,7 +995,7 @@ def scrape_sierra_nevada_dynamic(browser: _BrowserSession, today: date) -> dict[
         if pair is None:
             return None
         ctx, page = pair
-        json_hits = browser.attach_json_collector(page)
+        json_hits, json_urls = browser.attach_json_collector(ctx)
         page.goto(url, wait_until="domcontentloaded", timeout=22000)
         page.wait_for_timeout(2500)
         browser.dismiss_cookies(page)
@@ -1028,6 +1035,8 @@ def scrape_sierra_nevada_dynamic(browser: _BrowserSession, today: date) -> dict[
             if s:
                 tiers["sénior"] = s
 
+        if not tiers:
+            browser.log_miss_details("sierra-nevada", page, json_urls)
         return {"tiers": tiers, "source": "sierranevada.es (hoy)"} if tiers else None
     except Exception:
         return None
