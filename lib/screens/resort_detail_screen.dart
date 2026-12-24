@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../models/resort.dart';
 import '../services/app_controller.dart';
 import '../services/forfait_service.dart';
@@ -79,6 +80,58 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
     widget.controller.triggerTapFeedback();
     _mapKey.currentState?.filterOpenPistesAndLifts();
     _scrollToSection(_mapSectionKey);
+  }
+
+  Future<void> _openForfaitBuyPage(Resort resort, ForfaitQuote quote) async {
+    widget.controller.triggerTapFeedback();
+    final uri = widget.controller.forfaitBuyUriForResort(resort);
+    if (uri == null) return;
+
+    final now = DateTime.now();
+    final todayStr =
+        '${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}/${now.year}';
+    final tierText = quote.userAge != null
+        ? '${quote.tierLabel} (${quote.userAge} años)'
+        : quote.tierLabel;
+    final p = context.cota;
+    final snackMsg = quote.isOffSeasonStandard
+        ? 'Web oficial · $tierText (fuera de temporada)'
+        : 'Compra 1 día · $tierText · $todayStr';
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 3),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: p.surface2,
+          content: Text(
+            snackMsg,
+            style: TextStyle(color: p.textPrimary, fontSize: 12.5, fontWeight: FontWeight.w600),
+          ),
+        ),
+      );
+
+    try {
+      final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!launched) {
+        await launchUrl(uri, mode: LaunchMode.platformDefault);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: p.surface2,
+            content: Text(
+              'No se pudo abrir el navegador para ${resort.name}.',
+              style: TextStyle(color: p.textPrimary, fontSize: 12.5),
+            ),
+          ),
+        );
+    }
   }
 
   void _openShareSheet(Resort resort) {
@@ -721,6 +774,9 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                                 label: forfaitQuote != null
                                     ? 'FORFAIT · ${forfaitQuote.tierLabel.toUpperCase()}'
                                     : 'FORFAIT 1 DÍA',
+                                onTap: forfaitQuote != null
+                                    ? () => _openForfaitBuyPage(resort, forfaitQuote)
+                                    : null,
                                 big: forfaitQuote != null
                                     ? ForfaitService.formatEuroCompact(forfaitQuote.priceNoCard)
                                     : '—',
@@ -733,12 +789,14 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                                         : 'Sin tarjeta')
                                     : 'Sin tarifa',
                                 footRight: forfaitQuote != null
-                                    ? (forfaitQuote.insuranceIncludedInPass
-                                        ? 'Seg. incl.'
-                                        : (forfaitQuote.insuranceRequested &&
-                                                forfaitQuote.insurancePrice > 0
-                                            ? 'Con seg.'
-                                            : 'Sin seg.'))
+                                    ? (forfaitQuote.isOffSeasonStandard
+                                        ? 'Temp. ant.'
+                                        : (forfaitQuote.insuranceIncludedInPass
+                                            ? 'Seg. incl.'
+                                            : (forfaitQuote.insuranceRequested &&
+                                                    forfaitQuote.insurancePrice > 0
+                                                ? 'Con seg.'
+                                                : 'Sin seg.')))
                                     : '—',
                               ),
                             ),
@@ -747,46 +805,53 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                       ),
                       const SizedBox(height: 10),
 
-                      // 3. COLORES DE PISTAS ABIERTAS
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: p.surface,
+                      // 3. COLORES DE PISTAS ABIERTAS -> SALTA AL MAPA 3D FILTRADO EN ABIERTOS
+                      Material(
+                        color: p.surface,
+                        borderRadius: BorderRadius.circular(14),
+                        child: InkWell(
+                          onTap: _openMapFilteredOpen,
                           borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: p.border),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: _pisteTier(
-                                'Verdes',
-                                const Color(0xFF34D399),
-                                resort.pistesBreakdown.green,
-                              ),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: p.border),
                             ),
-                            Expanded(
-                              child: _pisteTier(
-                                'Azules',
-                                const Color(0xFF60A5FA),
-                                resort.pistesBreakdown.blue,
-                              ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: _pisteTier(
+                                    'Verdes',
+                                    const Color(0xFF34D399),
+                                    resort.pistesBreakdown.green,
+                                  ),
+                                ),
+                                Expanded(
+                                  child: _pisteTier(
+                                    'Azules',
+                                    const Color(0xFF60A5FA),
+                                    resort.pistesBreakdown.blue,
+                                  ),
+                                ),
+                                Expanded(
+                                  child: _pisteTier(
+                                    'Rojas',
+                                    const Color(0xFFF87171),
+                                    resort.pistesBreakdown.red,
+                                  ),
+                                ),
+                                Expanded(
+                                  child: _pisteTier(
+                                    'Negras',
+                                    const Color(0xFF09090B),
+                                    resort.pistesBreakdown.black,
+                                    outlinedOnDark: true,
+                                  ),
+                                ),
+                              ],
                             ),
-                            Expanded(
-                              child: _pisteTier(
-                                'Rojas',
-                                const Color(0xFFF87171),
-                                resort.pistesBreakdown.red,
-                              ),
-                            ),
-                            Expanded(
-                              child: _pisteTier(
-                                'Negras',
-                                const Color(0xFF09090B),
-                                resort.pistesBreakdown.black,
-                                outlinedOnDark: true,
-                              ),
-                            ),
-                          ],
+                          ),
                         ),
                       ),
 

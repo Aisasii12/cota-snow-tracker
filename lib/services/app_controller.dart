@@ -52,7 +52,14 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
         resort.id,
         birthDate: userBirthDate,
         includeInsurance: includeForfaitInsurance,
+        isOffSeason: resort.isOffSeason,
       );
+
+  Uri? forfaitBuyUriForResort(Resort resort) {
+    final quote = forfaitForResort(resort);
+    if (quote == null) return null;
+    return forfaitService.buyUriForResort(resort.id, quote);
+  }
 
   // In-app auto-updater state
   String currentVersion = AppConfig.fallbackVersion;

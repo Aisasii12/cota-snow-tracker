@@ -8,6 +8,7 @@ import 'package:cota_snow/models/resort.dart';
 import 'package:cota_snow/screens/resort_detail_screen.dart';
 import 'package:cota_snow/screens/settings_screen.dart';
 import 'package:cota_snow/services/app_controller.dart';
+import 'package:cota_snow/services/forfait_service.dart';
 import 'package:cota_snow/services/gps_track_matcher.dart';
 import 'package:cota_snow/services/infonieve_service.dart';
 import 'package:cota_snow/services/offline_map_cache_service.dart';
@@ -358,6 +359,118 @@ void main() {
     expect(txt, contains('Previsión:'));
   });
 
+  test('ForfaitService calculates age tiers, insurance, card fee, buy URLs, and off-season freeze accurately', () {
+    final svc = ForfaitService();
+    final highDay = DateTime(2026, 12, 26); // Navidad -> temporada alta
+    final lowDay = DateTime(2027, 1, 13);   // Miércoles enero -> temporada baja
+
+    // 1. Todas las 44 estaciones tienen perfil y URL oficial de compra válida
+    for (final r in parsedResorts) {
+      final q = svc.quoteForResort(r.id, onDate: highDay);
+      expect(q, isNotNull, reason: 'Falta perfil de forfait para ${r.id}');
+      expect(q!.priceNoCard, greaterThanOrEqualTo(0));
+      expect(q.priceWithCard, greaterThanOrEqualTo(q.priceNoCard));
+      final uri = svc.buyUriForResort(r.id, q, onDate: highDay);
+      expect(uri, isNotNull, reason: 'Falta URL oficial de compra para ${r.id}');
+      expect(uri!.scheme == 'https' || uri.scheme == 'http', isTrue);
+      expect(uri.host.isNotEmpty, isTrue);
+    }
+
+    // 2. Cálculo exacto de edad antes y después del cumpleaños
+    expect(ForfaitService.calculateAge(DateTime(2000, 12, 25), DateTime(2026, 12, 24)), 25);
+    expect(ForfaitService.calculateAge(DateTime(2000, 12, 24), DateTime(2026, 12, 24)), 26);
+
+    // 3. Sin fecha de nacimiento usa Adulto por defecto
+    final defaultAdult = svc.quoteForResort('baqueira-beret', onDate: highDay)!;
+    expect(defaultAdult.userAge, isNull);
+    expect(defaultAdult.tierLabel.toLowerCase(), contains('adult'));
+
+    // 4. Seguro opcional y suplemento de tarjeta física
+    final withIns = svc.quoteForResort(
+      'baqueira-beret',
+      birthDate: DateTime(1996, 5, 10),
+      includeInsurance: true,
+      onDate: highDay,
+    )!;
+    final noIns = svc.quoteForResort(
+      'baqueira-beret',
+      birthDate: DateTime(1996, 5, 10),
+      includeInsurance: false,
+      onDate: highDay,
+    )!;
+    expect(withIns.priceNoCard, greaterThanOrEqualTo(noIns.priceNoCard));
+    expect(withIns.priceWithCard, closeTo(withIns.priceNoCard + withIns.cardFee, 0.01));
+
+    // 5. Regresiones: Veterano II vs Veterano I, stale T.Baja en T.Alta y off-season
+    svc.applyRemoteDailyPayload({
+      'date': '2026-12-25',
+      'seasonMode': 'low',
+      'resorts': {
+        'la-molina': {
+          'mode': 'live_official',
+          'seasonMode': 'low',
+          'updatedDate': '2026-12-25',
+          'stale': true,
+          'tiers': {'adulto': 39.0, 'veterano i': 32.5},
+          'lastSeasonStandard': {'adulto': 46.0, 'veterano i': 35.0},
+          'buyUrlTemplate': 'https://example.com/buy?d={date}&t={tier}&a={age}',
+        },
+        'masella': {
+          'mode': 'live_official',
+          'seasonMode': 'high',
+          'updatedDate': '2026-12-26',
+          'tiers': {'veterano i': 46.0, 'veterano ii': 10.0},
+          'lastSeasonStandard': {'veterano i': 46.0, 'veterano ii': 10.0},
+        },
+      },
+    });
+
+    // Veterano II (76 años) en La Molina NO debe cruzar con 32.5 de Veterano I
+    final vet2Molina = svc.quoteForResort(
+      'la-molina',
+      birthDate: DateTime(1950, 3, 1),
+      includeInsurance: false,
+      onDate: lowDay,
+    )!;
+    expect(vet2Molina.basePassPrice, isNot(32.5));
+
+    // Veterano II en Masella sí coge 10.0 exacto y live
+    final vet2Masella = svc.quoteForResort(
+      'masella',
+      birthDate: DateTime(1950, 3, 1),
+      includeInsurance: false,
+      onDate: highDay,
+    )!;
+    expect(vet2Masella.basePassPrice, 10.0);
+    expect(vet2Masella.isLiveDaily, isTrue);
+
+    // En día de temporada alta (2026-12-26), el stale de T. Baja (39.0) no debe pisar
+    final adultMolinaHigh = svc.quoteForResort(
+      'la-molina',
+      birthDate: DateTime(1990, 6, 1),
+      includeInsurance: false,
+      onDate: highDay,
+    )!;
+    expect(adultMolinaHigh.basePassPrice, isNot(39.0));
+    expect(adultMolinaHigh.isLiveDaily, isFalse);
+
+    // Fuera de temporada congela lastSeasonStandard (46.0)
+    final offSeasonMolina = svc.quoteForResort(
+      'la-molina',
+      birthDate: DateTime(1990, 6, 1),
+      includeInsurance: false,
+      isOffSeason: true,
+      onDate: DateTime(2027, 7, 15),
+    )!;
+    expect(offSeasonMolina.isOffSeasonStandard, isTrue);
+    expect(offSeasonMolina.isLiveDaily, isFalse);
+    expect(offSeasonMolina.basePassPrice, 46.0);
+
+    // Plantilla de URL sustituye {date}, {tier} y {age}
+    final templatedUri = svc.buyUriForResort('la-molina', adultMolinaHigh, onDate: highDay)!;
+    expect(templatedUri.toString(), 'https://example.com/buy?d=2026-12-26&t=adulto&a=36');
+  });
+
   testWidgets('HomeScreen, DetailScreen, ElevationWeatherCard, Settings, SkiMap3D and ShareReportSheet render with zero overflows on 360dp phone',
       (tester) async {
     tester.view.physicalSize = const Size(360, 740);
@@ -391,6 +504,16 @@ void main() {
     await tester.tap(find.text('Todas'));
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.text('ANDORRA'), findsOneWidget);
+    // Aviso de fecha de nacimiento y selector DD / MM / AAAA
+    expect(find.text('Configura tu fecha de nacimiento'), findsOneWidget);
+    await tester.tap(find.text('Elegir'));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('DD / MM / AAAA'), findsOneWidget);
+    await tester.tap(find.text('Guardar'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(controller.userBirthDate, isNotNull);
+    expect(find.text('Configura tu fecha de nacimiento'), findsNothing);
     expect(tester.takeException(), isNull);
 
     final baqueira = controller.resortById('baqueira-beret')!;
@@ -520,6 +643,14 @@ void main() {
     expect(find.text('ESPESOR NIEVE'), findsOneWidget);
     expect(find.text('PREVISIÓN 7 DÍAS'), findsWidgets);
     expect(find.text('Ver en webcam'), findsOneWidget);
+
+    expect(find.text('TIEMPO HOY'), findsOneWidget);
+    expect(find.textContaining('FORFAIT'), findsOneWidget);
+    await tester.ensureVisible(find.text('Verdes'));
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.tap(find.text('Verdes'));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(tester.takeException(), isNull);
 
     // Switch elevation bands and tap an hourly forecast slot on 360dp @ 1.2x scale
     await tester.ensureVisible(find.text('Cima'));

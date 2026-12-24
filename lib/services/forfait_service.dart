@@ -50,6 +50,7 @@ class ForfaitQuote {
   final bool isLiveDaily;
   final bool isHighSeason;
   final String? updatedDateIso;
+  final bool isOffSeasonStandard;
 
   const ForfaitQuote({
     required this.resortId,
@@ -64,6 +65,7 @@ class ForfaitQuote {
     required this.isLiveDaily,
     required this.isHighSeason,
     this.updatedDateIso,
+    this.isOffSeasonStandard = false,
   });
 
   static double _round2(double v) => (v * 100).round() / 100.0;
@@ -122,20 +124,25 @@ class ForfaitService {
     return false;
   }
 
-  void loadRemoteData(Map<String, dynamic> decoded) {
-    final d = decoded['date']?.toString();
-    final sm = decoded['seasonMode']?.toString();
-    final rawResorts = decoded['resorts'];
-    if (rawResorts is Map<String, dynamic>) {
+  void loadRemoteData(Map<String, dynamic>? payload) {
+    if (payload == null) return;
+    final dateStr = payload['date']?.toString();
+    final seasonMode = payload['seasonMode']?.toString();
+    final rawResorts = payload['resorts'];
+    if (dateStr != null && dateStr.isNotEmpty) {
+      _remoteDateIso = dateStr;
+    }
+    if (seasonMode == 'high' || seasonMode == 'low') {
+      _remoteSeasonMode = seasonMode;
+    }
+    if (rawResorts is Map) {
       final parsed = <String, Map<String, dynamic>>{};
-      rawResorts.forEach((k, v) {
-        if (v is Map<String, dynamic>) {
-          parsed[k] = Map<String, dynamic>.from(v);
+      rawResorts.forEach((key, value) {
+        if (value is Map) {
+          parsed[key.toString()] = Map<String, dynamic>.from(value);
         }
       });
       _remoteResorts = parsed;
-      _remoteDateIso = d;
-      _remoteSeasonMode = sm;
     }
   }
 
@@ -174,6 +181,7 @@ class ForfaitService {
     String resortId, {
     DateTime? birthDate,
     bool includeInsurance = true,
+    bool isOffSeason = false,
     DateTime? onDate,
   }) {
     final profile = _profiles[resortId];
@@ -198,20 +206,35 @@ class ForfaitService {
       }
     }
 
-    double basePrice = highSeason ? selectedTier.highPrice : selectedTier.lowPrice;
+    final remote = _remoteResorts[resortId];
+    final remoteMode = remote?['mode']?.toString() ?? '';
+    final effectiveOffSeason = isOffSeason || remoteMode == 'off_season_standard';
+
+    // Fuera de temporada se fija la tarifa estándar de la última temporada activa
+    double basePrice = effectiveOffSeason
+        ? selectedTier.highPrice
+        : (highSeason ? selectedTier.highPrice : selectedTier.lowPrice);
     bool isLiveDaily = false;
 
-    final remote = _remoteResorts[resortId];
     if (remote != null) {
-      final remoteTiers = remote['tiers'];
-      if (remoteTiers is Map<String, dynamic>) {
-        final key = selectedTier.label.toLowerCase();
-        final v = remoteTiers[key] ?? remoteTiers[selectedTier.label];
-        if (v is num && v >= 0) {
-          basePrice = v.toDouble();
-          isLiveDaily = remoteIsToday;
-        }
-      } else {
+      final tierMap = effectiveOffSeason
+          ? (remote['lastSeasonStandard'] ?? remote['tiers'])
+          : remote['tiers'];
+      final remoteUpdated = remote['updatedDate']?.toString();
+      final remoteSeason = remote['seasonMode']?.toString() ?? _remoteSeasonMode;
+      final expectedSeason = highSeason ? 'high' : 'low';
+      final seasonMatches = remoteSeason == null || remoteSeason == expectedSeason;
+      final canUseLiveTiers =
+          effectiveOffSeason || remoteUpdated == todayIso || seasonMatches;
+
+      final matched = canUseLiveTiers ? _matchTierPrice(tierMap, selectedTier.label) : null;
+      if (matched != null) {
+        basePrice = matched;
+        isLiveDaily = !effectiveOffSeason &&
+            remoteMode == 'live_official' &&
+            remoteUpdated == todayIso &&
+            remote['stale'] != true;
+      } else if (!effectiveOffSeason && canUseLiveTiers) {
         final lbl = selectedTier.label.toLowerCase();
         if (lbl.contains('adult') && remote['adult'] is num) {
           basePrice = (remote['adult'] as num).toDouble();
@@ -239,8 +262,99 @@ class ForfaitService {
       isDynamic: profile.isDynamic,
       isLiveDaily: isLiveDaily,
       isHighSeason: highSeason,
-      updatedDateIso: _remoteDateIso,
+      isOffSeasonStandard: effectiveOffSeason,
+      updatedDateIso: remote?['updatedDate']?.toString() ?? _remoteDateIso,
     );
+  }
+
+  void applyRemoteDailyPayload(Map<String, dynamic> payload) => loadRemoteData(payload);
+
+  static String _normalizeTierKey(String raw) {
+    return raw
+        .trim()
+        .toLowerCase()
+        .replaceAll('á', 'a')
+        .replaceAll('à', 'a')
+        .replaceAll('é', 'e')
+        .replaceAll('è', 'e')
+        .replaceAll('í', 'i')
+        .replaceAll('ó', 'o')
+        .replaceAll('ò', 'o')
+        .replaceAll('ú', 'u')
+        .replaceAll('ü', 'u')
+        .replaceAll(RegExp(r'\s+'), ' ');
+  }
+
+  static double? _matchTierPrice(dynamic rawTiers, String tierLabel) {
+    if (rawTiers is! Map) return null;
+    final target = _normalizeTierKey(tierLabel);
+    final normalized = <String, double>{};
+    for (final entry in rawTiers.entries) {
+      final v = entry.value;
+      if (v is num && v >= 0) {
+        normalized[_normalizeTierKey(entry.key.toString())] = v.toDouble();
+      }
+    }
+    if (normalized.containsKey(target)) {
+      return normalized[target];
+    }
+    const aliases = <String, List<String>>{
+      'senior': ['veterano', 'mayor'],
+      'veterano': ['senior'],
+      'joven': ['junior', 'juvenil'],
+      'junior': ['joven', 'juvenil'],
+      'juvenil': ['joven', 'junior'],
+      'menor': ['baby', 'chiquitin'],
+    };
+    for (final alt in aliases[target] ?? const <String>[]) {
+      if (normalized.containsKey(alt)) {
+        return normalized[alt];
+      }
+    }
+    return null;
+  }
+
+  static String _normalizeTierSlug(String label) {
+    final s = label.toLowerCase();
+    if (s.contains('baby') || s.contains('menor') || s.contains('chiquit')) return 'menor';
+    if (s.contains('infantil')) return 'infantil';
+    if (s.contains('joven') || s.contains('juvenil') || s.contains('júnior') || s.contains('junior')) {
+      return 'joven';
+    }
+    if (s.contains('sénior') || s.contains('senior') || s.contains('veterano') || s.contains('mayor')) {
+      return 'senior';
+    }
+    return 'adulto';
+  }
+
+  /// Devuelve la URL oficial de compra de forfait de 1 día para la estación.
+  /// Si `daily_forfaits.json` incluye `buyUrlTemplate`, sustituye {date}, {date_dmy}, {tier} y {age}.
+  Uri? buyUriForResort(
+    String resortId,
+    ForfaitQuote quote, {
+    DateTime? onDate,
+  }) {
+    final now = onDate ?? DateTime.now();
+    final isoDate =
+        '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final dmyDate =
+        '${now.day.toString().padLeft(2, '0')}-${now.month.toString().padLeft(2, '0')}-${now.year.toString().padLeft(4, '0')}';
+    final tierSlug = _normalizeTierSlug(quote.tierLabel);
+    final ageStr = (quote.userAge ?? 30).toString();
+
+    final remote = _remoteResorts[resortId];
+    final rawTemplate = (remote?['buyUrlTemplate'] ?? remote?['buyUrl'])?.toString().trim();
+    final base = (rawTemplate != null && rawTemplate.isNotEmpty)
+        ? rawTemplate
+        : (_officialBuyUrls[resortId] ?? '');
+    if (base.isEmpty) return null;
+
+    final resolved = base
+        .replaceAll('{date}', isoDate)
+        .replaceAll('{date_dmy}', dmyDate)
+        .replaceAll('{tier}', tierSlug)
+        .replaceAll('{age}', ageStr);
+    return Uri.tryParse(resolved);
   }
 
   static ResortForfaitProfile _fgcProfile({
@@ -297,6 +411,54 @@ class ForfaitService {
           ForfaitAgeTier(label: 'Veterano', minAge: 65, maxAge: 120, lowPrice: 9.0, highPrice: 9.0),
         ],
       );
+
+  static const Map<String, String> _officialBuyUrls = {
+    'grandvalira': 'https://www.grandvalira.com/es/forfait/dia',
+    'ordino-arcalis': 'https://www.ordinoarcalis.com/es/forfait/dia',
+    'pal-arinsal': 'https://www.palarinsal.com/es/forfait/forfait-dia',
+    'baqueira-beret': 'https://www.baqueira.es/es/que-elegir/baqueira-pass',
+    'la-molina': 'https://pirineu365.cat/es/lamolina/estacion/tarifas/',
+    'boi-taull': 'https://pirineu365.cat/es/boitaull/estacion/tarifas/',
+    'port-aine': 'https://pirineu365.cat/es/portaine/estacion/tarifas/',
+    'espot-esqui': 'https://pirineu365.cat/es/espotesqui/estacion/tarifas/',
+    'vallter-2000': 'https://pirineu365.cat/es/vallter/estacion/tarifas/',
+    'vall-de-nuria': 'https://pirineu365.cat/es/valldenuria/estacion/tarifas/',
+    'masella': 'https://www.masella.com/es/paginas/forfait',
+    'port-del-comte': 'https://portdelcomte.net/tarifas-generales/',
+    'tavascan': 'https://www.tavascan365.com/estacio-de-muntanya-de-tavascan/venda-de-forfets-per-a-lestacio-de-tavascan/',
+    'formigal-panticosa': 'https://www.aramon.com/formigal-panticosa/comprar-forfait-formigal-panticosa',
+    'cerler': 'https://www.aramon.com/cerler/comprar-forfait-cerler',
+    'javalambre': 'https://www.aramon.com/javalambre/comprar-forfait-javalambre',
+    'valdelinares': 'https://www.aramon.com/valdelinares/comprar-forfait-valdelinares',
+    'astun': 'https://tienda.astuncandanchu.com/',
+    'candanchu': 'https://tienda.astuncandanchu.com/',
+    'alto-campoo': 'https://altocampoo.com/compra-online/',
+    'fuentes-de-invierno': 'https://fuentesdeinvierno.com/es/37/tarifas.html',
+    'valgrande-pajares': 'https://www.valgrande-pajares.com/tarifas-y-calendario/',
+    'san-isidro': 'https://www.nieveleonsanisidro.com/tarifas_forfaits_abonos_alquiler/forfaits/',
+    'valle-laciana-leitariegos': 'https://www.nieveleonleitariegos.com/tarifas_forfaits_abonos_alquiler/forfaits/',
+    'manzaneda': 'https://www.manzaneda.com/tarifas',
+    'valdezcaray': 'https://www.valdezcaray.es/tarifas-y-calendario/',
+    'lunada': 'https://www.infonieve.es/estacion-esqui/lunada/',
+    'punto-nieve-santa-ines': 'https://www.infonieve.es/estacion-esqui/punto-de-nieve-santa-ines/',
+    'valdesqui': 'https://valdesqui.es/forfait-de-dia/',
+    'puerto-navacerrada': 'https://puertonavacerrada.com/esqui/tarifas/',
+    'la-pinilla': 'https://www.lapinilla.es/',
+    'sierra-bejar': 'http://www.sierradebejar-lacovatilla.com/tarifas-forfait/',
+    'sierra-nevada': 'https://centrocomercio.sierranevada.es/forfait-dias-consecutivos',
+    'larra-belagua': 'https://www.esquilarrabelagua.com/entrada-de-dia/',
+    'llanos-del-hospital': 'https://www.llanosdelhospital.com/alquiler',
+    'tuixent-la-vansa': 'https://www.totnordic.com/es/venta-del-forfait-de-temporada-y-otras-tarifas/',
+    'aransa': 'https://www.totnordic.com/es/venta-del-forfait-de-temporada-y-otras-tarifas/',
+    'llessui-lles': 'https://lles.net/es/tarifas/',
+    'guils-fontanera': 'https://www.totnordic.com/es/venta-del-forfait-de-temporada-y-otras-tarifas/',
+    'puerto-la-ragua': 'https://www.infonieve.es/espacio-nordico/puerto-de-la-ragua/',
+    'somport-candanchu': 'https://lesomport.com/es/venta-de-tickets-y-pases-espace-somport-pyrenees/',
+    'balneario-panticosa': 'https://www.panticosaactiva.com/',
+    'pineta': 'https://espacionordicodepineta.org/',
+    'navafria': 'https://doblehuella.es/enpuertodenavafria/',
+  };
+
 
   /// Tarifas oficiales de referencia temporada 2026–2027 para las 44 estaciones.
   static final Map<String, ResortForfaitProfile> _profiles = {
