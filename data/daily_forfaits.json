@@ -1,6 +1,6 @@
 {
   "date": "2026-12-24",
-  "updatedAtUtc": "2026-12-24T17:48:46Z",
+  "updatedAtUtc": "2026-12-24T17:53:43Z",
   "season": "2026-2027",
   "seasonMode": "high",
   "resorts": {
@@ -269,7 +269,8 @@
         "adulto": 64.68,
         "sénior": 64.68
       },
-      "updatedDate": "2026-12-24"
+      "updatedDate": "2026-12-24",
+      "stale": true
     },
     "somport-candanchu": {
       "mode": "live_official",
