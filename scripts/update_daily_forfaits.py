@@ -367,11 +367,6 @@ class _BrowserSession:
         return context, page
 
     @staticmethod
-    def latest_page(context, fallback_page):
-        pages = context.pages
-        return pages[-1] if pages else fallback_page
-
-    @staticmethod
     def dismiss_cookies(page) -> None:
         selectors = [
             "#onetrust-accept-btn-handler",
@@ -401,7 +396,6 @@ class _BrowserSession:
             except Exception:
                 continue
 
-        # Respaldo JS en documento principal e iframes (incluye div/span/input/label)
         click_js = r"""() => {
             const re = /^(aceptar(\s+(todas|todo|cookies|y\s+continuar|y\s+cerrar))?|accept(\s+all)?|acceptar(\s+tot)?|permitir\s+todas|estoy\s+de\s+acuerdo)$/i;
             const els = Array.from(document.querySelectorAll('button, a, input[type="button"], input[type="submit"], [role="button"], div, span, p, label'));
@@ -439,7 +433,8 @@ class _BrowserSession:
             "cookielaw", "bing.com", "tiktok", "linkedin", "gstatic", "fonts.",
             "recaptcha", "hubspot", "intercom", "zendesk", "outbrain.com",
             "visualwebsiteoptimizer", "google.com/rmkt", "google.com/measurement",
-            "bzrcdn.openai.com",
+            "google.com/gmp", "bzrcdn.openai.com", "maps.googleapis.com",
+            "run.app/events",
         )
 
         def on_response(resp) -> None:
@@ -454,7 +449,7 @@ class _BrowserSession:
                 is_xhr = resp.request.resource_type in ("xhr", "fetch")
                 if not is_json_ct and not is_xhr:
                     return
-                if len(api_urls) < 12 and resp.url not in api_urls:
+                if len(api_urls) < 16 and resp.url not in api_urls:
                     api_urls.append(resp.url[:160])
                 if len(collected) >= 60:
                     return
@@ -476,24 +471,25 @@ class _BrowserSession:
         try:
             title = (page.title() or "").strip()
             body = re.sub(r"\s+", " ", page.inner_text("body")).strip()
-            euro_hits = re.findall(r".{0,22}\d{1,3}(?:[.,]\d{1,2})?\s*€.{0,12}", body)[:6]
+            euro_hits = re.findall(r".{0,25}\d{1,3}(?:[.,]\d{1,2})?\s*€.{0,12}", body)[:6]
             btns = page.evaluate(
                 r"""() => Array.from(document.querySelectorAll('button, a, [role="button"], input[type="button"], input[type="submit"]'))
                     .filter(el => {
+                        const s = window.getComputedStyle(el);
                         const r = el.getBoundingClientRect();
-                        return r.width > 10 && r.height > 10;
+                        return s.display !== 'none' && s.visibility !== 'hidden' && parseFloat(s.opacity || '1') > 0 && r.width > 10 && r.height > 10;
                     })
                     .map(el => ((el.innerText || el.value || '').trim().replace(/\s+/g, ' ').slice(0, 40) +
-                                (el.href ? ' -> ' + el.href.slice(0, 80) : '')))
+                                (el.href ? ' -> ' + el.href.slice(0, 75) : '')))
                     .filter(s => s.length > 1)
-                    .slice(0, 12)"""
+                    .slice(0, 10)"""
             )
             print(f"  [DEBUG {tag}] url={page.url} | title={title!r}")
             print(f"  [DEBUG {tag}] apis={api_urls[:8]}")
-            print(f"  [DEBUG {tag}] euros={euro_hits} | btns={btns[:8]}")
+            print(f"  [DEBUG {tag}] euros={euro_hits} | visible_btns={btns[:8]}")
             if extra:
                 print(f"  [DEBUG {tag}] extra={extra}")
-            print(f"  [DEBUG {tag}] sample={body[:260]!r}")
+            print(f"  [DEBUG {tag}] sample={body[:280]!r}")
         except Exception as exc:
             print(f"  [DEBUG {tag}] sin lectura DOM: {exc}")
 
@@ -635,7 +631,6 @@ def scrape_fgc_static_table(slug: str) -> dict[str, Any] | None:
         block = m.group(1)
         break
     if not block:
-        # La Molina oculta la tabla estática cuando activa venta dinámica en ecommerce.pirineu365.cat
         if slug == "lamolina":
             return scrape_infonieve_ficha("la-molina", "la-molina")
         return None
@@ -683,11 +678,6 @@ FGC_ECOMMERCE_URLS = {
 def scrape_fgc_pirineu365(
     slug: str, browser: _BrowserSession, target_date: date, day_tag: str
 ) -> dict[str, Any] | None:
-    """
-    Intenta abrir la tienda dinámica de Pirineu365 (ecommerce.pirineu365.cat).
-    Si el host descarta conexiones desde IP de datacenter (timeout), lo marca como
-    inalcanzable en esta ejecución para no perder 2+ minutos y cae a la tabla oficial.
-    """
     target_iso = target_date.isoformat()
     shop_url = FGC_ECOMMERCE_URLS.get(slug)
     host = urllib.request.urlparse(shop_url).netloc if shop_url else ""
@@ -958,9 +948,9 @@ def scrape_aramon_dynamic(
 ) -> dict[str, Any] | None:
     """
     Flujo real en aramon.com:
-    - Cierra el banner de cookies y avisos emergentes (p.ej. Horario especial).
-    - Selecciona 'Un día' y 'Hoy' (antes de las 17:00) o 'Mañana' (a partir de las 17:00).
-    - Lee el precio real del día (y avanza a Paso 2 para Infantil/Chiquitín/Veterano).
+    - Oculta la capa fija de cookies (sin pulsar 'Cerrar proceso de alquiler').
+    - Cierra solo avisos con 'Entendido' (p.ej. horario especial Navidad).
+    - Selecciona la tarjeta 'Un día' y luego 'Hoy' o 'Mañana' para leer el precio real.
     """
     if not browser.enabled:
         return None
@@ -979,7 +969,6 @@ def scrape_aramon_dynamic(
         page.wait_for_timeout(2500)
         browser.dismiss_cookies(page)
 
-        # Elimina cualquier capa fija de cookies de Aramón que siga bloqueando el clic
         try:
             page.evaluate(
                 r"""() => {
@@ -995,63 +984,63 @@ def scrape_aramon_dynamic(
         except Exception:
             pass
 
-        # Cierra popups informativos ("Entendido" / "Cerrar")
+        # Cierra SOLO popups de aviso ('Entendido' / 'No, seguir comprando'), NUNCA 'Cerrar proceso'
         for _ in range(3):
             closed_any = False
-            for ok_sel in ["button:has-text('Entendido')", "text=Entendido", "button:has-text('Cerrar')"]:
+            for ok_txt in ("Entendido", "No, seguir comprando"):
                 try:
-                    loc = page.locator(ok_sel).first
+                    loc = page.get_by_text(ok_txt, exact=True).first
                     if loc.is_visible(timeout=400):
                         loc.click(timeout=1000, force=True)
-                        page.wait_for_timeout(350)
+                        page.wait_for_timeout(400)
                         closed_any = True
                 except Exception:
                     continue
             if not closed_any:
                 break
 
-        # Selecciona 'Un día' (primer bloque -> forfait general, no debutante)
-        try:
-            un_dia = page.get_by_text("Un día", exact=True).first
-            if un_dia.is_visible(timeout=2000):
-                un_dia.click(timeout=2000, force=True)
-                page.wait_for_timeout(700)
-        except Exception:
-            pass
-
-        # Selecciona 'Hoy' o 'Mañana'
-        clicked_day = False
-        for loc in [
-            page.get_by_text(day_label, exact=True).first,
-            page.locator(f"button:has-text('{day_label}')").first,
-            page.locator(f"label:has-text('{day_label}')").first,
-        ]:
-            try:
-                if loc.is_visible(timeout=1200):
-                    loc.click(timeout=2000, force=True)
-                    clicked_day = True
-                    break
-            except Exception:
-                continue
-
-        if not clicked_day:
-            try:
-                page.evaluate(
-                    r"""(lbl) => {
-                        for (const el of document.querySelectorAll('button, label, div, span, li, a')) {
-                            if ((el.innerText || '').trim().toLowerCase() === lbl.toLowerCase()) {
-                                el.click();
-                                return true;
-                            }
+        clicked_1d = page.evaluate(
+            r"""() => {
+                const candidates = Array.from(document.querySelectorAll('div, label, button, li, section, span, p, h3, h4'));
+                for (const el of candidates) {
+                    const t = (el.innerText || '').trim().replace(/\s+/g, ' ');
+                    if (t === 'Un día' || t.startsWith('Un día Forfait para un día')) {
+                        const r = el.getBoundingClientRect();
+                        if (r.width > 20 && r.height > 15) {
+                            el.scrollIntoView({block: 'center'});
+                            el.click();
+                            if (el.parentElement) el.parentElement.click();
+                            return t;
                         }
-                        return false;
-                    }""",
-                    day_label,
-                )
-            except Exception:
-                pass
+                    }
+                }
+                return null;
+            }"""
+        )
+        page.wait_for_timeout(1200)
 
-        # Espera hasta 7 s a que aparezca el precio real (distinto de 0€ y 310€)
+        clicked_day = page.evaluate(
+            r"""(lbl) => {
+                const target = lbl.toLowerCase();
+                const els = Array.from(document.querySelectorAll('button, label, div, span, li, a, input'));
+                for (const el of els) {
+                    const s = window.getComputedStyle(el);
+                    if (s.display === 'none' || s.visibility === 'hidden') continue;
+                    const t = (el.innerText || el.value || '').trim().replace(/\s+/g, ' ').toLowerCase();
+                    if (t === target) {
+                        const r = el.getBoundingClientRect();
+                        if (r.width > 15 && r.height > 12) {
+                            el.scrollIntoView({block: 'center'});
+                            el.click();
+                            return `${el.tagName}:${t}`;
+                        }
+                    }
+                }
+                return null;
+            }""",
+            day_label,
+        )
+
         adult_price: float | None = None
         saw_zero = False
         for _ in range(14):
@@ -1071,7 +1060,6 @@ def scrape_aramon_dynamic(
         if adult_price is not None:
             tiers["adulto"] = adult_price
 
-        # Intenta pasar a Paso 2 ("Continuar") para leer Infantil / Chiquitín / Veterano
         if adult_price is not None:
             try:
                 cont = page.get_by_text("Continuar", exact=True).first
@@ -1094,7 +1082,7 @@ def scrape_aramon_dynamic(
                 pass
 
         if not tiers:
-            note = f"day_label={day_label}, clicked={clicked_day}, saw_zero={saw_zero}"
+            note = f"clicked_1d={clicked_1d!r}, clicked_day={clicked_day!r}, saw_zero={saw_zero}"
             browser.log_miss_details(slug, page, api_urls, extra=note)
         return {"tiers": tiers, "source": f"aramon.com ({day_tag})"} if tiers else None
     except Exception as exc:
@@ -1120,9 +1108,8 @@ def scrape_grandvalira_resorts_dynamic(
 ) -> dict[str, Any] | None:
     """
     Flujo real en assistant.grandvalira.com / assistant.ordinoarcalis.com / assistant.palarinsal.com:
-    - Paso 1: selecciona el día target_date dentro del bloque del mes correcto (ej. Diciembre2026).
-    - Pulsa el botón de avanzar y recorre los pasos siguientes (1 día -> personas/precios)
-      hasta ver precios en € o recibirlos por JSON.
+    - Paso 1: pulsa el día target_date con clic real de ratón (dos veces si es selector de rango).
+    - Pulsa SOLO botones visibles del asistente (ignorando el modal oculto de 'Inicio de sesión').
     """
     if not browser.enabled:
         return None
@@ -1149,14 +1136,19 @@ def scrape_grandvalira_resorts_dynamic(
                 }""",
                 timeout=12000,
             )
-            page.wait_for_timeout(800)
+            page.wait_for_timeout(1000)
         except Exception:
             pass
 
-        picked_info = page.evaluate(
+        day_rect = page.evaluate(
             r"""({monthEs, yearStr, dayStr, isoDate}) => {
+                const pickRect = (el, tag) => {
+                    el.scrollIntoView({block: 'center'});
+                    const r = el.getBoundingClientRect();
+                    return {x: r.left + r.width / 2, y: r.top + r.height / 2, tag};
+                };
                 const direct = document.querySelector(`[data-date="${isoDate}"]:not(.disabled):not([disabled])`);
-                if (direct) { direct.click(); return 'data-date'; }
+                if (direct) return pickRect(direct, 'data-date');
 
                 const monthKey = (monthEs + yearStr).toLowerCase();
                 const monthSpace = (monthEs + ' ' + yearStr).toLowerCase();
@@ -1166,7 +1158,7 @@ def scrape_grandvalira_resorts_dynamic(
                     const raw = (el.innerText || '').toLowerCase();
                     return (txt.includes(monthKey) || raw.includes(monthSpace)) &&
                            raw.includes('lun') && raw.includes('dom') &&
-                           (el.innerText || '').length < 450;
+                           (el.innerText || '').length < 480;
                 }).sort((a, b) => (a.innerText || '').length - (b.innerText || '').length);
 
                 const root = monthContainers[0] || document;
@@ -1175,6 +1167,8 @@ def scrape_grandvalira_resorts_dynamic(
                     if (el.children.length > 1) continue;
                     const t = (el.innerText || '').trim();
                     if (t !== dayStr) continue;
+                    const s = window.getComputedStyle(el);
+                    if (s.display === 'none' || s.visibility === 'hidden' || s.pointerEvents === 'none') continue;
                     const cls = (el.className || '').toString().toLowerCase();
                     const pCls = (el.parentElement && el.parentElement.className || '').toString().toLowerCase();
                     if (el.disabled || el.getAttribute('aria-disabled') === 'true' ||
@@ -1184,50 +1178,68 @@ def scrape_grandvalira_resorts_dynamic(
                     }
                     const r = el.getBoundingClientRect();
                     if (r.width >= 14 && r.height >= 14) {
-                        el.click();
-                        return `clicked(${el.tagName}:${dayStr} in ${monthEs})`;
+                        return pickRect(el, `${el.tagName}:${dayStr}@${monthEs}`);
                     }
                 }
-                return 'not-found';
+                return null;
             }""",
             {"monthEs": month_es, "yearStr": year_str, "dayStr": day_str, "isoDate": target_iso},
         )
-        page.wait_for_timeout(1500)
 
+        picked_info = "not-found"
+        if day_rect:
+            picked_info = day_rect["tag"]
+            page.mouse.click(day_rect["x"], day_rect["y"])
+            page.wait_for_timeout(1200)
+
+        step_trace: list[str] = []
         for _step in range(4):
             body_now = re.sub(r"\s+", " ", page.inner_text("body")).strip()
+            m_paso = re.search(r"Paso\s+\d+\s+de\s+\d+", body_now)
+            if m_paso:
+                step_trace.append(m_paso.group(0))
             if re.search(r"\d{2}(?:[.,]\d{1,2})?\s*€", body_now):
                 break
 
-            for d_sel in ["button:has-text('1 día')", "text=/^1\\s*d[íi]a$/i", "button:text-is('1')"]:
-                try:
-                    loc = page.locator(d_sel).first
-                    if loc.is_visible(timeout=500):
-                        loc.click(timeout=1200, force=True)
-                        page.wait_for_timeout(900)
-                        break
-                except Exception:
+            clicked_action = page.evaluate(
+                r"""() => {
+                    const visible = (el) => {
+                        const s = window.getComputedStyle(el);
+                        if (s.display === 'none' || s.visibility === 'hidden' || parseFloat(s.opacity || '1') <= 0.05) return false;
+                        const r = el.getBoundingClientRect();
+                        if (r.width < 15 || r.height < 12) return false;
+                        const inLogin = el.closest('[class*="login" i], [id*="login" i], [class*="auth" i], [class*="modal" i]');
+                        if (inLogin && (inLogin.innerText || '').toLowerCase().includes('contraseña')) return false;
+                        return !el.disabled && el.getAttribute('aria-disabled') !== 'true';
+                    };
+                    const els = Array.from(document.querySelectorAll('button, a, [role="button"]')).filter(visible);
+                    for (const el of els) {
+                        const t = (el.innerText || '').trim().toLowerCase();
+                        if (/^1\s*d[íi]a$/.test(t)) {
+                            el.click();
+                            return 'click:' + t;
+                        }
+                    }
+                    const nextRe = /^(continuar|siguiente|confirmar|seleccionar|ver precios|buscar|avanzar)/i;
+                    const nextBtns = els.filter(el => nextRe.test((el.innerText || '').trim()));
+                    if (nextBtns.length > 0) {
+                        const btn = nextBtns[nextBtns.length - 1];
+                        btn.scrollIntoView({block: 'center'});
+                        btn.click();
+                        return 'next:' + (btn.innerText || '').trim().slice(0, 30);
+                    }
+                    return null;
+                }"""
+            )
+            if not clicked_action:
+                if _step == 0 and day_rect:
+                    page.mouse.click(day_rect["x"], day_rect["y"])
+                    page.wait_for_timeout(1200)
+                    step_trace.append("reclick-day")
                     continue
-
-            advanced = False
-            for next_sel in [
-                "button:has-text('Continuar')",
-                "button:has-text('Siguiente')",
-                "button:has-text('Confirmar')",
-                "button:has-text('Ver precios')",
-                "button[type='submit']",
-            ]:
-                try:
-                    loc = page.locator(next_sel).first
-                    if loc.is_visible(timeout=600) and loc.is_enabled(timeout=600):
-                        loc.click(timeout=1500, force=True)
-                        page.wait_for_timeout(2200)
-                        advanced = True
-                        break
-                except Exception:
-                    continue
-            if not advanced:
                 break
+            step_trace.append(clicked_action)
+            page.wait_for_timeout(2400)
 
         tiers = extract_tiers_from_json_payloads(json_hits, target_iso, min_adult, max_adult)
         body = re.sub(r"\s+", " ", page.inner_text("body")).strip()
@@ -1245,7 +1257,9 @@ def scrape_grandvalira_resorts_dynamic(
                 tiers["infantil"] = i
 
         if not tiers:
-            browser.log_miss_details(source, page, api_urls, extra=f"calendar={picked_info}")
+            browser.log_miss_details(
+                source, page, api_urls, extra=f"calendar={picked_info} | steps={step_trace}"
+            )
         return {"tiers": tiers, "source": f"{source} ({day_tag})"} if tiers else None
     except Exception as exc:
         if browser.debug:
@@ -1262,7 +1276,12 @@ def scrape_grandvalira_resorts_dynamic(
 def scrape_sierra_nevada_dynamic(
     browser: _BrowserSession, target_date: date, madrid_today: date, day_tag: str
 ) -> dict[str, Any] | None:
-    """Espera a que el SPA de Sierra Nevada termine 'Cargando...' y extrae precios para target_date."""
+    """
+    Flujo real en centrocomercio.sierranevada.es/forfait-dias-consecutivos:
+    - Espera a que termine 'Cargando...' y selecciona target_date en el calendario.
+    - Lee el precio mostrado junto a 'tipos de beneficiarios' para Adulto (por defecto),
+      y luego hace clic en 'Infantil' y 'Senior' para capturar sus tarifas dinámicas reales.
+    """
     if not browser.enabled:
         return None
     url = "https://centrocomercio.sierranevada.es/forfait-dias-consecutivos"
@@ -1283,7 +1302,7 @@ def scrape_sierra_nevada_dynamic(
                 r"""() => {
                     const t = (document.body && document.body.innerText) || '';
                     const loadingCount = (t.match(/Cargando\.\.\./g) || []).length;
-                    return loadingCount < 2 && (t.includes('€') || t.includes('Adulto') || t.includes('1 día') || t.includes('Fecha'));
+                    return loadingCount < 2 && (t.includes('€') || t.includes('beneficiarios'));
                 }""",
                 timeout=18000,
             )
@@ -1317,29 +1336,50 @@ def scrape_sierra_nevada_dynamic(
             except Exception:
                 continue
 
-        tiers = extract_tiers_from_json_payloads(json_hits, target_iso, 32.0, 95.0)
-        body = re.sub(r"\s+", " ", page.inner_text("body")).strip()
-        if "adulto" not in tiers:
-            a = find_price_after(body, r"Adulto\s*(?:\(16[^)]*\))?", 32.0, 95.0, max_gap=55)
-            if a:
-                tiers["adulto"] = a
-        if "joven" not in tiers:
-            j = find_price_after(body, r"Juvenil\s*\(13", 25.0, 85.0, max_gap=50)
-            if j:
-                tiers["juvenil"] = j
-        if "infantil" not in tiers:
-            i = find_price_after(body, r"Infantil\s*\(6", 20.0, 75.0, max_gap=50)
-            if i:
-                tiers["infantil"] = i
-        if "veterano" not in tiers:
-            s = find_price_after(body, r"S[ée]nior\s*\(65", 25.0, 85.0, max_gap=50)
-            if s and s != tiers.get("adulto"):
-                tiers["sénior"] = s
+        def read_displayed_price(min_v: float, max_v: float) -> float | None:
+            b = re.sub(r"\s+", " ", page.inner_text("body")).strip()
+            p = find_price_after(b, r"tipos\s+de\s+beneficiarios", min_v, max_v, max_gap=120)
+            if p is None:
+                p = find_price_after(b, r"Adulto\s*\(de\s*16", min_v, max_v, max_gap=200)
+            return p
 
-        if tiers.get("sénior") is not None and tiers.get("sénior") == tiers.get("adulto"):
-            tiers.pop("sénior", None)
-        if tiers.get("veterano") is not None and tiers.get("veterano") == tiers.get("adulto"):
-            tiers.pop("veterano", None)
+        tiers = extract_tiers_from_json_payloads(json_hits, target_iso, 32.0, 95.0)
+
+        adult_p = read_displayed_price(32.0, 95.0)
+        if adult_p is not None:
+            tiers["adulto"] = adult_p
+
+        for key, label_pat, min_v, max_v in [
+            ("infantil", r"Infantil", 20.0, 75.0),
+            ("sénior", r"Senior\s*\(mayor\s+de\s+65", 25.0, 85.0),
+        ]:
+            try:
+                clicked = page.evaluate(
+                    r"""(reStr) => {
+                        const re = new RegExp(reStr, 'i');
+                        const els = Array.from(document.querySelectorAll('button, label, div, span, li, a'));
+                        for (const el of els) {
+                            if (el.children.length > 2) continue;
+                            const t = (el.innerText || '').trim().replace(/\s+/g, ' ');
+                            if (t.length < 40 && re.test(t)) {
+                                const r = el.getBoundingClientRect();
+                                if (r.width > 15 && r.height > 12) {
+                                    el.click();
+                                    return t;
+                                }
+                            }
+                        }
+                        return null;
+                    }""",
+                    label_pat,
+                )
+                if clicked:
+                    page.wait_for_timeout(1600)
+                    val = read_displayed_price(min_v, max_v)
+                    if val is not None and val != tiers.get("adulto"):
+                        tiers[key] = val
+            except Exception:
+                continue
 
         if not tiers:
             browser.log_miss_details("sierra-nevada", page, api_urls)
