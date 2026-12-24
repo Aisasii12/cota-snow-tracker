@@ -2,7 +2,7 @@
   "date": "2026-12-24",
   "targetDate": "2026-12-25",
   "targetDay": "tomorrow",
-  "updatedAtUtc": "2026-12-24T18:25:37Z",
+  "updatedAtUtc": "2026-12-24T18:35:29Z",
   "season": "2026-2027",
   "seasonMode": "high",
   "resorts": {
@@ -168,11 +168,13 @@
       "source": "grandvalira.com (mañana)",
       "tiers": {
         "adulto": 73.96,
-        "júnior": 63.06
+        "júnior": 63.06,
+        "infantil": 48.27
       },
       "lastSeasonStandard": {
         "adulto": 73.96,
-        "júnior": 63.06
+        "júnior": 63.06,
+        "infantil": 48.27
       },
       "targetDate": "2026-12-25",
       "updatedDate": "2026-12-24"
@@ -264,11 +266,13 @@
       "source": "ordinoarcalis.com (mañana)",
       "tiers": {
         "adulto": 50.0,
-        "júnior": 44.0
+        "júnior": 44.0,
+        "infantil": 41.0
       },
       "lastSeasonStandard": {
         "adulto": 50.0,
-        "júnior": 44.0
+        "júnior": 44.0,
+        "infantil": 41.0
       },
       "targetDate": "2026-12-25",
       "updatedDate": "2026-12-24"
@@ -280,11 +284,13 @@
       "source": "palarinsal.com (mañana)",
       "tiers": {
         "adulto": 54.0,
-        "júnior": 47.5
+        "júnior": 47.5,
+        "infantil": 42.0
       },
       "lastSeasonStandard": {
         "adulto": 54.0,
-        "júnior": 47.5
+        "júnior": 47.5,
+        "infantil": 42.0
       },
       "targetDate": "2026-12-25",
       "updatedDate": "2026-12-24"
