@@ -1,6 +1,420 @@
 {
-  "date": "2026-12-23",
-  "updatedAtUtc": "2026-12-23T21:26:49Z",
+  "date": "2026-12-24",
+  "updatedAtUtc": "2026-12-24T14:34:26Z",
+  "season": "2026-2027",
   "seasonMode": "high",
-  "resorts": {}
+  "resorts": {
+    "alto-campoo": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "altocampoo.com",
+      "tiers": {
+        "adulto": 40.0,
+        "infantil": 25.0,
+        "menor": 5.0,
+        "mayor +70": 5.0
+      },
+      "lastSeasonStandard": {
+        "adulto": 40.0,
+        "infantil": 25.0,
+        "menor": 5.0,
+        "mayor +70": 5.0
+      },
+      "updatedDate": "2026-12-24"
+    },
+    "aransa": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "totnordic.com",
+      "tiers": {
+        "adulto": 17.5,
+        "infantil": 9.0,
+        "veterano": 9.0
+      },
+      "lastSeasonStandard": {
+        "adulto": 17.5,
+        "infantil": 9.0,
+        "veterano": 9.0
+      },
+      "updatedDate": "2026-12-24"
+    },
+    "astun": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "candanchu.com",
+      "tiers": {
+        "adulto": 54.5,
+        "infantil": 46.5,
+        "sénior": 46.5
+      },
+      "lastSeasonStandard": {
+        "adulto": 54.5,
+        "infantil": 46.5,
+        "sénior": 46.5
+      },
+      "updatedDate": "2026-12-24"
+    },
+    "boi-taull": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "pirineu365.cat",
+      "tiers": {
+        "adulto": 49.0,
+        "joven": 41.5,
+        "infantil": 36.0,
+        "veterano i": 36.0,
+        "menor": 7.0,
+        "veterano ii": 7.0
+      },
+      "lastSeasonStandard": {
+        "adulto": 49.0,
+        "joven": 41.5,
+        "infantil": 36.0,
+        "veterano i": 36.0,
+        "menor": 7.0,
+        "veterano ii": 7.0
+      },
+      "updatedDate": "2026-12-24"
+    },
+    "candanchu": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "candanchu.com",
+      "tiers": {
+        "adulto": 54.5,
+        "infantil": 46.5,
+        "sénior": 46.5
+      },
+      "lastSeasonStandard": {
+        "adulto": 54.5,
+        "infantil": 46.5,
+        "sénior": 46.5
+      },
+      "updatedDate": "2026-12-24"
+    },
+    "espot-esqui": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "pirineu365.cat",
+      "tiers": {
+        "adulto": 39.0,
+        "joven": 32.5,
+        "infantil": 28.5,
+        "veterano i": 28.5,
+        "menor": 7.0,
+        "veterano ii": 14.0
+      },
+      "lastSeasonStandard": {
+        "adulto": 39.0,
+        "joven": 32.5,
+        "infantil": 28.5,
+        "veterano i": 28.5,
+        "menor": 7.0,
+        "veterano ii": 14.0
+      },
+      "updatedDate": "2026-12-24"
+    },
+    "fuentes-de-invierno": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "fuentesdeinvierno.com",
+      "tiers": {
+        "adulto": 27.0,
+        "infantil": 22.0,
+        "veterano": 22.0
+      },
+      "lastSeasonStandard": {
+        "adulto": 27.0,
+        "infantil": 22.0,
+        "veterano": 22.0
+      },
+      "updatedDate": "2026-12-24"
+    },
+    "guils-fontanera": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "totnordic.com",
+      "tiers": {
+        "adulto": 17.5,
+        "infantil": 9.0,
+        "veterano": 9.0
+      },
+      "lastSeasonStandard": {
+        "adulto": 17.5,
+        "infantil": 9.0,
+        "veterano": 9.0
+      },
+      "updatedDate": "2026-12-24"
+    },
+    "la-molina": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "pirineu365.cat",
+      "tiers": {
+        "adulto": 57.0,
+        "joven": 51.0,
+        "infantil": 47.0,
+        "veterano i": 50.0,
+        "menor": 12.0,
+        "veterano ii": 12.0
+      },
+      "lastSeasonStandard": {
+        "adulto": 57.0,
+        "joven": 51.0,
+        "infantil": 47.0,
+        "veterano i": 50.0,
+        "menor": 12.0,
+        "veterano ii": 12.0
+      },
+      "updatedDate": "2026-12-24"
+    },
+    "llessui-lles": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "totnordic.com",
+      "tiers": {
+        "adulto": 17.5,
+        "infantil": 9.0,
+        "veterano": 9.0
+      },
+      "lastSeasonStandard": {
+        "adulto": 17.5,
+        "infantil": 9.0,
+        "veterano": 9.0
+      },
+      "updatedDate": "2026-12-24"
+    },
+    "masella": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "masella.com",
+      "tiers": {
+        "adulto": 53.0,
+        "joven": 47.0,
+        "infantil": 43.0,
+        "menor": 10.0,
+        "veterano i": 46.0,
+        "veterano ii": 10.0
+      },
+      "lastSeasonStandard": {
+        "adulto": 53.0,
+        "joven": 47.0,
+        "infantil": 43.0,
+        "menor": 10.0,
+        "veterano i": 46.0,
+        "veterano ii": 10.0
+      },
+      "updatedDate": "2026-12-24"
+    },
+    "port-aine": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "pirineu365.cat",
+      "tiers": {
+        "adulto": 44.0,
+        "joven": 37.0,
+        "infantil": 32.5,
+        "veterano i": 32.5,
+        "menor": 7.0,
+        "veterano ii": 7.0
+      },
+      "lastSeasonStandard": {
+        "adulto": 44.0,
+        "joven": 37.0,
+        "infantil": 32.5,
+        "veterano i": 32.5,
+        "menor": 7.0,
+        "veterano ii": 7.0
+      },
+      "updatedDate": "2026-12-24"
+    },
+    "san-isidro": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "nieveleonsanisidro.com",
+      "tiers": {
+        "adulto": 30.0,
+        "infantil": 26.0,
+        "veterano": 26.0
+      },
+      "lastSeasonStandard": {
+        "adulto": 30.0,
+        "infantil": 26.0,
+        "veterano": 26.0
+      },
+      "updatedDate": "2026-12-24"
+    },
+    "somport-candanchu": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "lesomport.com",
+      "tiers": {
+        "adulto": 12.0
+      },
+      "lastSeasonStandard": {
+        "adulto": 12.0
+      },
+      "updatedDate": "2026-12-24"
+    },
+    "tavascan": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "tavascan365.com",
+      "tiers": {
+        "adulto": 25.0,
+        "infantil": 18.0
+      },
+      "lastSeasonStandard": {
+        "adulto": 25.0,
+        "infantil": 18.0
+      },
+      "updatedDate": "2026-12-24"
+    },
+    "tuixent-la-vansa": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "totnordic.com",
+      "tiers": {
+        "adulto": 17.5,
+        "infantil": 9.0,
+        "veterano": 9.0
+      },
+      "lastSeasonStandard": {
+        "adulto": 17.5,
+        "infantil": 9.0,
+        "veterano": 9.0
+      },
+      "updatedDate": "2026-12-24"
+    },
+    "valdesqui": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "valdesqui.es",
+      "tiers": {
+        "adulto": 47.0,
+        "infantil": 41.0,
+        "veterano": 41.0
+      },
+      "lastSeasonStandard": {
+        "adulto": 47.0,
+        "infantil": 41.0,
+        "veterano": 41.0
+      },
+      "updatedDate": "2026-12-24"
+    },
+    "valdezcaray": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "valdezcaray.es",
+      "tiers": {
+        "adulto": 29.0,
+        "infantil": 20.0,
+        "veterano": 5.5,
+        "menor": 4.0
+      },
+      "lastSeasonStandard": {
+        "adulto": 29.0,
+        "infantil": 20.0,
+        "veterano": 5.5,
+        "menor": 4.0
+      },
+      "updatedDate": "2026-12-24"
+    },
+    "valgrande-pajares": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "valgrande-pajares.com",
+      "tiers": {
+        "adulto": 29.0,
+        "infantil": 25.0,
+        "veterano": 25.0
+      },
+      "lastSeasonStandard": {
+        "adulto": 29.0,
+        "infantil": 25.0,
+        "veterano": 25.0
+      },
+      "updatedDate": "2026-12-24"
+    },
+    "vall-de-nuria": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "pirineu365.cat",
+      "tiers": {
+        "adulto": 41.0,
+        "infantil": 31.0,
+        "veterano i": 31.0,
+        "menor": 7.0,
+        "veterano ii": 7.0
+      },
+      "lastSeasonStandard": {
+        "adulto": 41.0,
+        "infantil": 31.0,
+        "veterano i": 31.0,
+        "menor": 7.0,
+        "veterano ii": 7.0
+      },
+      "updatedDate": "2026-12-24"
+    },
+    "valle-laciana-leitariegos": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "nieveleonleitariegos.com",
+      "tiers": {
+        "adulto": 22.0,
+        "infantil": 16.0,
+        "veterano": 16.0
+      },
+      "lastSeasonStandard": {
+        "adulto": 22.0,
+        "infantil": 16.0,
+        "veterano": 16.0
+      },
+      "updatedDate": "2026-12-24"
+    },
+    "vallter-2000": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "pirineu365.cat",
+      "tiers": {
+        "adulto": 35.0,
+        "joven": 30.0,
+        "infantil": 26.5,
+        "veterano i": 26.5,
+        "menor": 7.0,
+        "veterano ii": 7.0
+      },
+      "lastSeasonStandard": {
+        "adulto": 35.0,
+        "joven": 30.0,
+        "infantil": 26.5,
+        "veterano i": 26.5,
+        "menor": 7.0,
+        "veterano ii": 7.0
+      },
+      "updatedDate": "2026-12-24"
+    }
+  }
 }
