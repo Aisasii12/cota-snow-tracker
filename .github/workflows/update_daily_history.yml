@@ -2,7 +2,8 @@ name: Update Official 30d Snow History (Infonieve)
 
 on:
   schedule:
-    # 10:30 CET y 17:30 CET (09:30 y 16:30 UTC) todos los días
+    # 07:30, 10:30 y 17:30 CET (06:30, 09:30 y 16:30 UTC) todos los días
+    - cron: '30 6 * * *'
     - cron: '30 9 * * *'
     - cron: '30 16 * * *'
   workflow_dispatch:
