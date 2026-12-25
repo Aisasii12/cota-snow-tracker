@@ -62,6 +62,8 @@ class FriendGroupService extends ChangeNotifier {
   String? currentResortId;
   String? currentResortName;
   String? currentPisteOrLift;
+  String? nearestResortId;
+  String? nearestResortName;
   double? nearestResortDistKm;
   String? lastNotice;
 
@@ -151,13 +153,12 @@ class FriendGroupService extends ChangeNotifier {
     return 'u_${List.generate(14, (_) => chars[r.nextInt(chars.length)]).join()}';
   }
 
-  /// Devuelve la estación más cercana si el punto está dentro de [maxDistanceKm], o `null`.
-  static ({Resort? resort, double distanceKm}) findNearbyResort(
+  /// Devuelve la estación más cercana entre las 44 sin límite de distancia.
+  static ({Resort? resort, double distanceKm}) findClosestResortAnyDistance(
     double lat,
     double lon,
-    List<Resort> resorts, {
-    double maxDistanceKm = enterResortRadiusKm,
-  }) {
+    List<Resort> resorts,
+  ) {
     Resort? best;
     double bestDist = double.infinity;
     for (final r in resorts) {
@@ -167,10 +168,95 @@ class FriendGroupService extends ChangeNotifier {
         best = r;
       }
     }
-    if (best != null && bestDist <= maxDistanceKm) {
-      return (resort: best, distanceKm: bestDist);
+    return (resort: best, distanceKm: bestDist);
+  }
+
+  /// Devuelve la estación más cercana si el punto está dentro de [maxDistanceKm], o `null`.
+  static ({Resort? resort, double distanceKm}) findNearbyResort(
+    double lat,
+    double lon,
+    List<Resort> resorts, {
+    double maxDistanceKm = enterResortRadiusKm,
+  }) {
+    final closest = findClosestResortAnyDistance(lat, lon, resorts);
+    if (closest.resort != null && closest.distanceKm <= maxDistanceKm) {
+      return closest;
     }
-    return (resort: null, distanceKm: bestDist);
+    return (resort: null, distanceKm: closest.distanceKm);
+  }
+
+  /// Devuelve la mejor estación ya conocida para el botón rápido de mapa 3D en portada:
+  /// 1) Estación actual en pistas, 2) Estación más cercana detectada por ubicación,
+  /// 3) Estación donde esté algún amigo del grupo activo, 4) Primera favorita.
+  Resort? preferredQuickMapResort(List<Resort> allResorts, Set<String> favoriteIds) {
+    if (allResorts.isEmpty) return null;
+    Resort? byId(String? id) {
+      if (id == null || id.isEmpty) return null;
+      for (final r in allResorts) {
+        if (r.id == id) return r;
+      }
+      return null;
+    }
+
+    final inResort = byId(currentResortId);
+    if (inResort != null) return inResort;
+
+    final nearest = byId(nearestResortId);
+    if (nearest != null) return nearest;
+
+    final g = activeGroup;
+    if (g != null) {
+      final members = g.sortedMembers(deviceId);
+      for (final m in members) {
+        if (m.memberId != deviceId && m.resortId != null) {
+          final friendRes = byId(m.resortId);
+          if (friendRes != null) return friendRes;
+        }
+      }
+    }
+
+    for (final r in allResorts) {
+      if (favoriteIds.contains(r.id)) return r;
+    }
+    return allResorts.first;
+  }
+
+  /// Resuelve la estación más cercana (usando lectura puntual de bajo consumo si aún no
+  /// tenemos posición) para abrir directamente el mapa 3D desde la pantalla principal.
+  Future<Resort?> resolveNearestResortForQuickMap({
+    required List<Resort> allResorts,
+    required Set<String> favoriteIds,
+    bool requestPermissionIfNeeded = true,
+  }) async {
+    if (allResorts.isEmpty) return null;
+    if (currentResortId != null) {
+      for (final r in allResorts) {
+        if (r.id == currentResortId) return r;
+      }
+    }
+
+    final coarse = await NativeBridge.getSingleCoarseLocation(
+      requestPermissionIfNeeded: requestPermissionIfNeeded,
+    );
+    if (coarse != null) {
+      final closest = findClosestResortAnyDistance(coarse.lat, coarse.lon, allResorts);
+      if (closest.resort != null) {
+        nearestResortId = closest.resort!.id;
+        nearestResortName = closest.resort!.name;
+        nearestResortDistKm = closest.distanceKm.isFinite ? closest.distanceKm : null;
+        if (closest.distanceKm <= enterResortRadiusKm &&
+            sharingEnabled &&
+            isBackendConfigured &&
+            trackingMode != FriendTrackingMode.activeInResort) {
+          unawaited(_startActiveResortGps(closest.resort!, initialPos: coarse));
+        } else {
+          notifyListeners();
+        }
+        return closest.resort;
+      }
+    }
+
+    return preferredQuickMapResort(allResorts, favoriteIds);
   }
 
   Future<void> init({
@@ -1010,10 +1096,15 @@ class FriendGroupService extends ChangeNotifier {
       return;
     }
 
-    final check = findNearbyResort(coarse.lat, coarse.lon, _resorts);
-    nearestResortDistKm = check.distanceKm.isFinite ? check.distanceKm : null;
+    final closest = findClosestResortAnyDistance(coarse.lat, coarse.lon, _resorts);
+    nearestResortId = closest.resort?.id;
+    nearestResortName = closest.resort?.name;
+    nearestResortDistKm = closest.distanceKm.isFinite ? closest.distanceKm : null;
+    final inResort = closest.resort != null && closest.distanceKm <= enterResortRadiusKm
+        ? closest.resort
+        : null;
 
-    if (check.resort == null) {
+    if (inResort == null) {
       // Fuera de cualquier estación: GPS permanece completamente apagado
       currentResortId = null;
       currentResortName = null;
@@ -1025,7 +1116,7 @@ class FriendGroupService extends ChangeNotifier {
     }
 
     // Dentro de una estación de esquí -> activar ubicación en tiempo real
-    await _startActiveResortGps(check.resort!, initialPos: coarse);
+    await _startActiveResortGps(inResort, initialPos: coarse);
   }
 
   Future<void> _startActiveResortGps(Resort resort, {GpsPosition? initialPos}) async {
@@ -1078,15 +1169,15 @@ class FriendGroupService extends ChangeNotifier {
       return;
     }
 
-    final check = findNearbyResort(
-      pos.lat,
-      pos.lon,
-      _resorts,
-      maxDistanceKm: exitResortRadiusKm,
-    );
-    nearestResortDistKm = check.distanceKm.isFinite ? check.distanceKm : null;
+    final closest = findClosestResortAnyDistance(pos.lat, pos.lon, _resorts);
+    nearestResortId = closest.resort?.id;
+    nearestResortName = closest.resort?.name;
+    nearestResortDistKm = closest.distanceKm.isFinite ? closest.distanceKm : null;
+    final activeResort = closest.resort != null && closest.distanceKm <= exitResortRadiusKm
+        ? closest.resort
+        : null;
 
-    if (check.resort == null) {
+    if (activeResort == null) {
       _outsideResortStreak++;
       // Si el usuario sale de la estación (3 lecturas seguidas fuera), apaga el GPS automáticamente
       if (_outsideResortStreak >= 3) {
@@ -1101,7 +1192,7 @@ class FriendGroupService extends ChangeNotifier {
     }
 
     _outsideResortStreak = 0;
-    final resort = check.resort!;
+    final resort = activeResort;
     currentResortId = resort.id;
     currentResortName = resort.name;
 

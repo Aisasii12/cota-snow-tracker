@@ -772,6 +772,11 @@ void main() {
     final madridRes = FriendGroupService.findNearbyResort(40.4168, -3.7038, parsedResorts);
     expect(madridRes.resort, isNull); // Fuera de pistas -> GPS permanece apagado
 
+    final closestFromMadrid =
+        FriendGroupService.findClosestResortAnyDistance(40.4168, -3.7038, parsedResorts);
+    expect(closestFromMadrid.resort?.id, anyOf('puerto-navacerrada', 'valdesqui'));
+    expect(closestFromMadrid.distanceKm, lessThan(60.0));
+
     // 2. Estado en directo vs última ubicación offline
     final now = DateTime.now();
     final liveFriend = FriendMemberLocation(
@@ -1223,6 +1228,41 @@ void main() {
     expect(find.text('Grupos de amigos'), findsOneWidget);
     expect(find.text('Crear grupo'), findsOneWidget);
     expect(find.text('Unirse con código'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // HomeScreen con grupo activo muestra acceso rápido directo al mapa 3D sin desbordes
+    controller.friendGroupService.groups = [
+      FriendGroup(
+        code: 'PA1234',
+        name: 'Equipo Port Ainé',
+        creatorId: 'me',
+        createdAtMs: 1700000000000,
+        members: {
+          'me': const FriendMemberLocation(
+            memberId: 'me',
+            name: 'Álex',
+            colorHex: '#06B6D4',
+            joinedAtMs: 1700000000000,
+          ),
+        },
+      ),
+    ];
+    controller.friendGroupService.activeGroupCode = 'PA1234';
+    controller.friendGroupService.nearestResortId = 'port-aine';
+    controller.friendGroupService.nearestResortName = 'Port Ainé';
+    controller.friendGroupService.nearestResortDistKm = 24.0;
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(
+          size: Size(360, 740),
+          textScaler: TextScaler.linear(1.2),
+        ),
+        child: CotaSnowApp(controller: controller),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('Equipo Port Ainé'), findsOneWidget);
+    expect(find.textContaining('Mapa 3D · Port Ainé'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

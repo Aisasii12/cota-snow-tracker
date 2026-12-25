@@ -18,6 +18,7 @@ class SkiMap3D extends StatefulWidget {
   final Resort resort;
   final AppController? controller;
   final bool fullscreen;
+  final bool initialEnableGps;
   final VoidCallback? onTapHaptic;
 
   const SkiMap3D({
@@ -25,6 +26,7 @@ class SkiMap3D extends StatefulWidget {
     required this.resort,
     this.controller,
     this.fullscreen = false,
+    this.initialEnableGps = false,
     this.onTapHaptic,
   });
 
@@ -85,6 +87,13 @@ class SkiMap3DState extends State<SkiMap3D> {
     super.initState();
     widget.controller?.friendGroupService.addListener(_onFriendsChanged);
     _initMapData();
+    if (widget.initialEnableGps) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_gpsEnabled) {
+          _centerOnUserLocation();
+        }
+      });
+    }
   }
 
   @override

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../models/friend_group.dart';
 import '../models/resort.dart';
 import '../services/app_controller.dart';
 import '../services/native_bridge.dart';
@@ -10,6 +11,7 @@ import '../theme/app_theme.dart';
 import '../widgets/birth_date_picker.dart';
 import '../widgets/resort_card.dart';
 import '../widgets/resort_logo.dart';
+import '../widgets/ski_map_3d.dart';
 import 'alerts_sheet.dart';
 import 'friend_groups_screen.dart';
 import 'resort_detail_screen.dart';
@@ -29,6 +31,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final TextEditingController _searchCtrl = TextEditingController();
   String _query = '';
   bool _birthDateNoticeDismissed = false;
+  bool _openingQuickGroupMap = false;
 
   Future<void> _pickBirthDateFromNotice() async {
     widget.controller.triggerTapFeedback();
@@ -248,6 +251,218 @@ class _HomeScreenState extends State<HomeScreen> {
           controller: widget.controller,
           onOpenResort: _openResortById,
         ),
+      ),
+    );
+  }
+
+  Future<void> _openQuickGroup3DMap() async {
+    if (_openingQuickGroupMap) return;
+    final c = widget.controller;
+    final fg = c.friendGroupService;
+    if (fg.activeGroup == null) return;
+
+    c.triggerTapFeedback();
+    setState(() => _openingQuickGroupMap = true);
+    Resort? target;
+    try {
+      target = await fg.resolveNearestResortForQuickMap(
+        allResorts: c.resorts,
+        favoriteIds: c.favorites,
+        requestPermissionIfNeeded: true,
+      );
+    } finally {
+      if (mounted) setState(() => _openingQuickGroupMap = false);
+    }
+    if (!mounted || target == null) return;
+
+    final resortId = target.id;
+    unawaited(c.refreshResortDetail(resortId));
+    final inResortNow = fg.trackingMode == FriendTrackingMode.activeInResort;
+
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ListenableBuilder(
+          listenable: c,
+          builder: (ctx, _) {
+            final liveResort = c.resortById(resortId) ?? target!;
+            final activeGrp = c.friendGroupService.activeGroup;
+            final friendsHere =
+                c.friendGroupService.membersForResort(liveResort, includeSelf: false);
+            return Scaffold(
+              appBar: AppBar(
+                titleSpacing: 0,
+                title: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Mapa 3D · ${liveResort.name}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                    ),
+                    Text(
+                      activeGrp != null
+                          ? '${activeGrp.name} · ${friendsHere.isEmpty ? 'Ubicaciones del grupo' : '${friendsHere.length} amigo${friendsHere.length == 1 ? '' : 's'} en esta estación'}'
+                          : '${liveResort.pistesOpen}/${liveResort.pistesTotal} pistas abiertas · Satélite 3D',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: monoStyle(ctx, size: 10, color: ctx.cota.textMuted),
+                    ),
+                  ],
+                ),
+                actions: [
+                  IconButton(
+                    tooltip: 'Detalles de la estación',
+                    onPressed: () {
+                      Navigator.of(ctx).pushReplacement(
+                        MaterialPageRoute(
+                          builder: (_) => ResortDetailScreen(
+                            controller: c,
+                            resortId: liveResort.id,
+                            onRequestFavoriteToggle: _handleFavoriteTap,
+                          ),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.info_outline_rounded, size: 20),
+                  ),
+                ],
+              ),
+              body: SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: SkiMap3D(
+                    resort: liveResort,
+                    controller: c,
+                    fullscreen: true,
+                    initialEnableGps: inResortNow,
+                    onTapHaptic: c.triggerTapFeedback,
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActiveGroupQuickMapCard(BuildContext context, AppController c) {
+    final p = context.cota;
+    final fg = c.friendGroupService;
+    final group = fg.activeGroup!;
+    final targetResort = fg.preferredQuickMapResort(c.resorts, c.favorites);
+    final inResort = fg.trackingMode == FriendTrackingMode.activeInResort;
+    final friendsInTarget = targetResort != null
+        ? fg.membersForResort(targetResort, includeSelf: false)
+        : const <FriendMemberLocation>[];
+
+    final statusDot = fg.isOfflineFallback
+        ? const Color(0xFFF59E0B)
+        : (inResort ? const Color(0xFF22C55E) : p.accent);
+
+    final String resortHint;
+    if (inResort && fg.currentResortName != null) {
+      resortHint = '${fg.currentResortName} · Estás aquí';
+    } else if (fg.nearestResortName != null && fg.nearestResortDistKm != null) {
+      resortHint = '${fg.nearestResortName} · a ${fg.nearestResortDistKm!.round()} km';
+    } else if (targetResort != null) {
+      resortHint = targetResort.name;
+    } else {
+      resortHint = 'Estación más cercana';
+    }
+
+    final statusText = fg.isOfflineFallback
+        ? 'Sin conexión · Últimas ubicaciones'
+        : (friendsInTarget.isNotEmpty
+            ? '${friendsInTarget.length} amigo${friendsInTarget.length == 1 ? '' : 's'} en ${targetResort!.name}'
+            : '${group.members.length} en el grupo · Código ${group.code}');
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(13, 11, 13, 11),
+      margin: const EdgeInsets.only(bottom: 12),
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(15),
+        border: Border.all(color: p.borderStrong),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(color: statusDot, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      group.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: p.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      statusText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: monoStyle(context, size: 10, color: p.textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: p.textPrimary,
+                  side: BorderSide(color: p.borderStrong),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+                ),
+                onPressed: _openFriendsGroups,
+                child: const Text('Grupo', style: TextStyle(fontSize: 11.5)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 9),
+          SizedBox(
+            width: double.infinity,
+            height: 40,
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: p.accent,
+                foregroundColor: p.accentInk,
+                elevation: 0,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+              ),
+              onPressed: _openingQuickGroupMap ? null : _openQuickGroup3DMap,
+              icon: _openingQuickGroupMap
+                  ? SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: p.accentInk),
+                    )
+                  : const Icon(Icons.terrain_rounded, size: 17),
+              label: Text(
+                _openingQuickGroupMap ? 'Localizando estación…' : 'Mapa 3D · $resortHint',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -749,6 +964,8 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                   ],
+                    if (c.friendGroupService.activeGroup != null)
+                      _buildActiveGroupQuickMapCard(context, c),
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.baseline,
                       textBaseline: TextBaseline.alphabetic,
