@@ -15,6 +15,15 @@ class FriendGroupsScreen extends StatefulWidget {
     this.onOpenResort,
   });
 
+  static Color parseHexColor(String hex) {
+    final cleaned = hex.replaceAll('#', '').trim();
+    if (cleaned.length == 6) {
+      final v = int.tryParse('FF$cleaned', radix: 16);
+      if (v != null) return Color(v);
+    }
+    return const Color(0xFF06B6D4);
+  }
+
   @override
   State<FriendGroupsScreen> createState() => _FriendGroupsScreenState();
 }
@@ -38,15 +47,6 @@ class _FriendGroupsScreenState extends State<FriendGroupsScreen> {
   void dispose() {
     _dbUrlCtrl.dispose();
     super.dispose();
-  }
-
-  static Color parseHexColor(String hex) {
-    final cleaned = hex.replaceAll('#', '').trim();
-    if (cleaned.length == 6) {
-      final v = int.tryParse('FF$cleaned', radix: 16);
-      if (v != null) return Color(v);
-    }
-    return const Color(0xFF06B6D4);
   }
 
   void _showSnack(String msg) {
@@ -477,7 +477,7 @@ class _FriendGroupsScreenState extends State<FriendGroupsScreen> {
       runSpacing: 8,
       children: FriendGroupService.paletteHex.map((hex) {
         final selected = selectedHex.toUpperCase() == hex.toUpperCase();
-        final col = parseHexColor(hex);
+        final col = FriendGroupsScreen.parseHexColor(hex);
         return GestureDetector(
           onTap: () => onSelect(hex),
           child: Container(
@@ -711,7 +711,7 @@ class _FriendGroupsScreenState extends State<FriendGroupsScreen> {
                               width: 12,
                               height: 12,
                               decoration: BoxDecoration(
-                                color: parseHexColor(_fg.avatarColorHex),
+                                color: FriendGroupsScreen.parseHexColor(_fg.avatarColorHex),
                                 shape: BoxShape.circle,
                               ),
                             ),
@@ -1068,7 +1068,7 @@ class _FriendGroupsScreenState extends State<FriendGroupsScreen> {
     final p = context.cota;
     final isSelf = m.memberId == _fg.deviceId;
     final isLive = m.isLiveAt() && !_fg.isOfflineFallback;
-    final col = parseHexColor(m.colorHex);
+    final col = FriendGroupsScreen.parseHexColor(m.colorHex);
 
     final locParts = <String>[
       if (m.resortName != null && m.resortName!.isNotEmpty) m.resortName!,
