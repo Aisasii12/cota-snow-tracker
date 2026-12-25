@@ -4,7 +4,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import '../models/friend_group.dart';
 import '../models/resort.dart';
+import '../screens/friend_groups_screen.dart';
+import '../services/app_controller.dart';
 import '../services/gps_track_matcher.dart';
 import '../services/native_bridge.dart';
 import '../services/offline_map_cache_service.dart';
@@ -13,12 +16,14 @@ import '../theme/app_theme.dart';
 
 class SkiMap3D extends StatefulWidget {
   final Resort resort;
+  final AppController? controller;
   final bool fullscreen;
   final VoidCallback? onTapHaptic;
 
   const SkiMap3D({
     super.key,
     required this.resort,
+    this.controller,
     this.fullscreen = false,
     this.onTapHaptic,
   });
@@ -51,6 +56,7 @@ class SkiMap3DState extends State<SkiMap3D> {
   OsmPiste? _selectedPiste;
   OsmLift? _selectedLift;
   OsmPoi? _selectedPoi;
+  FriendMemberLocation? _selectedFriend;
 
   // Live GPS state
   bool _gpsEnabled = false;
@@ -77,11 +83,13 @@ class SkiMap3DState extends State<SkiMap3D> {
   @override
   void initState() {
     super.initState();
+    widget.controller?.friendGroupService.addListener(_onFriendsChanged);
     _initMapData();
   }
 
   @override
   void dispose() {
+    widget.controller?.friendGroupService.removeListener(_onFriendsChanged);
     _cancelOfflineDownload = true;
     _gpsSub?.cancel();
     _gpsErrSub?.cancel();
@@ -91,9 +99,24 @@ class SkiMap3DState extends State<SkiMap3D> {
     super.dispose();
   }
 
+  void _onFriendsChanged() {
+    if (!mounted) return;
+    if (_selectedFriend != null) {
+      final fg = widget.controller?.friendGroupService;
+      final refreshed = fg?.activeGroup?.members[_selectedFriend!.memberId];
+      _selectedFriend = refreshed;
+    }
+    setState(() {});
+    _pushFriendsToWebView();
+  }
+
   @override
   void didUpdateWidget(covariant SkiMap3D oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller?.friendGroupService.removeListener(_onFriendsChanged);
+      widget.controller?.friendGroupService.addListener(_onFriendsChanged);
+    }
     final r = widget.resort;
     if (_loadedResortId != r.id ||
         _loadedPistesOpen != r.pistesOpen ||
@@ -141,6 +164,7 @@ class SkiMap3DState extends State<SkiMap3D> {
           onPageFinished: (_) {
             _webReady = true;
             _pushResortToWebView();
+            _pushFriendsToWebView();
             if (_gpsEnabled && _userPos != null) {
               _pushGpsToWebView(_userPos!, recenter: false);
               _pushActiveGpsFeatureToWebView(_gpsMatch, force: true);
@@ -189,6 +213,7 @@ class SkiMap3DState extends State<SkiMap3D> {
     });
     if (_webReady) {
       _pushResortToWebView();
+      _pushFriendsToWebView();
       if (_gpsEnabled) {
         _pushActiveGpsFeatureToWebView(recomputedMatch, force: true);
       }
@@ -471,6 +496,38 @@ class SkiMap3DState extends State<SkiMap3D> {
     ctrl.runJavaScript('window.initResort3D && window.initResort3D($encoded);');
   }
 
+  void _pushFriendsToWebView() {
+    final ctrl = _webCtrl;
+    final fg = widget.controller?.friendGroupService;
+    if (ctrl == null || !_webReady || fg == null) return;
+    final now = DateTime.now();
+    final friends = fg.membersForResort(widget.resort, includeSelf: false);
+    final payload = friends
+        .map((m) => {
+              'id': m.memberId,
+              'name': m.name,
+              'initials': m.initials,
+              'color': m.colorHex,
+              'lat': m.lat,
+              'lon': m.lon,
+              'live': m.isLiveAt(now) && !fg.isOfflineFallback,
+            })
+        .toList();
+    final encoded = jsonEncode(jsonEncode(payload));
+    ctrl.runJavaScript('window.setFriendsLocations && window.setFriendsLocations($encoded);');
+  }
+
+  void _openFriendsScreen() {
+    final c = widget.controller;
+    if (c == null) return;
+    widget.onTapHaptic?.call();
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => FriendGroupsScreen(controller: c),
+      ),
+    );
+  }
+
   void _pushFiltersToWebView() {
     final ctrl = _webCtrl;
     if (ctrl == null || !_webReady) return;
@@ -483,6 +540,7 @@ class SkiMap3DState extends State<SkiMap3D> {
       'selectedPisteId': _selectedPiste?.id,
       'selectedLiftId': _selectedLift?.id,
       'selectedPoiId': _selectedPoi?.id,
+      'selectedFriendId': _selectedFriend?.memberId,
     };
     final encoded = jsonEncode(jsonEncode(cfg));
     ctrl.runJavaScript('window.updateFilters && window.updateFilters($encoded);');
@@ -510,6 +568,7 @@ class SkiMap3DState extends State<SkiMap3D> {
               );
           _selectedLift = null;
           _selectedPoi = null;
+          _selectedFriend = null;
         });
       } else if (type == 'lift') {
         final lm = msg['lift'] as Map<String, dynamic>;
@@ -531,6 +590,7 @@ class SkiMap3DState extends State<SkiMap3D> {
               );
           _selectedPiste = null;
           _selectedPoi = null;
+          _selectedFriend = null;
         });
       } else if (type == 'poi') {
         final pm = msg['poi'] as Map<String, dynamic>;
@@ -545,12 +605,26 @@ class SkiMap3DState extends State<SkiMap3D> {
           );
           _selectedPiste = null;
           _selectedLift = null;
+          _selectedFriend = null;
         });
+      } else if (type == 'friend') {
+        final memberId = msg['memberId']?.toString() ?? '';
+        final found = widget.controller?.friendGroupService.activeGroup?.members[memberId];
+        if (found != null) {
+          widget.onTapHaptic?.call();
+          setState(() {
+            _selectedFriend = found;
+            _selectedPiste = null;
+            _selectedLift = null;
+            _selectedPoi = null;
+          });
+        }
       } else if (type == 'clear') {
         setState(() {
           _selectedPiste = null;
           _selectedLift = null;
           _selectedPoi = null;
+          _selectedFriend = null;
         });
       }
     } catch (_) {}
@@ -584,6 +658,7 @@ class SkiMap3DState extends State<SkiMap3D> {
               padding: const EdgeInsets.all(10),
               child: SkiMap3D(
                 resort: widget.resort,
+                controller: widget.controller,
                 fullscreen: true,
                 onTapHaptic: widget.onTapHaptic,
               ),
@@ -792,6 +867,15 @@ class SkiMap3DState extends State<SkiMap3D> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   _mode2d3dBtn(),
+                  if (widget.controller != null) ...[
+                    const SizedBox(width: 6),
+                    _camCtrlBtn(
+                      Icons.groups_rounded,
+                      _openFriendsScreen,
+                      tooltip: 'Grupo de amigos',
+                      highlighted: widget.controller!.friendGroupService.activeGroup != null,
+                    ),
+                  ],
                   const SizedBox(width: 6),
                   _camCtrlBtn(
                     _gpsEnabled ? Icons.gps_fixed_rounded : Icons.my_location_rounded,
@@ -874,6 +958,11 @@ class SkiMap3DState extends State<SkiMap3D> {
             SizedBox(height: 285, width: double.infinity, child: mapViewport),
           const SizedBox(height: 9),
           _buildOfflineBar(p),
+          if (widget.controller != null &&
+              widget.controller!.friendGroupService.activeGroup != null) ...[
+            const SizedBox(height: 8),
+            _buildFriendsBar(p),
+          ],
           const SizedBox(height: 9),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -951,7 +1040,10 @@ class SkiMap3DState extends State<SkiMap3D> {
               }).toList(),
             ),
           ),
-          if (_selectedPiste != null) ...[
+          if (_selectedFriend != null) ...[
+            const SizedBox(height: 10),
+            _buildFriendInspector(_selectedFriend!, p),
+          ] else if (_selectedPiste != null) ...[
             const SizedBox(height: 10),
             _buildPisteInspector(_selectedPiste!, p),
           ] else if (_selectedLift != null) ...[
@@ -1726,6 +1818,261 @@ class SkiMap3DState extends State<SkiMap3D> {
           IconButton(
             onPressed: () {
               setState(() => _selectedLift = null);
+              _pushFiltersToWebView();
+            },
+            icon: Icon(Icons.close_rounded, size: 16, color: p.textMuted),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFriendsBar(CotaPalette p) {
+    final fg = widget.controller!.friendGroupService;
+    final group = fg.activeGroup!;
+    final friends = fg.membersForResort(widget.resort, includeSelf: false);
+    final now = DateTime.now();
+
+    final statusLabel = fg.isOfflineFallback
+        ? 'Sin conexión · última ubicación'
+        : (fg.trackingMode == FriendTrackingMode.activeInResort
+            ? 'En directo en pistas'
+            : (fg.trackingMode == FriendTrackingMode.sleepingOutsideResorts
+                ? 'GPS en reposo fuera de pistas'
+                : 'Grupo activo'));
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      decoration: BoxDecoration(
+        color: p.bg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: p.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.groups_rounded, size: 15, color: p.textPrimary),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '${group.name} · $statusLabel',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: monoStyle(context, size: 10, weight: FontWeight.w600, color: p.textPrimary),
+                ),
+              ),
+              const SizedBox(width: 6),
+              GestureDetector(
+                onTap: _openFriendsScreen,
+                child: Text(
+                  'Gestionar',
+                  style: monoStyle(
+                    context,
+                    size: 10,
+                    weight: FontWeight.w700,
+                    color: p.textSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (friends.isNotEmpty) ...[
+            const SizedBox(height: 7),
+            SizedBox(
+              height: 30,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: friends.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 6),
+                itemBuilder: (context, idx) {
+                  final f = friends[idx];
+                  final selected = _selectedFriend?.memberId == f.memberId;
+                  final isLive = f.isLiveAt(now) && !fg.isOfflineFallback;
+                  final col = FriendGroupsScreen.parseHexColor(f.colorHex);
+                  return GestureDetector(
+                    onTap: () {
+                      widget.onTapHaptic?.call();
+                      setState(() {
+                        _selectedFriend = selected ? null : f;
+                        _selectedPiste = null;
+                        _selectedLift = null;
+                        _selectedPoi = null;
+                      });
+                      if (!selected) {
+                        _webCtrl?.runJavaScript(
+                          'window.focusFriend && window.focusFriend(${jsonEncode(f.memberId)});',
+                        );
+                      } else {
+                        _pushFiltersToWebView();
+                      }
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      decoration: BoxDecoration(
+                        color: selected ? p.accent : p.surface,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: selected ? p.accent : p.borderStrong),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 16,
+                            height: 16,
+                            decoration: BoxDecoration(color: col, shape: BoxShape.circle),
+                            alignment: Alignment.center,
+                            child: Text(
+                              f.initials,
+                              style: const TextStyle(
+                                fontSize: 7.5,
+                                fontWeight: FontWeight.w800,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            f.name,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                              color: selected ? p.accentInk : p.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Container(
+                            width: 6,
+                            height: 6,
+                            decoration: BoxDecoration(
+                              color: isLive ? const Color(0xFF22C55E) : const Color(0xFFF59E0B),
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ] else ...[
+            const SizedBox(height: 3),
+            Text(
+              'Ningún amigo del grupo con ubicación en ${widget.resort.name} todavía.',
+              style: TextStyle(fontSize: 11, color: p.textMuted),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFriendInspector(FriendMemberLocation friend, CotaPalette p) {
+    final fg = widget.controller?.friendGroupService;
+    final isLive = friend.isLiveAt() && fg?.isOfflineFallback != true;
+    final col = FriendGroupsScreen.parseHexColor(friend.colorHex);
+    final statusBase = isLive ? const Color(0xFF22C55E) : const Color(0xFFF59E0B);
+    final statusColor = isLive
+        ? (p.isDark ? const Color(0xFF4ADE80) : const Color(0xFF15803D))
+        : (p.isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309));
+
+    String? distLabel;
+    if (_userPos != null && friend.hasCoordinates) {
+      final km = GpsTrackMatcher.haversineKm(
+        _userPos!.lat,
+        _userPos!.lon,
+        friend.lat!,
+        friend.lon!,
+      );
+      distLabel = km < 1.0 ? 'a ${(km * 1000).round()} m' : 'a ${km.toStringAsFixed(1)} km';
+    }
+
+    final details = <String>[
+      friend.freshnessLabel(),
+      if (friend.pisteOrLift != null && friend.pisteOrLift!.isNotEmpty) friend.pisteOrLift!,
+      if (friend.altitudeM != null) '${friend.altitudeM!.round()} m',
+      ?distLabel,
+    ];
+
+    return Container(
+      padding: const EdgeInsets.all(11),
+      decoration: BoxDecoration(
+        color: p.bg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: p.borderStrong),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: col,
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white.withValues(alpha: 0.9), width: 1.8),
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              friend.initials,
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                color: Colors.white,
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        friend.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: p.textPrimary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: statusBase.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: statusBase.withValues(alpha: 0.45)),
+                      ),
+                      child: Text(
+                        isLive ? 'EN DIRECTO' : 'ÚLTIMA UBICACIÓN',
+                        style: monoStyle(
+                          context,
+                          size: 8.5,
+                          weight: FontWeight.w700,
+                          color: statusColor,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  details.join(' · '),
+                  style: monoStyle(context, size: 10, color: p.textSecondary),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            onPressed: () {
+              setState(() => _selectedFriend = null);
               _pushFiltersToWebView();
             },
             icon: Icon(Icons.close_rounded, size: 16, color: p.textMuted),

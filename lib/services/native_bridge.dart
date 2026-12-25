@@ -25,6 +25,7 @@ class NativeBridge {
   static const _channel = MethodChannel('com.cota.snow/native');
   static bool _handlerRegistered = false;
   static void Function(double progress)? _progressListener;
+  static final Set<String> _locationOwners = <String>{};
 
   static final StreamController<GpsPosition> _locationController =
       StreamController<GpsPosition>.broadcast();
@@ -120,11 +121,10 @@ class NativeBridge {
     return false;
   }
 
-  static Future<bool> startLocationUpdates() async {
-    _ensureHandlerRegistered();
+  static Future<bool> hasLocationPermission() async {
     if (Platform.isAndroid || Platform.isIOS) {
       try {
-        final ok = await _channel.invokeMethod<bool>('startLocationUpdates');
+        final ok = await _channel.invokeMethod<bool>('hasLocationPermission');
         return ok == true;
       } catch (_) {
         return false;
@@ -133,13 +133,71 @@ class NativeBridge {
     return false;
   }
 
-  static Future<void> stopLocationUpdates() async {
+  /// Obtiene una única lectura de ubicación de bajo consumo (red / última conocida)
+  /// sin dejar el chip GPS encendido, ideal para comprobar si estás en una estación.
+  static Future<GpsPosition?> getSingleCoarseLocation({
+    bool requestPermissionIfNeeded = false,
+  }) async {
+    _ensureHandlerRegistered();
+    if (Platform.isAndroid || Platform.isIOS) {
+      try {
+        final raw = await _channel.invokeMethod<dynamic>('getSingleCoarseLocation', {
+          'requestPermission': requestPermissionIfNeeded,
+        });
+        if (raw is Map) {
+          final lat = (raw['lat'] as num?)?.toDouble();
+          final lon = (raw['lon'] as num?)?.toDouble();
+          if (lat != null && lon != null) {
+            return GpsPosition(
+              lat: lat,
+              lon: lon,
+              altitudeM: (raw['altitude'] as num?)?.toDouble(),
+              accuracyM: (raw['accuracy'] as num?)?.toDouble() ?? 100.0,
+              speedKmh: (raw['speedKmh'] as num?)?.toDouble() ?? 0.0,
+              timestamp: DateTime.now(),
+            );
+          }
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  static Future<bool> acquireLocationUpdates(String owner) async {
+    _ensureHandlerRegistered();
+    final alreadyRunning = _locationOwners.isNotEmpty;
+    _locationOwners.add(owner);
+    if (alreadyRunning) return true;
+    if (Platform.isAndroid || Platform.isIOS) {
+      try {
+        final ok = await _channel.invokeMethod<bool>('startLocationUpdates');
+        if (ok != true) {
+          _locationOwners.remove(owner);
+          return false;
+        }
+        return true;
+      } catch (_) {
+        _locationOwners.remove(owner);
+        return false;
+      }
+    }
+    _locationOwners.remove(owner);
+    return false;
+  }
+
+  static Future<void> releaseLocationUpdates(String owner) async {
+    _locationOwners.remove(owner);
+    if (_locationOwners.isNotEmpty) return;
     if (Platform.isAndroid || Platform.isIOS) {
       try {
         await _channel.invokeMethod('stopLocationUpdates');
       } catch (_) {}
     }
   }
+
+  static Future<bool> startLocationUpdates() => acquireLocationUpdates('map3d');
+
+  static Future<void> stopLocationUpdates() => releaseLocationUpdates('map3d');
 
   static Future<void> downloadAndInstallApk({
     required String url,

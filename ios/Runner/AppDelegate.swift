@@ -6,7 +6,10 @@ import UIKit
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, CLLocationManagerDelegate {
   private var nativeChannel: FlutterMethodChannel?
   private var locationManager: CLLocationManager?
+  private var coarseLocationManager: CLLocationManager?
   private var pendingLocationResult: FlutterResult?
+  private var pendingSingleLocationResult: FlutterResult?
+  private var pendingSingleTimeout: DispatchWorkItem?
 
   override func application(
     _ application: UIApplication,
@@ -31,8 +34,16 @@ import UIKit
       }
       switch call.method {
       case "getAppVersion":
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.2"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.4"
         result(version)
+      case "hasLocationPermission":
+        let mgr = self.locationManager ?? CLLocationManager()
+        let status = mgr.authorizationStatus
+        result(status == .authorizedWhenInUse || status == .authorizedAlways)
+      case "getSingleCoarseLocation":
+        let args = call.arguments as? [String: Any]
+        let reqPerm = (args?["requestPermission"] as? Bool) ?? false
+        self.getSingleCoarseLocation(requestPermission: reqPerm, result: result)
       case "getStorageDir":
         if let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
           try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -147,38 +158,109 @@ import UIKit
     pendingLocationResult = nil
   }
 
-  func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+  private func getSingleCoarseLocation(requestPermission: Bool, result: @escaping FlutterResult) {
+    let manager = coarseLocationManager ?? CLLocationManager()
+    manager.delegate = self
+    manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+    coarseLocationManager = manager
+
     let status = manager.authorizationStatus
-    guard let pending = pendingLocationResult else { return }
     switch status {
     case .authorizedWhenInUse, .authorizedAlways:
-      pendingLocationResult = nil
-      manager.startUpdatingLocation()
-      if let loc = manager.location {
-        emitLocation(loc)
+      if let cached = manager.location, abs(cached.timestamp.timeIntervalSinceNow) < 600 {
+        result(self.locationToPayload(cached))
+        return
       }
-      pending(true)
+      self.startOneShotCoarseRequest(manager: manager, result: result)
+    case .notDetermined:
+      if !requestPermission {
+        result(nil)
+        return
+      }
+      pendingSingleLocationResult = result
+      manager.requestWhenInUseAuthorization()
     case .denied, .restricted:
-      pendingLocationResult = nil
-      pending(false)
-      nativeChannel?.invokeMethod("onLocationError", arguments: "PERMISSION_DENIED")
-    default:
-      break
+      result(nil)
+    @unknown default:
+      result(nil)
+    }
+  }
+
+  private func startOneShotCoarseRequest(manager: CLLocationManager, result: @escaping FlutterResult) {
+    pendingSingleTimeout?.cancel()
+    pendingSingleLocationResult = result
+    let timeout = DispatchWorkItem { [weak self] in
+      guard let self = self, let pending = self.pendingSingleLocationResult else { return }
+      self.pendingSingleLocationResult = nil
+      pending(nil)
+    }
+    pendingSingleTimeout = timeout
+    DispatchQueue.main.asyncAfter(deadline: .now() + 6.0, execute: timeout)
+    manager.requestLocation()
+  }
+
+  func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+    let status = manager.authorizationStatus
+    if let pending = pendingLocationResult {
+      switch status {
+      case .authorizedWhenInUse, .authorizedAlways:
+        pendingLocationResult = nil
+        manager.startUpdatingLocation()
+        if let loc = manager.location {
+          emitLocation(loc)
+        }
+        pending(true)
+      case .denied, .restricted:
+        pendingLocationResult = nil
+        pending(false)
+        nativeChannel?.invokeMethod("onLocationError", arguments: "PERMISSION_DENIED")
+      default:
+        break
+      }
+    }
+    if manager === coarseLocationManager, let pendingSingle = pendingSingleLocationResult {
+      switch status {
+      case .authorizedWhenInUse, .authorizedAlways:
+        startOneShotCoarseRequest(manager: manager, result: pendingSingle)
+      case .denied, .restricted:
+        pendingSingleLocationResult = nil
+        pendingSingle(nil)
+      default:
+        break
+      }
     }
   }
 
   func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
     guard let loc = locations.last else { return }
+    if manager === coarseLocationManager {
+      pendingSingleTimeout?.cancel()
+      pendingSingleTimeout = nil
+      if let pending = pendingSingleLocationResult {
+        pendingSingleLocationResult = nil
+        pending(locationToPayload(loc))
+      }
+      return
+    }
     emitLocation(loc)
   }
 
   func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+    if manager === coarseLocationManager {
+      pendingSingleTimeout?.cancel()
+      pendingSingleTimeout = nil
+      if let pending = pendingSingleLocationResult {
+        pendingSingleLocationResult = nil
+        pending(nil)
+      }
+      return
+    }
     DispatchQueue.main.async {
       self.nativeChannel?.invokeMethod("onLocationError", arguments: "ERROR")
     }
   }
 
-  private func emitLocation(_ loc: CLLocation) {
+  private func locationToPayload(_ loc: CLLocation) -> [String: Any] {
     var payload: [String: Any] = [
       "lat": loc.coordinate.latitude,
       "lon": loc.coordinate.longitude,
@@ -188,6 +270,11 @@ import UIKit
     if loc.verticalAccuracy >= 0 {
       payload["altitude"] = loc.altitude
     }
+    return payload
+  }
+
+  private func emitLocation(_ loc: CLLocation) {
+    let payload = locationToPayload(loc)
     DispatchQueue.main.async {
       self.nativeChannel?.invokeMethod("onLocationUpdate", arguments: payload)
     }

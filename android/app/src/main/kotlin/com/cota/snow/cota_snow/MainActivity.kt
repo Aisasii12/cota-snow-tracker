@@ -37,6 +37,7 @@ import kotlin.concurrent.thread
 class MainActivity : FlutterActivity() {
     companion object {
         private const val LOCATION_PERMISSION_REQUEST_CODE = 4201
+        private const val SINGLE_COORDINATE_PERMISSION_REQUEST_CODE = 4202
     }
 
     private val channelName = "com.cota.snow/native"
@@ -44,6 +45,7 @@ class MainActivity : FlutterActivity() {
     private var locationManager: LocationManager? = null
     private var locationListener: LocationListener? = null
     private var pendingLocationResult: MethodChannel.Result? = null
+    private var pendingSingleLocationResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -74,10 +76,17 @@ class MainActivity : FlutterActivity() {
                 "getAppVersion" -> {
                     try {
                         val pInfo = packageManager.getPackageInfo(packageName, 0)
-                        result.success(pInfo.versionName ?: "1.3.6")
+                        result.success(pInfo.versionName ?: "1.4.4")
                     } catch (_: Exception) {
-                        result.success("1.3.6")
+                        result.success("1.4.4")
                     }
+                }
+                "hasLocationPermission" -> {
+                    result.success(hasLocationPermission())
+                }
+                "getSingleCoarseLocation" -> {
+                    val reqPerm = call.argument<Boolean>("requestPermission") ?: false
+                    getSingleCoarseLocation(reqPerm, result)
                 }
                 "getStorageDir" -> {
                     result.success(filesDir.absolutePath)
@@ -183,6 +192,113 @@ class MainActivity : FlutterActivity() {
         beginNativeLocationListening(result)
     }
 
+    private fun getSingleCoarseLocation(requestPermission: Boolean, result: MethodChannel.Result) {
+        if (!hasLocationPermission()) {
+            if (!requestPermission) {
+                result.success(null)
+                return
+            }
+            pendingSingleLocationResult = result
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                ),
+                SINGLE_COORDINATE_PERMISSION_REQUEST_CODE
+            )
+            return
+        }
+        fetchSingleCoarseLocation(result)
+    }
+
+    @Suppress("MissingPermission")
+    private fun fetchSingleCoarseLocation(result: MethodChannel.Result) {
+        try {
+            val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            if (lm == null) {
+                result.success(null)
+                return
+            }
+            val nowMs = System.currentTimeMillis()
+            val maxAgeMs = 10 * 60 * 1000L
+            var bestLast: Location? = null
+            for (provider in listOf(
+                LocationManager.NETWORK_PROVIDER,
+                LocationManager.PASSIVE_PROVIDER,
+                LocationManager.GPS_PROVIDER
+            )) {
+                try {
+                    val last = lm.getLastKnownLocation(provider)
+                    if (last != null && (nowMs - last.time) <= maxAgeMs) {
+                        if (bestLast == null || last.time > bestLast.time) {
+                            bestLast = last
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            if (bestLast != null) {
+                result.success(locationToMap(bestLast))
+                return
+            }
+
+            val provider = when {
+                lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
+                lm.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
+                else -> null
+            }
+            if (provider == null) {
+                result.success(null)
+                return
+            }
+
+            val mainHandler = Handler(Looper.getMainLooper())
+            var replied = false
+            lateinit var oneShot: LocationListener
+            val timeoutTask = Runnable {
+                if (!replied) {
+                    replied = true
+                    try {
+                        lm.removeUpdates(oneShot)
+                    } catch (_: Exception) {
+                    }
+                    result.success(null)
+                }
+            }
+            oneShot = object : LocationListener {
+                override fun onLocationChanged(location: Location) {
+                    if (!replied) {
+                        replied = true
+                        mainHandler.removeCallbacks(timeoutTask)
+                        try {
+                            lm.removeUpdates(this)
+                        } catch (_: Exception) {
+                        }
+                        result.success(locationToMap(location))
+                    }
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+                override fun onProviderEnabled(provider: String) {}
+                override fun onProviderDisabled(provider: String) {}
+            }
+            lm.requestLocationUpdates(provider, 0L, 0f, oneShot, Looper.getMainLooper())
+            mainHandler.postDelayed(timeoutTask, 6000L)
+        } catch (_: Exception) {
+            result.success(null)
+        }
+    }
+
+    private fun locationToMap(loc: Location): Map<String, Any?> = mapOf(
+        "lat" to loc.latitude,
+        "lon" to loc.longitude,
+        "altitude" to if (loc.hasAltitude()) loc.altitude else null,
+        "accuracy" to if (loc.hasAccuracy()) loc.accuracy.toDouble() else 100.0,
+        "speedKmh" to if (loc.hasSpeed()) (loc.speed * 3.6).toDouble() else 0.0
+    )
+
     override fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<out String>,
@@ -198,6 +314,15 @@ class MainActivity : FlutterActivity() {
             } else {
                 pending?.success(false)
                 methodChannel?.invokeMethod("onLocationError", "PERMISSION_DENIED")
+            }
+        } else if (requestCode == SINGLE_COORDINATE_PERMISSION_REQUEST_CODE) {
+            val pending = pendingSingleLocationResult
+            pendingSingleLocationResult = null
+            val granted = grantResults.any { it == PackageManager.PERMISSION_GRANTED }
+            if (granted && pending != null) {
+                fetchSingleCoarseLocation(pending)
+            } else {
+                pending?.success(null)
             }
         }
     }

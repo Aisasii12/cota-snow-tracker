@@ -34,12 +34,15 @@ class FgcDynamicForfaitClient {
   static final Map<String, _CacheEntry> _cache = {};
   static final Map<String, Future<FgcLiveForfaitResult?>> _inFlight = {};
 
+  static List<String> get supportedResortIds => _filterUuids.keys.toList();
+
   static bool supportsResort(String resortId) =>
       _filterUuids.containsKey(resortId);
 
   static Future<FgcLiveForfaitResult?> fetchForResort({
     required String resortId,
     required DateTime targetDate,
+    bool forceRefresh = false,
   }) {
     final uuid = _filterUuids[resortId];
     if (uuid == null) return Future.value(null);
@@ -47,13 +50,15 @@ class FgcDynamicForfaitClient {
     final targetIso = _formatIso(targetDate);
     final cacheKey = '$resortId::$targetIso';
 
-    final cached = _cache[cacheKey];
-    if (cached != null && DateTime.now().difference(cached.fetchedAt) < _cacheTtl) {
-      return Future.value(cached.result);
+    if (!forceRefresh) {
+      final cached = _cache[cacheKey];
+      if (cached != null && DateTime.now().difference(cached.fetchedAt) < _cacheTtl) {
+        return Future.value(cached.result);
+      }
     }
 
     final existing = _inFlight[cacheKey];
-    if (existing != null) return existing;
+    if (existing != null && !forceRefresh) return existing;
 
     final future = _fetchInternal(
       uuid: uuid,

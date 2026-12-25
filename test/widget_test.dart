@@ -1,15 +1,20 @@
 import 'dart:convert';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:cota_snow/main.dart';
+import 'package:cota_snow/models/friend_group.dart';
 import 'package:cota_snow/models/resort.dart';
+import 'package:cota_snow/screens/friend_groups_screen.dart';
 import 'package:cota_snow/screens/resort_detail_screen.dart';
 import 'package:cota_snow/screens/settings_screen.dart';
 import 'package:cota_snow/services/app_controller.dart';
 import 'package:cota_snow/services/fgc_dynamic_forfait_client.dart';
 import 'package:cota_snow/services/forfait_service.dart';
+import 'package:cota_snow/services/friend_group_service.dart';
 import 'package:cota_snow/services/gps_track_matcher.dart';
 import 'package:cota_snow/services/infonieve_service.dart';
 import 'package:cota_snow/services/live_piste_status_service.dart';
@@ -100,6 +105,9 @@ void main() {
     expect(html, contains('lifts-hit'));
     expect(html, contains('lifts-selected'));
     expect(html, contains("type: 'lift'"));
+    expect(html, contains('window.setFriendsLocations'));
+    expect(html, contains('window.focusFriend'));
+    expect(html, contains('friend-marker'));
     expect(html, isNot(contains('opentopomap')));
   });
 
@@ -490,6 +498,46 @@ void main() {
     expect(FgcDynamicForfaitClient.normalizeTierName('VETERANO I (65 a 74 años)'), 'veterano i');
     expect(FgcDynamicForfaitClient.normalizeTierName('VETERANO II (+75 años)'), 'veterano ii');
     expect(FgcDynamicForfaitClient.normalizeTierName('ADULTO (26 a 64 años)'), 'adulto');
+
+    // loadRemoteData conserva el precio dinámico en directo del móvil frente al estático de GitHub
+    final (todayTarget, _) = ForfaitService.resolveTargetDate();
+    final todayTargetIso =
+        '${todayTarget.year.toString().padLeft(4, '0')}-${todayTarget.month.toString().padLeft(2, '0')}-${todayTarget.day.toString().padLeft(2, '0')}';
+    final svcLive = ForfaitService();
+    svcLive.loadRemoteData({
+      'date': todayTargetIso,
+      'targetDate': todayTargetIso,
+      'seasonMode': 'high',
+      'resorts': {
+        'port-aine': {
+          'mode': 'live_official',
+          'source': 'ecommerce.pirineu365.cat',
+          'targetDate': todayTargetIso,
+          'updatedDate': todayTargetIso,
+          'stale': false,
+          'tiers': {'adulto': 23.5},
+        },
+      },
+    });
+    // Llega el JSON remoto de GitHub con tarifa estática pirineu365.cat (44.0)
+    svcLive.loadRemoteData({
+      'date': todayTargetIso,
+      'targetDate': todayTargetIso,
+      'seasonMode': 'high',
+      'resorts': {
+        'port-aine': {
+          'mode': 'live_official',
+          'source': 'pirineu365.cat',
+          'targetDate': todayTargetIso,
+          'updatedDate': todayTargetIso,
+          'stale': false,
+          'tiers': {'adulto': 44.0},
+        },
+      },
+    });
+    final qKeptLive = svcLive.quoteForResort('port-aine', includeInsurance: false)!;
+    expect(qKeptLive.basePassPrice, 23.5);
+    expect(svcLive.exportCachedPayload()['resorts'], isA<Map>());
   });
 
   test('LivePisteStatusService parses official FGC/Sierra Nevada reports and syncs exact open pistes and lifts on 3D map', () async {
@@ -709,6 +757,175 @@ void main() {
     final nuria = parsedResorts.firstWhere((r) => r.id == 'vall-de-nuria');
     expect(nuria.roads.first.source, 'fgc');
     expect(TrafficService.resortTrafficSummary(nuria.roads), 'FGC oficial');
+  });
+
+  test('FriendGroupService supports multi-group RTDB sync, creator delete, offline fallback, SSE, and resort-only battery guard', () async {
+    // 1. Código de 6 caracteres y detección de estación para ahorrar batería
+    final code = FriendGroupService.generateGroupCode();
+    expect(code.length, 6);
+    expect(FriendGroupService.normalizeGroupCode(' k7m-4p9 '), 'K7M4P9');
+
+    final portAine = parsedResorts.firstWhere((r) => r.id == 'port-aine');
+    final nearRes = FriendGroupService.findNearbyResort(portAine.lat, portAine.lon, parsedResorts);
+    expect(nearRes.resort?.id, 'port-aine');
+
+    final madridRes = FriendGroupService.findNearbyResort(40.4168, -3.7038, parsedResorts);
+    expect(madridRes.resort, isNull); // Fuera de pistas -> GPS permanece apagado
+
+    // 2. Estado en directo vs última ubicación offline
+    final now = DateTime.now();
+    final liveFriend = FriendMemberLocation(
+      memberId: 'u_live',
+      name: 'Carlos',
+      colorHex: '#06B6D4',
+      lat: portAine.lat,
+      lon: portAine.lon,
+      altitudeM: 2140,
+      resortId: 'port-aine',
+      resortName: 'Port Ainé',
+      pisteOrLift: 'Pista Bellavista',
+      updatedAtMs: now.millisecondsSinceEpoch - 20 * 1000,
+      joinedAtMs: now.millisecondsSinceEpoch - 3600 * 1000,
+    );
+    expect(liveFriend.isLiveAt(now), isTrue);
+    expect(liveFriend.freshnessLabel(now), contains('En directo'));
+
+    final staleFriend = liveFriend.copyWith(
+      updatedAtMs: now.millisecondsSinceEpoch - 12 * 60 * 1000,
+    );
+    expect(staleFriend.isLiveAt(now), isFalse);
+    expect(staleFriend.freshnessLabel(now), contains('Última ubicación'));
+
+    // 3. Mock Firebase Realtime Database para probar múltiples grupos, borrado por creador y fallback offline
+    final dbStore = <String, Map<String, dynamic>>{};
+    bool simulateOffline = false;
+
+    final mockClient = MockClient((req) async {
+      if (simulateOffline) {
+        throw Exception('No internet');
+      }
+      final path = req.url.path; // /groups/<CODE>.json or /groups/<CODE>/meta.json or /groups/<CODE>/members/<ID>.json
+      final clean = path.replaceFirst(RegExp(r'\.json$'), '');
+      final segs = clean.split('/').where((s) => s.isNotEmpty).toList();
+      if (segs.length >= 2 && segs[0] == 'groups') {
+        final gCode = segs[1];
+        if (req.method == 'GET') {
+          final groupData = dbStore[gCode];
+          if (segs.length == 2) {
+            return http.Response(groupData == null ? 'null' : jsonEncode(groupData), 200);
+          }
+          if (segs.length == 3 && segs[2] == 'meta') {
+            final meta = groupData?['meta'];
+            return http.Response(meta == null ? 'null' : jsonEncode(meta), 200);
+          }
+        } else if (req.method == 'PUT') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          if (segs.length == 2) {
+            dbStore[gCode] = body;
+            return http.Response(jsonEncode(body), 200);
+          }
+          if (segs.length == 4 && segs[2] == 'members') {
+            final groupData = dbStore[gCode]!;
+            final members = Map<String, dynamic>.from((groupData['members'] as Map?) ?? {});
+            members[segs[3]] = body;
+            groupData['members'] = members;
+            return http.Response(jsonEncode(body), 200);
+          }
+        } else if (req.method == 'DELETE') {
+          if (segs.length == 2) {
+            dbStore.remove(gCode);
+            return http.Response('null', 200);
+          }
+          if (segs.length == 4 && segs[2] == 'members') {
+            final groupData = dbStore[gCode];
+            if (groupData != null && groupData['members'] is Map) {
+              (groupData['members'] as Map).remove(segs[3]);
+            }
+            return http.Response('null', 200);
+          }
+        }
+      }
+      return http.Response('null', 404);
+    });
+
+    SharedPreferences.setMockInitialValues({
+      'cota_friend_db_url_override': 'https://cota-test-default-rtdb.europe-west1.firebasedatabase.app',
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final svc = FriendGroupService(httpClient: mockClient);
+    addTearDown(svc.dispose);
+    await svc.init(prefs: prefs, resorts: parsedResorts);
+
+    // Crear grupo 1 (somos creadores)
+    final c1 = await svc.createGroup(groupName: 'Port Ainé Finde', memberName: 'Álex');
+    expect(c1.ok, isTrue);
+    expect(c1.group, isNotNull);
+    final code1 = c1.group!.code;
+
+    // Grupo 2 creado por otro usuario al que nos unimos
+    dbStore['SKI222'] = {
+      'meta': {'name': 'Baqueira Crew', 'creatorId': 'other_creator', 'createdAtMs': 1700000000000},
+      'members': {
+        'other_creator': {
+          'name': 'Laura',
+          'colorHex': '#EC4899',
+          'lat': portAine.lat,
+          'lon': portAine.lon,
+          'altitudeM': 2100.0,
+          'resortId': 'port-aine',
+          'resortName': 'Port Ainé',
+          'pisteOrLift': 'Pista Bellavista',
+          'updatedAtMs': now.millisecondsSinceEpoch - 60000,
+          'joinedAtMs': 1700000000000,
+        },
+      },
+    };
+    final j2 = await svc.joinGroup(rawCode: 'ski222', memberName: 'Álex');
+    expect(j2.ok, isTrue);
+    expect(svc.groups.length, 2);
+    expect(svc.activeGroup?.code, 'SKI222');
+
+    // Sin conexión: refreshActiveGroupOnce activa isOfflineFallback pero conserva la última ubicación de Laura
+    simulateOffline = true;
+    final refreshedOffline = await svc.refreshActiveGroupOnce();
+    expect(refreshedOffline, isFalse);
+    expect(svc.isOfflineFallback, isTrue);
+    expect(svc.membersForResort(portAine).length, 1);
+    expect(svc.membersForResort(portAine).first.name, 'Laura');
+
+    // No podemos borrar el grupo de Laura (no somos creadores), pero sí salir
+    simulateOffline = false;
+    final forbiddenDel = await svc.deleteGroup('SKI222');
+    expect(forbiddenDel.ok, isFalse);
+    final leftRes = await svc.leaveGroup('SKI222');
+    expect(leftRes.ok, isTrue);
+    expect(svc.groups.length, 1);
+    expect(svc.activeGroup?.code, code1);
+
+    // SSE: patch de miembro actualiza ubicación; put con data=null detecta borrado remoto
+    final ssePatched = FriendGroupService.applySseEvent(
+      current: svc.activeGroup!,
+      eventType: 'patch',
+      payload: {
+        'path': '/members/u_friend',
+        'data': liveFriend.toJson(),
+      },
+    );
+    expect(ssePatched.deleted, isFalse);
+    expect(ssePatched.group?.members['u_friend']?.pisteOrLift, 'Pista Bellavista');
+
+    final sseDeleted = FriendGroupService.applySseEvent(
+      current: svc.activeGroup!,
+      eventType: 'put',
+      payload: {'path': '/', 'data': null},
+    );
+    expect(sseDeleted.deleted, isTrue);
+
+    // Como creadores del grupo 1 sí podemos borrarlo para todos
+    final del1 = await svc.deleteGroup(code1);
+    expect(del1.ok, isTrue);
+    expect(dbStore.containsKey(code1), isFalse);
+    expect(svc.groups, isEmpty);
   });
 
   testWidgets('HomeScreen, DetailScreen, ElevationWeatherCard, Settings, SkiMap3D and ShareReportSheet render with zero overflows on 360dp phone',
@@ -989,6 +1206,23 @@ void main() {
     await tester.tap(find.text('Story 9:16'));
     await tester.pump(const Duration(milliseconds: 150));
     expect(find.text('COTA SNOW TRACKER'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // FriendGroupsScreen (360dp @ 1.2x text scale)
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.build(CotaPalette.dark),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(1.2)),
+          child: child!,
+        ),
+        home: FriendGroupsScreen(controller: controller),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('Grupos de amigos'), findsOneWidget);
+    expect(find.text('Crear grupo'), findsOneWidget);
+    expect(find.text('Unirse con código'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

@@ -1,0 +1,22 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "groups": {
+      ".read": false,
+      ".write": false,
+      "$groupCode": {
+        ".read": "$groupCode.matches(/^[A-Z0-9]{6}$/)",
+        ".write": "$groupCode.matches(/^[A-Z0-9]{6}$/)",
+        "meta": {
+          ".validate": "newData.hasChildren(['name', 'creatorId', 'createdAtMs'])"
+        },
+        "members": {
+          "$memberId": {
+            ".validate": "newData.hasChildren(['name'])"
+          }
+        }
+      }
+    }
+  }
+}

@@ -76,15 +76,43 @@ jobs:
             echo "No FIREBASE_GOOGLE_SERVICES_JSON secret found; building without FCM."
           fi
 
+      - name: Resolve Firebase Realtime Database URL (for Friends Group)
+        id: resolve_rtdb
+        env:
+          RTDB_SECRET: ${{ secrets.FIREBASE_RTDB_URL }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          url = (os.environ.get("RTDB_SECRET") or "").strip()
+          if not url:
+              raw = (os.environ.get("GOOGLE_SERVICES_JSON") or "").strip()
+              if raw:
+                  try:
+                      info = json.loads(raw).get("project_info") or {}
+                      url = (info.get("firebase_url") or "").strip()
+                  except Exception:
+                      pass
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"url={url}\n")
+          print("Friends RTDB configured:", bool(url))
+          PY
+
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
 
       - name: Build Android release APK (with retry on transient network errors)
+        env:
+          COTA_FRIENDS_DB_URL: ${{ steps.resolve_rtdb.outputs.url }}
         run: |
+          EXTRA_ARGS=""
+          if [ -n "$COTA_FRIENDS_DB_URL" ]; then
+            EXTRA_ARGS="--dart-define=COTA_FRIENDS_DB_URL=${COTA_FRIENDS_DB_URL}"
+          fi
           for attempt in 1 2 3; do
             echo "Android APK build attempt ${attempt}/3..."
-            if flutter build apk --release; then
+            if flutter build apk --release $EXTRA_ARGS; then
               exit 0
             fi
             if [ "$attempt" -lt 3 ]; then
@@ -202,8 +230,38 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Resolve Firebase Realtime Database URL (for Friends Group)
+        id: resolve_rtdb_ios
+        env:
+          RTDB_SECRET: ${{ secrets.FIREBASE_RTDB_URL }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          url = (os.environ.get("RTDB_SECRET") or "").strip()
+          if not url:
+              raw = (os.environ.get("GOOGLE_SERVICES_JSON") or "").strip()
+              if raw:
+                  try:
+                      info = json.loads(raw).get("project_info") or {}
+                      url = (info.get("firebase_url") or "").strip()
+                  except Exception:
+                      pass
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"url={url}\n")
+          print("Friends RTDB configured (iOS):", bool(url))
+          PY
+
       - run: flutter pub get
-      - run: flutter build ios --release --no-codesign
+      - name: Build iOS release (no codesign)
+        env:
+          COTA_FRIENDS_DB_URL: ${{ steps.resolve_rtdb_ios.outputs.url }}
+        run: |
+          if [ -n "$COTA_FRIENDS_DB_URL" ]; then
+            flutter build ios --release --no-codesign "--dart-define=COTA_FRIENDS_DB_URL=${COTA_FRIENDS_DB_URL}"
+          else
+            flutter build ios --release --no-codesign
+          fi
 
       - name: Package unsigned .ipa for SideStore / AltStore / Sideloadly
         env:

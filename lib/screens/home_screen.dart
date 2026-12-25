@@ -11,6 +11,7 @@ import '../widgets/birth_date_picker.dart';
 import '../widgets/resort_card.dart';
 import '../widgets/resort_logo.dart';
 import 'alerts_sheet.dart';
+import 'friend_groups_screen.dart';
 import 'resort_detail_screen.dart';
 import 'settings_screen.dart';
 
@@ -239,6 +240,18 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  void _openFriendsGroups() {
+    widget.controller.triggerTapFeedback();
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => FriendGroupsScreen(
+          controller: widget.controller,
+          onOpenResort: _openResortById,
+        ),
+      ),
+    );
+  }
+
   void _openSettings() {
     widget.controller.triggerTapFeedback();
     Navigator.of(context).push(
@@ -350,6 +363,36 @@ class _HomeScreenState extends State<HomeScreen> {
               ],
             ),
             actions: [
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  _circleHeaderBtn(
+                    context,
+                    icon: c.friendGroupService.activeGroup != null
+                        ? Icons.groups_rounded
+                        : Icons.groups_outlined,
+                    tooltip: 'Grupos de amigos',
+                    onTap: _openFriendsGroups,
+                  ),
+                  if (c.friendGroupService.activeGroup != null)
+                    Positioned(
+                      right: 1,
+                      top: 1,
+                      child: Container(
+                        width: 9,
+                        height: 9,
+                        decoration: BoxDecoration(
+                          color: c.friendGroupService.trackingMode.name == 'activeInResort'
+                              ? const Color(0xFF22C55E)
+                              : p.accent,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: p.bg, width: 1.6),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(width: 6),
               Stack(
                 clipBehavior: Clip.none,
                 children: [

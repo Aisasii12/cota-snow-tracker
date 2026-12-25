@@ -884,6 +884,7 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                       SkiMap3D(
                         key: _mapKey,
                         resort: resort,
+                        controller: widget.controller,
                         onTapHaptic: widget.controller.triggerTapFeedback,
                       ),
                       const SizedBox(height: 22),

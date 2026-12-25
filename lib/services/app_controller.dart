@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_config.dart';
 import '../models/resort.dart';
 import 'forfait_service.dart';
+import 'friend_group_service.dart';
 import 'infonieve_service.dart';
 import 'native_bridge.dart';
 import 'notification_service.dart';
@@ -20,6 +21,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   final NotificationService notificationService = NotificationService();
   final UpdateService updateService = UpdateService();
   final ForfaitService forfaitService = ForfaitService();
+  final FriendGroupService friendGroupService = FriendGroupService();
 
   SharedPreferences? _prefs;
   Timer? _liveTimer;
@@ -45,6 +47,9 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   DateTime? userBirthDate;
   bool includeForfaitInsurance = true;
   DateTime? _lastRemoteForfaitsSyncAt;
+  String? _lastRemoteForfaitsTargetDateIso;
+  DateTime? _lastLiveDynamicForfaitsSyncAt;
+  String? _lastLiveDynamicForfaitsTargetDateIso;
 
   int? get userAge => userBirthDate != null ? ForfaitService.calculateAge(userBirthDate!) : null;
 
@@ -61,12 +66,52 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     return forfaitService.buyUriForResort(resort.id, quote);
   }
 
-  Future<bool> refreshLiveResortForfait(String resortId) async {
-    final updated = await forfaitService.refreshLiveResortForfait(resortId);
+  Future<bool> refreshLiveResortForfait(String resortId, {bool forceRefresh = false}) async {
+    final updated = await forfaitService.refreshLiveResortForfait(
+      resortId,
+      forceRefresh: forceRefresh,
+    );
     if (updated) {
+      unawaited(
+        _prefs?.setString(
+          'cota_cached_daily_forfaits',
+          jsonEncode(forfaitService.exportCachedPayload()),
+        ),
+      );
       notifyListeners();
     }
     return updated;
+  }
+
+  Future<void> _refreshAllLiveDynamicForfaits({bool force = false}) async {
+    final now = DateTime.now();
+    final (targetDate, _) = ForfaitService.resolveTargetDate(now);
+    final targetIso =
+        '${targetDate.year.toString().padLeft(4, '0')}-${targetDate.month.toString().padLeft(2, '0')}-${targetDate.day.toString().padLeft(2, '0')}';
+
+    final sameTarget = _lastLiveDynamicForfaitsTargetDateIso == targetIso;
+    if (!force &&
+        sameTarget &&
+        _lastLiveDynamicForfaitsSyncAt != null &&
+        now.difference(_lastLiveDynamicForfaitsSyncAt!) < const Duration(minutes: 25)) {
+      return;
+    }
+
+    final updatedCount = await forfaitService.refreshAllLiveDynamicForfaits(
+      priorityIds: favorites,
+      onDate: now,
+      forceRefresh: force,
+      onResortUpdated: notifyListeners,
+    );
+    if (updatedCount > 0) {
+      _lastLiveDynamicForfaitsSyncAt = DateTime.now();
+      _lastLiveDynamicForfaitsTargetDateIso = targetIso;
+      await _prefs?.setString(
+        'cota_cached_daily_forfaits',
+        jsonEncode(forfaitService.exportCachedPayload()),
+      );
+      notifyListeners();
+    }
   }
 
   // In-app auto-updater state
@@ -125,6 +170,8 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     resorts = decoded.map((e) => Resort.fromJson(e as Map<String, dynamic>)).toList();
 
     _restorePreferences();
+    friendGroupService.addListener(notifyListeners);
+    unawaited(friendGroupService.init(prefs: _prefs, resorts: resorts));
     if (notificationsEnabled) {
       unawaited(notificationService.requestPermission());
     }
@@ -394,6 +441,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      friendGroupService.onAppResumed();
       syncNow(silent: true);
       if (autoCheckUpdates) {
         final now = DateTime.now();
@@ -405,6 +453,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       }
       _restartLiveTimer();
     } else if (state == AppLifecycleState.paused) {
+      friendGroupService.onAppPaused();
       _liveTimer?.cancel();
     }
   }
@@ -491,9 +540,16 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _syncRemoteDailyForfaits() async {
+  Future<void> _syncRemoteDailyForfaits({bool force = false}) async {
     final now = DateTime.now();
-    if (_lastRemoteForfaitsSyncAt != null && now.difference(_lastRemoteForfaitsSyncAt!) < const Duration(hours: 2)) {
+    final (targetDate, _) = ForfaitService.resolveTargetDate(now);
+    final targetIso =
+        '${targetDate.year.toString().padLeft(4, '0')}-${targetDate.month.toString().padLeft(2, '0')}-${targetDate.day.toString().padLeft(2, '0')}';
+    final sameTarget = _lastRemoteForfaitsTargetDateIso == targetIso;
+    if (!force &&
+        sameTarget &&
+        _lastRemoteForfaitsSyncAt != null &&
+        now.difference(_lastRemoteForfaitsSyncAt!) < const Duration(minutes: 30)) {
       return;
     }
     final slug = githubRepo.trim().isEmpty ? AppConfig.defaultGithubRepo : githubRepo.trim();
@@ -504,7 +560,12 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     );
     if (decoded != null) {
       _lastRemoteForfaitsSyncAt = now;
-      await _prefs?.setString('cota_cached_daily_forfaits', jsonEncode(decoded));
+      _lastRemoteForfaitsTargetDateIso = targetIso;
+      await _prefs?.setString(
+        'cota_cached_daily_forfaits',
+        jsonEncode(forfaitService.exportCachedPayload()),
+      );
+      notifyListeners();
     }
   }
 
@@ -513,8 +574,13 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     isSyncing = true;
     if (!silent) notifyListeners();
 
-    await _syncRemoteDailyHistory();
-    await _syncRemoteDailyForfaits();
+    // Lanza en paralelo los forfaits diarios (GitHub + tarifas dinámicas FGC en directo)
+    // para que la portada actualice precios al instante sin esperar al resto de APIs.
+    unawaited(_refreshAllLiveDynamicForfaits(force: !silent));
+    await Future.wait([
+      _syncRemoteDailyHistory(),
+      _syncRemoteDailyForfaits(force: !silent),
+    ]);
     final res = await weatherService.refreshAll(
       resorts,
       allDailyLogs: _dailyHistoryLog,
@@ -1237,6 +1303,8 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _liveTimer?.cancel();
+    friendGroupService.removeListener(notifyListeners);
+    friendGroupService.dispose();
     notificationService.dispose();
     super.dispose();
   }

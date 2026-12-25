@@ -162,17 +162,55 @@ class ForfaitService {
       _remoteSeasonMode = seasonMode;
     }
     if (rawResorts is Map) {
+      final (currentTarget, _) = resolveTargetDate();
+      final currentTargetIso = _formatIso(currentTarget);
       final parsed = <String, Map<String, dynamic>>{};
       rawResorts.forEach((key, value) {
         if (value is Map) {
-          parsed[key.toString()] = Map<String, dynamic>.from(value);
+          final rid = key.toString();
+          final incoming = Map<String, dynamic>.from(value);
+          final prev = _remoteResorts[rid];
+          // Conserva precios dinámicos más frescos obtenidos en directo desde el móvil
+          // (Axess ecommerce.pirineu365.cat) para la misma fecha objetivo.
+          final prevIsDirectLive = prev != null &&
+              prev['source']?.toString() == 'ecommerce.pirineu365.cat' &&
+              prev['stale'] != true &&
+              prev['targetDate']?.toString() == currentTargetIso;
+          final incomingIsDirectLive =
+              incoming['source']?.toString() == 'ecommerce.pirineu365.cat' &&
+                  incoming['stale'] != true &&
+                  incoming['targetDate']?.toString() == currentTargetIso;
+          if (prevIsDirectLive && !incomingIsDirectLive) {
+            parsed[rid] = prev;
+          } else {
+            parsed[rid] = incoming;
+          }
+        }
+      });
+      // Conserva también cualquier estación directa en memoria ausente en el JSON remoto
+      _remoteResorts.forEach((rid, prev) {
+        if (!parsed.containsKey(rid) &&
+            prev['source']?.toString() == 'ecommerce.pirineu365.cat' &&
+            prev['targetDate']?.toString() == currentTargetIso) {
+          parsed[rid] = prev;
         }
       });
       _remoteResorts = parsed;
     }
   }
 
-  Future<bool> refreshLiveResortForfait(String resortId, {DateTime? onDate}) async {
+  Map<String, dynamic> exportCachedPayload() => {
+        'date': ?_remoteDateIso,
+        'targetDate': ?_remoteTargetDateIso,
+        'seasonMode': ?_remoteSeasonMode,
+        'resorts': _remoteResorts,
+      };
+
+  Future<bool> refreshLiveResortForfait(
+    String resortId, {
+    DateTime? onDate,
+    bool forceRefresh = false,
+  }) async {
     if (!FgcDynamicForfaitClient.supportsResort(resortId)) return false;
 
     final now = onDate ?? DateTime.now();
@@ -181,6 +219,7 @@ class ForfaitService {
     final live = await FgcDynamicForfaitClient.fetchForResort(
       resortId: resortId,
       targetDate: targetDate,
+      forceRefresh: forceRefresh,
     );
     if (live == null || live.tiers.isEmpty) return false;
 
@@ -209,6 +248,40 @@ class ForfaitService {
     };
     _remoteResorts[resortId] = merged;
     return true;
+  }
+
+  /// Actualiza en paralelo todos los forfaits con tarifa dinámica directa (FGC Axess)
+  /// al abrir la aplicación, priorizando las estaciones favoritas.
+  Future<int> refreshAllLiveDynamicForfaits({
+    Iterable<String> priorityIds = const [],
+    DateTime? onDate,
+    bool forceRefresh = false,
+    void Function()? onResortUpdated,
+  }) async {
+    final supported = FgcDynamicForfaitClient.supportedResortIds;
+    final prioritySet = priorityIds.toSet();
+    final ordered = <String>[
+      ...supported.where(prioritySet.contains),
+      ...supported.where((id) => !prioritySet.contains(id)),
+    ];
+
+    int updatedCount = 0;
+    await Future.wait(
+      ordered.map((id) async {
+        try {
+          final ok = await refreshLiveResortForfait(
+            id,
+            onDate: onDate,
+            forceRefresh: forceRefresh,
+          );
+          if (ok) {
+            updatedCount++;
+            onResortUpdated?.call();
+          }
+        } catch (_) {}
+      }),
+    );
+    return updatedCount;
   }
 
   Future<Map<String, dynamic>?> fetchRemoteDailyForfaits({

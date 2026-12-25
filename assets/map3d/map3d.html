@@ -101,6 +101,97 @@
       }
     }
 
+    .friend-marker {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      cursor: pointer;
+      user-select: none;
+      z-index: 15;
+    }
+
+    .friend-marker.selected {
+      z-index: 28;
+    }
+
+    .friend-avatar-wrap {
+      position: relative;
+      width: 30px;
+      height: 30px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .friend-pulse {
+      position: absolute;
+      inset: -4px;
+      border-radius: 50%;
+      opacity: 0.35;
+      animation: gpsPulse 2.2s ease-out infinite;
+    }
+
+    .friend-avatar {
+      position: relative;
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      font-weight: 800;
+      color: #ffffff;
+      border: 2.2px solid #ffffff;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.58);
+      transition: transform 0.14s ease;
+    }
+
+    .friend-marker.stale .friend-avatar {
+      opacity: 0.84;
+      border-style: dashed;
+    }
+
+    .friend-marker.selected .friend-avatar {
+      transform: scale(1.22);
+      box-shadow: 0 0 0 2.5px #09090b, 0 4px 12px rgba(0, 0, 0, 0.7);
+    }
+
+    .friend-label {
+      margin-top: 2px;
+      padding: 1.5px 6px;
+      border-radius: 999px;
+      background: rgba(9, 9, 11, 0.88);
+      color: #fafafa;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      font-size: 9.5px;
+      font-weight: 700;
+      line-height: 1.25;
+      white-space: nowrap;
+      max-width: 96px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+    }
+
+    .friend-dot {
+      width: 5.5px;
+      height: 5.5px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .friend-dot.live {
+      background: #22c55e;
+    }
+
+    .friend-dot.stale {
+      background: #f59e0b;
+    }
+
     #loading {
       position: absolute;
       inset: 0;
@@ -165,6 +256,9 @@
       let tileProxyBase = null;
       let userMarker = null;
       let lastUserGps = null;
+      let friendMarkers = [];
+      let lastFriendsList = [];
+      let selectedFriendId = null;
       let activeGpsKind = null; // 'piste' | 'lift' | null
       let activeGpsId = null;
       let isReloadingStyle = false;
@@ -826,6 +920,70 @@
         }
       }
 
+      function renderFriendMarkers() {
+        for (const mk of friendMarkers) mk.remove();
+        friendMarkers = [];
+        if (!map || !Array.isArray(lastFriendsList) || !lastFriendsList.length) return;
+
+        for (const f of lastFriendsList) {
+          if (!isFinite(f.lat) || !isFinite(f.lon)) continue;
+          const isLive = f.live === true;
+          const color = f.color || '#06B6D4';
+          const root = document.createElement('div');
+          root.className = 'friend-marker' +
+            (isLive ? '' : ' stale') +
+            (selectedFriendId === f.id ? ' selected' : '');
+
+          const avWrap = document.createElement('div');
+          avWrap.className = 'friend-avatar-wrap';
+          if (isLive) {
+            const pulse = document.createElement('div');
+            pulse.className = 'friend-pulse';
+            pulse.style.background = color;
+            avWrap.appendChild(pulse);
+          }
+          const av = document.createElement('div');
+          av.className = 'friend-avatar';
+          av.style.background = color;
+          av.textContent = (f.initials || '?').slice(0, 2);
+          avWrap.appendChild(av);
+
+          const lbl = document.createElement('div');
+          lbl.className = 'friend-label';
+          const dot = document.createElement('span');
+          dot.className = 'friend-dot ' + (isLive ? 'live' : 'stale');
+          const txt = document.createElement('span');
+          txt.textContent = f.name || 'Amigo';
+          lbl.appendChild(dot);
+          lbl.appendChild(txt);
+
+          root.appendChild(avWrap);
+          root.appendChild(lbl);
+
+          root.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            selectedFriendId = f.id;
+            selectedPisteId = null;
+            selectedLiftId = null;
+            selectedPoiId = null;
+            if (map.getLayer('pistes-selected')) {
+              map.setFilter('pistes-selected', ['==', ['get', 'id'], '__none__']);
+            }
+            if (map.getLayer('lifts-selected')) {
+              map.setFilter('lifts-selected', ['==', ['get', 'id'], '__none__']);
+            }
+            rebuildPoiMarkers();
+            renderFriendMarkers();
+            notifyFlutter({ type: 'friend', memberId: f.id });
+          });
+
+          const mk = new maplibregl.Marker({ element: root, anchor: 'bottom' })
+            .setLngLat([f.lon, f.lat])
+            .addTo(map);
+          friendMarkers.push(mk);
+        }
+      }
+
       function wireInteractions() {
         map.on('click', (e) => {
           const layersToQuery = [];
@@ -892,6 +1050,7 @@
           selectedPisteId = null;
           selectedLiftId = null;
           selectedPoiId = null;
+          selectedFriendId = null;
           if (map.getLayer('pistes-selected')) {
             map.setFilter('pistes-selected', ['==', ['get', 'id'], '__none__']);
           }
@@ -899,6 +1058,7 @@
             map.setFilter('lifts-selected', ['==', ['get', 'id'], '__none__']);
           }
           rebuildPoiMarkers();
+          renderFriendMarkers();
           notifyFlutter({ type: 'clear' });
         });
 
@@ -971,6 +1131,7 @@
             applyResortConstraints(true, false);
             applyGeoJsonData();
             renderUserMarker();
+            renderFriendMarkers();
             wireInteractions();
             finishInitialLoad();
             notifyFlutter({ type: 'ready' });
@@ -982,6 +1143,7 @@
           applyResortConstraints(!sameResort, !sameResort);
           applyGeoJsonData();
           renderUserMarker();
+          renderFriendMarkers();
         }
       };
 
@@ -995,6 +1157,10 @@
         if (cfg.selectedPisteId !== undefined) selectedPisteId = cfg.selectedPisteId;
         if (cfg.selectedLiftId !== undefined) selectedLiftId = cfg.selectedLiftId;
         if (cfg.selectedPoiId !== undefined) selectedPoiId = cfg.selectedPoiId;
+        if (cfg.selectedFriendId !== undefined) {
+          selectedFriendId = cfg.selectedFriendId;
+          renderFriendMarkers();
+        }
         applyGeoJsonData();
       };
 
@@ -1092,6 +1258,40 @@
         }
       };
 
+      window.setFriendsLocations = function (jsonStr) {
+        try {
+          const parsed = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr;
+          lastFriendsList = Array.isArray(parsed) ? parsed : [];
+        } catch (_) {
+          lastFriendsList = [];
+        }
+        renderFriendMarkers();
+      };
+
+      window.focusFriend = function (memberId) {
+        if (!map || !Array.isArray(lastFriendsList)) return;
+        const f = lastFriendsList.find(x => x.id === memberId);
+        if (!f || !isFinite(f.lat) || !isFinite(f.lon)) return;
+        selectedFriendId = memberId;
+        selectedPisteId = null;
+        selectedLiftId = null;
+        selectedPoiId = null;
+        if (map.getLayer('pistes-selected')) {
+          map.setFilter('pistes-selected', ['==', ['get', 'id'], '__none__']);
+        }
+        if (map.getLayer('lifts-selected')) {
+          map.setFilter('lifts-selected', ['==', ['get', 'id'], '__none__']);
+        }
+        rebuildPoiMarkers();
+        renderFriendMarkers();
+        map.easeTo({
+          center: [f.lon, f.lat],
+          zoom: Math.max(map.getZoom(), Math.max(computedFitZoom + 1.0, 14.8)),
+          pitch: is3DMode ? 56 : 0,
+          duration: 500
+        });
+      };
+
       window.clearUserLocation = function () {
         const prevKind = activeGpsKind;
         lastUserGps = null;
@@ -1133,6 +1333,7 @@
           map.jumpTo({ center, zoom, pitch, bearing });
           applyGeoJsonData();
           renderUserMarker();
+          renderFriendMarkers();
           requestAnimationFrame(() => {
             if (!map) return;
             try {
