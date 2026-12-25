@@ -198,7 +198,7 @@ class ForfaitService {
     mergedTiers.addAll(live.tiers);
 
     final merged = <String, dynamic>{
-      if (existing != null) ...existing,
+      ...?existing,
       'mode': 'live_official',
       'seasonMode': isHighSeasonDate(targetDate) ? 'high' : 'low',
       'source': live.source,
