@@ -303,7 +303,7 @@ class _FriendGroupsScreenState extends State<FriendGroupsScreen> {
             borderRadius: BorderRadius.circular(20),
             side: BorderSide(color: p.borderStrong),
           ),
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(18, 20, 18, 16),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -473,7 +473,7 @@ class _FriendGroupsScreenState extends State<FriendGroupsScreen> {
 
   Widget _colorPickerRow(String selectedHex, ValueChanged<String> onSelect) {
     return Wrap(
-      spacing: 10,
+      spacing: 8,
       runSpacing: 8,
       children: FriendGroupService.paletteHex.map((hex) {
         final selected = selectedHex.toUpperCase() == hex.toUpperCase();

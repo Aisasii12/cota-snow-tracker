@@ -347,8 +347,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildActiveGroupQuickMapCard(BuildContext context, AppController c) {
-    final p = context.cota;
+  Widget _buildActiveGroupQuickMapFab(BuildContext context, AppController c) {
     final fg = c.friendGroupService;
     final group = fg.activeGroup!;
     final targetResort = fg.preferredQuickMapResort(c.resorts, c.favorites);
@@ -357,113 +356,24 @@ class _HomeScreenState extends State<HomeScreen> {
         ? fg.membersForResort(targetResort, includeSelf: false)
         : const <FriendMemberLocation>[];
 
-    final statusDot = fg.isOfflineFallback
-        ? const Color(0xFFF59E0B)
-        : (inResort ? const Color(0xFF22C55E) : p.accent);
-
-    final String resortHint;
+    final String subtitle;
     if (inResort && fg.currentResortName != null) {
-      resortHint = '${fg.currentResortName} · Estás aquí';
+      subtitle = 'EN PISTAS · ${fg.currentResortName}';
     } else if (fg.nearestResortName != null && fg.nearestResortDistKm != null) {
-      resortHint = '${fg.nearestResortName} · a ${fg.nearestResortDistKm!.round()} km';
+      subtitle = '${fg.nearestResortName} · ${fg.nearestResortDistKm!.round()} km';
     } else if (targetResort != null) {
-      resortHint = targetResort.name;
+      subtitle = targetResort.name;
     } else {
-      resortHint = 'Estación más cercana';
+      subtitle = group.name;
     }
 
-    final statusText = fg.isOfflineFallback
-        ? 'Sin conexión · Últimas ubicaciones'
-        : (friendsInTarget.isNotEmpty
-            ? '${friendsInTarget.length} amigo${friendsInTarget.length == 1 ? '' : 's'} en ${targetResort!.name}'
-            : '${group.members.length} en el grupo · Código ${group.code}');
-
-    return Container(
-      padding: const EdgeInsets.fromLTRB(13, 11, 13, 11),
-      margin: const EdgeInsets.only(bottom: 12),
-      decoration: BoxDecoration(
-        color: p.surface,
-        borderRadius: BorderRadius.circular(15),
-        border: Border.all(color: p.borderStrong),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(color: statusDot, shape: BoxShape.circle),
-              ),
-              const SizedBox(width: 7),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      group.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: p.textPrimary,
-                      ),
-                    ),
-                    Text(
-                      statusText,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: monoStyle(context, size: 10, color: p.textSecondary),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: p.textPrimary,
-                  side: BorderSide(color: p.borderStrong),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
-                ),
-                onPressed: _openFriendsGroups,
-                child: const Text('Grupo', style: TextStyle(fontSize: 11.5)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 9),
-          SizedBox(
-            width: double.infinity,
-            height: 40,
-            child: ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: p.accent,
-                foregroundColor: p.accentInk,
-                elevation: 0,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
-              ),
-              onPressed: _openingQuickGroupMap ? null : _openQuickGroup3DMap,
-              icon: _openingQuickGroupMap
-                  ? SizedBox(
-                      width: 15,
-                      height: 15,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: p.accentInk),
-                    )
-                  : const Icon(Icons.terrain_rounded, size: 17),
-              label: Text(
-                _openingQuickGroupMap ? 'Localizando estación…' : 'Mapa 3D · $resortHint',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-              ),
-            ),
-          ),
-        ],
-      ),
+    return _GroupMapFab(
+      inResort: inResort,
+      isLoading: _openingQuickGroupMap,
+      isOffline: fg.isOfflineFallback,
+      friendsHereCount: friendsInTarget.length,
+      subtitle: subtitle,
+      onTap: _openQuickGroup3DMap,
     );
   }
 
@@ -660,7 +570,12 @@ class _HomeScreenState extends State<HomeScreen> {
                 backgroundColor: p.surface,
                 onRefresh: () => c.syncNow(),
                 child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                  padding: EdgeInsets.fromLTRB(
+                    16,
+                    8,
+                    16,
+                    c.friendGroupService.activeGroup != null ? 92 : 24,
+                  ),
                   children: [
                     if (c.updateResult?.status == UpdateStatus.updateAvailable &&
                         c.updateResult?.release != null &&
@@ -964,8 +879,6 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                   ],
-                    if (c.friendGroupService.activeGroup != null)
-                      _buildActiveGroupQuickMapCard(context, c),
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.baseline,
                       textBaseline: TextBaseline.alphabetic,
@@ -1147,6 +1060,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
             ],
           ),
+          floatingActionButton: c.friendGroupService.activeGroup != null
+              ? _buildActiveGroupQuickMapFab(context, c)
+              : null,
+          floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
           bottomNavigationBar: Container(
             decoration: BoxDecoration(
               color: p.bg,
@@ -1472,6 +1389,198 @@ class _HomeScreenState extends State<HomeScreen> {
                 style: TextStyle(fontSize: 12, color: p.textSecondary),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _GroupMapFab extends StatefulWidget {
+  final bool inResort;
+  final bool isLoading;
+  final bool isOffline;
+  final int friendsHereCount;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  const _GroupMapFab({
+    required this.inResort,
+    required this.isLoading,
+    required this.isOffline,
+    required this.friendsHereCount,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  @override
+  State<_GroupMapFab> createState() => _GroupMapFabState();
+}
+
+class _GroupMapFabState extends State<_GroupMapFab> with SingleTickerProviderStateMixin {
+  late final AnimationController _pulseCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulseCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1500),
+    );
+    if (widget.inResort) {
+      _pulseCtrl.repeat(reverse: true);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _GroupMapFab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.inResort && !_pulseCtrl.isAnimating) {
+      _pulseCtrl.repeat(reverse: true);
+    } else if (!widget.inResort && _pulseCtrl.isAnimating) {
+      _pulseCtrl.stop();
+      _pulseCtrl.value = 0.0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulseCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.cota;
+    const liveGreen = Color(0xFF16A34A);
+    const liveGlow = Color(0xFF22C55E);
+    final bg = widget.inResort ? liveGreen : p.accent;
+    final fg = widget.inResort ? Colors.white : p.accentInk;
+
+    return AnimatedBuilder(
+      animation: _pulseCtrl,
+      builder: (context, child) {
+        final t = widget.inResort ? _pulseCtrl.value : 0.0;
+        return Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            boxShadow: [
+              if (widget.inResort)
+                BoxShadow(
+                  color: liveGlow.withValues(alpha: 0.28 + 0.34 * t),
+                  blurRadius: 12 + 12 * t,
+                  spreadRadius: 1 + 3.5 * t,
+                )
+              else
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: p.isDark ? 0.45 : 0.22),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
+                ),
+            ],
+          ),
+          child: child,
+        );
+      },
+      child: Material(
+        color: bg,
+        borderRadius: BorderRadius.circular(999),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(999),
+          onTap: widget.isLoading ? null : widget.onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 235),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(13, 9, 15, 9),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (widget.isLoading)
+                    SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: fg),
+                    )
+                  else
+                    Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Icon(Icons.terrain_rounded, size: 20, color: fg),
+                        Positioned(
+                          right: -3,
+                          top: -3,
+                          child: Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: widget.isOffline
+                                  ? const Color(0xFFF59E0B)
+                                  : (widget.inResort ? const Color(0xFFBBF7D0) : liveGlow),
+                              shape: BoxShape.circle,
+                              border: Border.all(color: bg, width: 1.4),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'Mapa 3D',
+                              maxLines: 1,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w800,
+                                color: fg,
+                                height: 1.1,
+                              ),
+                            ),
+                            if (widget.friendsHereCount > 0) ...[
+                              const SizedBox(width: 5),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                decoration: BoxDecoration(
+                                  color: fg.withValues(alpha: 0.18),
+                                  borderRadius: BorderRadius.circular(99),
+                                ),
+                                child: Text(
+                                  '${widget.friendsHereCount}',
+                                  style: monoStyle(
+                                    context,
+                                    size: 9.5,
+                                    weight: FontWeight.w700,
+                                    color: fg,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          widget.isLoading ? 'Localizando…' : widget.subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: monoStyle(
+                            context,
+                            size: 9.5,
+                            weight: FontWeight.w600,
+                            color: fg.withValues(alpha: 0.88),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       ),

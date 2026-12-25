@@ -28,12 +28,22 @@ class FriendGroupActionResult {
 /// únicamente cuando el usuario se encuentra dentro de una estación de esquí.
 class FriendGroupService extends ChangeNotifier {
   static const List<String> paletteHex = [
-    '#06B6D4', // Cyan
-    '#F59E0B', // Amber
-    '#EC4899', // Pink
-    '#8B5CF6', // Violet
-    '#10B981', // Emerald
-    '#F97316', // Orange
+    '#06B6D4', // Cian
+    '#0284C7', // Azul glaciar
+    '#2563EB', // Azul cobalto
+    '#4F46E5', // Índigo
+    '#8B5CF6', // Violeta
+    '#A855F7', // Púrpura
+    '#D946EF', // Fucsia
+    '#EC4899', // Rosa
+    '#F43F5E', // Frambuesa
+    '#EF4444', // Rojo
+    '#F97316', // Naranja
+    '#D97706', // Ámbar
+    '#65A30D', // Lima
+    '#16A34A', // Verde
+    '#10B981', // Esmeralda
+    '#475569', // Pizarra
   ];
 
   static const String _codeAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';

@@ -760,7 +760,9 @@ void main() {
   });
 
   test('FriendGroupService supports multi-group RTDB sync, creator delete, offline fallback, SSE, and resort-only battery guard', () async {
-    // 1. Código de 6 caracteres y detección de estación para ahorrar batería
+    // 1. Código de 6 caracteres, paleta ampliada de colores y detección de estación para ahorrar batería
+    expect(FriendGroupService.paletteHex.length, greaterThanOrEqualTo(16));
+    expect(FriendGroupService.paletteHex.toSet().length, FriendGroupService.paletteHex.length);
     final code = FriendGroupService.generateGroupCode();
     expect(code.length, 6);
     expect(FriendGroupService.normalizeGroupCode(' k7m-4p9 '), 'K7M4P9');
@@ -1230,7 +1232,7 @@ void main() {
     expect(find.text('Unirse con código'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    // HomeScreen con grupo activo muestra acceso rápido directo al mapa 3D sin desbordes
+    // HomeScreen con grupo activo muestra FAB flotante abajo a la derecha (normal y en pistas animado)
     controller.friendGroupService.groups = [
       FriendGroup(
         code: 'PA1234',
@@ -1261,8 +1263,26 @@ void main() {
       ),
     );
     await tester.pump(const Duration(milliseconds: 250));
-    expect(find.text('Equipo Port Ainé'), findsOneWidget);
-    expect(find.textContaining('Mapa 3D · Port Ainé'), findsOneWidget);
+    expect(find.text('Mapa 3D'), findsOneWidget);
+    expect(find.text('Port Ainé · 24 km'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // Al estar dentro de una estación, cambia al modo verde animado EN PISTAS
+    controller.friendGroupService.trackingMode = FriendTrackingMode.activeInResort;
+    controller.friendGroupService.currentResortId = 'port-aine';
+    controller.friendGroupService.currentResortName = 'Port Ainé';
+    await tester.pumpWidget(
+      MediaQuery(
+        key: const ValueKey('home-in-resort'),
+        data: const MediaQueryData(
+          size: Size(360, 740),
+          textScaler: TextScaler.linear(1.2),
+        ),
+        child: CotaSnowApp(controller: controller),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('EN PISTAS · Port Ainé'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }
