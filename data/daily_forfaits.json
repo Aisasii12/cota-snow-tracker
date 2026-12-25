@@ -1,8 +1,8 @@
 {
   "date": "2026-12-25",
-  "targetDate": "2026-12-25",
-  "targetDay": "today",
-  "updatedAtUtc": "2026-12-25T14:16:24Z",
+  "targetDate": "2026-12-26",
+  "targetDay": "tomorrow",
+  "updatedAtUtc": "2026-12-25T16:46:15Z",
   "season": "2026-2027",
   "seasonMode": "high",
   "resorts": {
@@ -23,7 +23,7 @@
         "menor": 5.0,
         "mayor +70": 5.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
       "consecutiveMisses": 0
     },
@@ -42,7 +42,7 @@
         "infantil": 9.0,
         "veterano": 9.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
       "consecutiveMisses": 0
     },
@@ -61,7 +61,7 @@
         "infantil": 46.5,
         "sénior": 46.5
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
       "consecutiveMisses": 0
     },
@@ -78,7 +78,7 @@
         "adulto": 9.0,
         "infantil": 6.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
       "consecutiveMisses": 0
     },
@@ -95,7 +95,7 @@
         "adulto": 74.0,
         "infantil": 49.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
       "consecutiveMisses": 0
     },
@@ -120,7 +120,7 @@
         "menor": 7.0,
         "veterano ii": 7.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
       "consecutiveMisses": 0
     },
@@ -139,7 +139,7 @@
         "infantil": 46.5,
         "sénior": 46.5
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
       "consecutiveMisses": 0
     },
@@ -147,23 +147,22 @@
       "mode": "live_official",
       "season": "2026-2027",
       "seasonMode": "high",
-      "source": "aramon.com (hoy)",
+      "source": "aramon.com (mañana)",
       "tiers": {
-        "adulto": 59.0,
-        "infantil": 47.0,
+        "adulto": 62.0,
+        "infantil": 49.5,
         "chiquitín": 10.0,
-        "veterano": 47.0
+        "veterano": 49.5
       },
       "lastSeasonStandard": {
-        "adulto": 59.0,
-        "infantil": 47.0,
+        "adulto": 62.0,
+        "infantil": 49.5,
         "chiquitín": 10.0,
-        "veterano": 47.0
+        "veterano": 49.5
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
-      "consecutiveMisses": 1,
-      "stale": true
+      "consecutiveMisses": 0
     },
     "espot-esqui": {
       "mode": "live_official",
@@ -184,7 +183,7 @@
         "veterano i": 28.5,
         "menor": 7.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
       "consecutiveMisses": 0
     },
@@ -192,23 +191,22 @@
       "mode": "live_official",
       "season": "2026-2027",
       "seasonMode": "high",
-      "source": "aramon.com (hoy)",
+      "source": "aramon.com (mañana)",
       "tiers": {
-        "adulto": 63.0,
-        "infantil": 50.5,
+        "adulto": 67.0,
+        "infantil": 53.5,
         "chiquitín": 10.0,
-        "veterano": 50.5
+        "veterano": 53.5
       },
       "lastSeasonStandard": {
-        "adulto": 63.0,
-        "infantil": 50.5,
+        "adulto": 67.0,
+        "infantil": 53.5,
         "chiquitín": 10.0,
-        "veterano": 50.5
+        "veterano": 53.5
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
-      "consecutiveMisses": 1,
-      "stale": true
+      "consecutiveMisses": 0
     },
     "fuentes-de-invierno": {
       "mode": "live_official",
@@ -225,7 +223,7 @@
         "infantil": 22.0,
         "veterano": 22.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
       "consecutiveMisses": 0
     },
@@ -233,7 +231,7 @@
       "mode": "live_official",
       "season": "2026-2027",
       "seasonMode": "high",
-      "source": "grandvalira.com (hoy)",
+      "source": "grandvalira.com (mañana)",
       "tiers": {
         "adulto": 73.96,
         "júnior": 63.06,
@@ -244,10 +242,9 @@
         "júnior": 63.06,
         "infantil": 48.27
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
-      "consecutiveMisses": 1,
-      "stale": true
+      "consecutiveMisses": 0
     },
     "guils-fontanera": {
       "mode": "live_official",
@@ -264,7 +261,28 @@
         "infantil": 9.0,
         "veterano": 9.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
+      "updatedDate": "2026-12-25",
+      "consecutiveMisses": 0
+    },
+    "javalambre": {
+      "mode": "live_official",
+      "season": "2026-2027",
+      "seasonMode": "high",
+      "source": "aramon.com (mañana)",
+      "tiers": {
+        "adulto": 46.5,
+        "infantil": 37.0,
+        "chiquitín": 10.0,
+        "veterano": 37.0
+      },
+      "lastSeasonStandard": {
+        "adulto": 46.5,
+        "infantil": 37.0,
+        "chiquitín": 10.0,
+        "veterano": 37.0
+      },
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
       "consecutiveMisses": 0
     },
@@ -283,7 +301,7 @@
         "menor": 12.0,
         "veterano ii": 12.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
       "consecutiveMisses": 0
     },
@@ -300,7 +318,7 @@
         "adulto": 39.0,
         "infantil": 29.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
       "consecutiveMisses": 0
     },
@@ -317,7 +335,7 @@
         "adulto": 9.5,
         "infantil": 6.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
       "consecutiveMisses": 0
     },
@@ -336,7 +354,7 @@
         "infantil": 9.0,
         "veterano": 9.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
       "consecutiveMisses": 0
     },
@@ -353,10 +371,9 @@
         "adulto": 28.0,
         "infantil": 23.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
-      "consecutiveMisses": 1,
-      "stale": true
+      "consecutiveMisses": 0
     },
     "masella": {
       "mode": "live_official",
@@ -379,7 +396,7 @@
         "veterano i": 46.0,
         "veterano ii": 10.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
       "consecutiveMisses": 0
     },
@@ -396,16 +413,15 @@
         "adulto": 14.0,
         "infantil": 12.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
-      "consecutiveMisses": 1,
-      "stale": true
+      "consecutiveMisses": 0
     },
     "ordino-arcalis": {
       "mode": "live_official",
       "season": "2026-2027",
       "seasonMode": "high",
-      "source": "ordinoarcalis.com (hoy)",
+      "source": "ordinoarcalis.com (mañana)",
       "tiers": {
         "adulto": 50.0,
         "júnior": 44.0,
@@ -416,16 +432,15 @@
         "júnior": 44.0,
         "infantil": 41.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
-      "consecutiveMisses": 1,
-      "stale": true
+      "consecutiveMisses": 0
     },
     "pal-arinsal": {
       "mode": "live_official",
       "season": "2026-2027",
       "seasonMode": "high",
-      "source": "palarinsal.com (hoy)",
+      "source": "palarinsal.com (mañana)",
       "tiers": {
         "adulto": 54.0,
         "júnior": 47.5,
@@ -436,10 +451,9 @@
         "júnior": 47.5,
         "infantil": 42.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
-      "consecutiveMisses": 1,
-      "stale": true
+      "consecutiveMisses": 0
     },
     "port-aine": {
       "mode": "live_official",
@@ -462,7 +476,7 @@
         "menor": 7.0,
         "veterano ii": 7.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
       "consecutiveMisses": 0
     },
@@ -481,7 +495,7 @@
         "infantil": 38.5,
         "veterano": 38.5
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
       "consecutiveMisses": 0
     },
@@ -500,7 +514,7 @@
         "infantil": 22.0,
         "veterano": 22.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
       "consecutiveMisses": 0
     },
@@ -519,7 +533,7 @@
         "infantil": 26.0,
         "veterano": 26.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
       "consecutiveMisses": 0
     },
@@ -538,7 +552,7 @@
         "infantil": 20.0,
         "veterano": 20.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
       "consecutiveMisses": 0
     },
@@ -546,14 +560,14 @@
       "mode": "live_official",
       "season": "2026-2027",
       "seasonMode": "high",
-      "source": "sierranevada.es (hoy)",
+      "source": "sierranevada.es (mañana)",
       "tiers": {
         "adulto": 64.68
       },
       "lastSeasonStandard": {
         "adulto": 64.68
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
       "consecutiveMisses": 0
     },
@@ -568,7 +582,7 @@
       "lastSeasonStandard": {
         "adulto": 12.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
       "consecutiveMisses": 0
     },
@@ -585,7 +599,7 @@
         "adulto": 25.0,
         "infantil": 18.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
       "consecutiveMisses": 0
     },
@@ -604,7 +618,7 @@
         "infantil": 9.0,
         "veterano": 9.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
       "consecutiveMisses": 0
     },
@@ -612,23 +626,22 @@
       "mode": "live_official",
       "season": "2026-2027",
       "seasonMode": "high",
-      "source": "aramon.com (hoy)",
+      "source": "aramon.com (mañana)",
       "tiers": {
-        "adulto": 42.5,
-        "infantil": 34.0,
+        "adulto": 46.5,
+        "infantil": 37.0,
         "chiquitín": 10.0,
-        "veterano": 34.0
+        "veterano": 37.0
       },
       "lastSeasonStandard": {
-        "adulto": 42.5,
-        "infantil": 34.0,
+        "adulto": 46.5,
+        "infantil": 37.0,
         "chiquitín": 10.0,
-        "veterano": 34.0
+        "veterano": 37.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
-      "consecutiveMisses": 1,
-      "stale": true
+      "consecutiveMisses": 0
     },
     "valdesqui": {
       "mode": "live_official",
@@ -645,7 +658,7 @@
         "infantil": 41.0,
         "veterano": 41.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
       "consecutiveMisses": 0
     },
@@ -666,7 +679,7 @@
         "veterano": 5.5,
         "menor": 4.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
       "consecutiveMisses": 0
     },
@@ -685,7 +698,7 @@
         "infantil": 25.0,
         "veterano": 25.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
       "consecutiveMisses": 0
     },
@@ -708,7 +721,7 @@
         "menor": 7.0,
         "veterano ii": 7.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
       "consecutiveMisses": 0
     },
@@ -727,7 +740,7 @@
         "infantil": 16.0,
         "veterano": 16.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
       "consecutiveMisses": 0
     },
@@ -752,7 +765,7 @@
         "menor": 7.0,
         "veterano ii": 7.0
       },
-      "targetDate": "2026-12-25",
+      "targetDate": "2026-12-26",
       "updatedDate": "2026-12-25",
       "consecutiveMisses": 0
     }
