@@ -61,6 +61,14 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     return forfaitService.buyUriForResort(resort.id, quote);
   }
 
+  Future<bool> refreshLiveResortForfait(String resortId) async {
+    final updated = await forfaitService.refreshLiveResortForfait(resortId);
+    if (updated) {
+      notifyListeners();
+    }
+    return updated;
+  }
+
   // In-app auto-updater state
   String currentVersion = AppConfig.fallbackVersion;
   String githubRepo = AppConfig.defaultGithubRepo;

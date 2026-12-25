@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../models/resort.dart';
 import '../services/app_controller.dart';
 import '../services/forfait_service.dart';
+import '../services/traffic_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/elevation_weather_card.dart';
 import '../widgets/history_chart.dart';
@@ -52,11 +53,7 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
   }
   
   Future<void> _refreshDynamicForfait() async {
-    final updated = await ForfaitService.instance
-        .refreshLiveResortForfait(widget.resortId);
-    if (updated && mounted) {
-      setState(() {});
-    }
+    await widget.controller.refreshLiveResortForfait(widget.resortId);
   }
 
   @override
@@ -96,16 +93,16 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
     final uri = widget.controller.forfaitBuyUriForResort(resort);
     if (uri == null) return;
 
-    final now = DateTime.now();
-    final todayStr =
-        '${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}/${now.year}';
+    final (targetDate, _) = ForfaitService.resolveTargetDate();
+    final dateStr =
+        '${targetDate.day.toString().padLeft(2, '0')}/${targetDate.month.toString().padLeft(2, '0')}/${targetDate.year}';
     final tierText = quote.userAge != null
         ? '${quote.tierLabel} (${quote.userAge} años)'
         : quote.tierLabel;
     final p = context.cota;
     final snackMsg = quote.isOffSeasonStandard
         ? 'Web oficial · $tierText (fuera de temporada)'
-        : 'Compra 1 día · $tierText · $todayStr';
+        : 'Compra 1 día · $tierText · $dateStr';
 
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -323,7 +320,7 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
             ? 4
             : resort.forecast.map((e) => e.tempMax).reduce(math.max);
         final weekSpan = math.max(1, weekMaxT - weekMinT);
-        final hasOfficialTraffic = resort.roads.any((r) => r.isLiveOfficial);
+        final trafficSummary = TrafficService.resortTrafficSummary(resort.roads);
 
         return Scaffold(
           appBar: AppBar(
@@ -865,9 +862,7 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                       _sectionHeader(
                         context,
                         'CARRETERAS Y ACCESOS',
-                        resort.roads.any((r) => r.isLiveOfficial)
-                            ? '${resort.roads.firstWhere((r) => r.isLiveOfficial).source.toUpperCase()} oficial'
-                            : 'Estimado meteo',
+                        trafficSummary,
                       ),
                       RoadStatusCard(
                         roads: resort.roads,
@@ -881,7 +876,9 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                         child: _sectionHeader(
                           context,
                           'MAPA 3D · PISTAS Y SERVICIOS',
-                          'Satélite · Pistas y remontes',
+                          resort.hasRealPisteLiftStatus
+                              ? 'Satélite · Estado real en directo'
+                              : 'Satélite · Pistas y remontes',
                         ),
                       ),
                       SkiMap3D(
@@ -1238,8 +1235,8 @@ class _ResortDetailScreenState extends State<ResortDetailScreen> {
                       const SizedBox(height: 10),
                       Text(
                         resort.hasLiveSnowReport
-                            ? 'Fuentes: Infonieve (${resort.reportDateLabel ?? 'hoy'}) · Colores: ${resort.hasRealBreakdown ? 'Oficial' : 'Sincronizado'} · Meteo y 30d: Open-Meteo · Tráfico: ${hasOfficialTraffic ? 'DGT/SCT oficial' : 'Estimado meteo'}'
-                            : 'Fuentes: Open-Meteo (ECMWF/ICON) · Sin parte oficial Infonieve · Tráfico: ${hasOfficialTraffic ? 'DGT/SCT oficial' : 'Estimado meteo'}',
+                            ? 'Fuentes: Infonieve (${resort.reportDateLabel ?? 'hoy'}) · Colores: ${resort.hasRealBreakdown ? 'Oficial' : 'Sincronizado'} · Meteo y 30d: Open-Meteo · Tráfico: $trafficSummary'
+                            : 'Fuentes: Open-Meteo (ECMWF/ICON) · Sin parte oficial Infonieve · Tráfico: $trafficSummary',
                         style: TextStyle(fontSize: 10.5, color: p.textMuted, height: 1.4),
                       ),
                     ],

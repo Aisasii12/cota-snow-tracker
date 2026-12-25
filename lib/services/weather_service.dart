@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:http/http.dart' as http;
 import '../models/resort.dart';
 import 'infonieve_service.dart';
+import 'live_piste_status_service.dart';
 import 'osm_map_service.dart';
 import 'traffic_service.dart';
 
@@ -27,6 +28,7 @@ typedef ElevationWeatherMap = Map<String, ElevationBandWeather>;
 class WeatherService {
   final InfonieveService infonieveService;
   final TrafficService trafficService;
+  final LivePisteStatusService livePisteStatusService;
   DateTime? _lastPast30dSyncAt;
   DateTime? _lastWeatherBatchSyncAt;
   DateTime? _openMeteoCooldownUntil;
@@ -35,8 +37,10 @@ class WeatherService {
   WeatherService({
     InfonieveService? infonieveService,
     TrafficService? trafficService,
+    LivePisteStatusService? livePisteStatusService,
   })  : infonieveService = infonieveService ?? InfonieveService(),
-        trafficService = trafficService ?? TrafficService();
+        trafficService = trafficService ?? TrafficService(),
+        livePisteStatusService = livePisteStatusService ?? LivePisteStatusService();
 
   String _wmoToCondition(int code, int snowCm) {
     if (snowCm >= 15 || code == 75 || code == 86) return 'heavy-snow';
@@ -892,7 +896,7 @@ class WeatherService {
       final resp = await http.get(
         uri,
         headers: const {
-          'User-Agent': 'COTA-Snow-App/1.4.2 (https://github.com/Aisasii12/cota-snow-tracker)',
+          'User-Agent': 'COTA-Snow-App/1.4.3 (https://github.com/Aisasii12/cota-snow-tracker)',
         },
       ).timeout(const Duration(seconds: 12));
       if (resp.statusCode != 200) return const {};
@@ -1029,6 +1033,10 @@ class WeatherService {
       resort,
       forceRefresh: forceRefresh,
     );
+    final livePisteFuture = livePisteStatusService.fetchForResort(
+      resort.id,
+      forceRefresh: forceRefresh,
+    );
 
     final latStr = resort.lat.toStringAsFixed(4);
     final lonStr = resort.lon.toStringAsFixed(4);
@@ -1038,7 +1046,7 @@ class WeatherService {
         resort.elevationWeatherFetchedAt == null ||
         DateTime.now().difference(resort.elevationWeatherFetchedAt!) >= const Duration(minutes: 10);
 
-    if (forceRefresh || !resort.roads.any((r) => r.isLiveOfficial)) {
+    if (forceRefresh || resort.roads.any((r) => !r.isLiveOfficial)) {
       final snap = await trafficService.fetchSnapshot(forceRefresh: forceRefresh);
       if (snap.anyLoaded) {
         _updateDynamicRoads(resort);
@@ -1123,6 +1131,16 @@ class WeatherService {
         resort.kmOpenAvailable = true;
         resort.kmOpenEstimated = false;
       } else if (detail.kmOpenMissing) {
+        await _resolveMissingKmFromOsm(resort);
+      }
+      onPartialUpdate?.call();
+    }
+
+    final livePiste = await livePisteFuture;
+    if (livePiste != null) {
+      resort.livePisteStatus = livePiste;
+      resort.livePisteStatusVersion++;
+      if ((resort.kmOpenEstimated || !resort.kmOpenAvailable) && resort.pistesOpen > 0) {
         await _resolveMissingKmFromOsm(resort);
       }
       onPartialUpdate?.call();

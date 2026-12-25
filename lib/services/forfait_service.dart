@@ -50,6 +50,8 @@ class ForfaitQuote {
   final bool isDynamic;
   final bool isLiveDaily;
   final bool isHighSeason;
+  final bool isForTomorrow;
+  final String? targetDateIso;
   final String? updatedDateIso;
   final bool isOffSeasonStandard;
 
@@ -65,6 +67,8 @@ class ForfaitQuote {
     required this.isDynamic,
     required this.isLiveDaily,
     required this.isHighSeason,
+    this.isForTomorrow = false,
+    this.targetDateIso,
     this.updatedDateIso,
     this.isOffSeasonStandard = false,
   });
@@ -81,9 +85,26 @@ class ForfaitQuote {
 }
 
 class ForfaitService {
+  /// A partir de las 17:00 (fin de la jornada de esquí), las tarifas pasan al día siguiente.
+  static const int skiDayCutoffHour = 17;
+
   Map<String, Map<String, dynamic>> _remoteResorts = {};
   String? _remoteDateIso;
+  String? _remoteTargetDateIso;
   String? _remoteSeasonMode;
+
+  static String _formatIso(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  /// Resuelve la fecha objetivo del forfait (hoy antes de las 17:00, mañana desde las 17:00).
+  static (DateTime targetDate, bool isForTomorrow) resolveTargetDate([DateTime? onDate]) {
+    final now = onDate ?? DateTime.now();
+    final isTomorrow = now.hour >= skiDayCutoffHour;
+    final target = isTomorrow
+        ? DateTime(now.year, now.month, now.day + 1)
+        : DateTime(now.year, now.month, now.day);
+    return (target, isTomorrow);
+  }
 
   static String formatEuro(double v) {
     final rounded = (v * 100).round() / 100.0;
@@ -128,10 +149,14 @@ class ForfaitService {
   void loadRemoteData(Map<String, dynamic>? payload) {
     if (payload == null) return;
     final dateStr = payload['date']?.toString();
+    final targetDateStr = payload['targetDate']?.toString();
     final seasonMode = payload['seasonMode']?.toString();
     final rawResorts = payload['resorts'];
     if (dateStr != null && dateStr.isNotEmpty) {
       _remoteDateIso = dateStr;
+    }
+    if (targetDateStr != null && targetDateStr.isNotEmpty) {
+      _remoteTargetDateIso = targetDateStr;
     }
     if (seasonMode == 'high' || seasonMode == 'low') {
       _remoteSeasonMode = seasonMode;
@@ -147,14 +172,11 @@ class ForfaitService {
     }
   }
 
-  Future<bool> refreshLiveResortForfait(String resortId) async {
+  Future<bool> refreshLiveResortForfait(String resortId, {DateTime? onDate}) async {
     if (!FgcDynamicForfaitClient.supportsResort(resortId)) return false;
 
-    final now = DateTime.now();
-    final isForTomorrow = now.hour >= skiDayCutoffHour;
-    final targetDate = isForTomorrow
-        ? DateTime(now.year, now.month, now.day + 1)
-        : now;
+    final now = onDate ?? DateTime.now();
+    final (targetDate, _) = resolveTargetDate(now);
 
     final live = await FgcDynamicForfaitClient.fetchForResort(
       resortId: resortId,
@@ -162,14 +184,25 @@ class ForfaitService {
     );
     if (live == null || live.tiers.isEmpty) return false;
 
-    final todayIso =
-        '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final todayIso = _formatIso(now);
     final existing = _remoteResorts[resortId];
+    final mergedTiers = <String, double>{};
+    final prevTiers = existing?['tiers'];
+    if (prevTiers is Map) {
+      prevTiers.forEach((k, v) {
+        if (v is num && v >= 0) {
+          mergedTiers[k.toString()] = v.toDouble();
+        }
+      });
+    }
+    mergedTiers.addAll(live.tiers);
+
     final merged = <String, dynamic>{
-      if (existing is Map<String, dynamic>) ...existing,
+      if (existing != null) ...existing,
       'mode': 'live_official',
+      'seasonMode': isHighSeasonDate(targetDate) ? 'high' : 'low',
       'source': live.source,
-      'tiers': live.tiers,
+      'tiers': mergedTiers,
       'targetDate': live.targetDateIso,
       'updatedDate': todayIso,
       'stale': false,
@@ -220,14 +253,16 @@ class ForfaitService {
     if (profile == null) return null;
 
     final now = onDate ?? DateTime.now();
-    final todayIso =
-        '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
-    final remoteIsToday = _remoteDateIso == todayIso;
-    final highSeason = remoteIsToday && _remoteSeasonMode != null
+    final (targetDate, isForTomorrow) = resolveTargetDate(now);
+    final todayIso = _formatIso(now);
+    final targetIso = _formatIso(targetDate);
+    final remoteMatchesDate =
+        _remoteTargetDateIso == targetIso || _remoteDateIso == targetIso;
+    final highSeason = remoteMatchesDate && _remoteSeasonMode != null
         ? _remoteSeasonMode == 'high'
-        : isHighSeasonDate(now);
+        : isHighSeasonDate(targetDate);
 
-    final userAge = birthDate != null ? calculateAge(birthDate, now) : null;
+    final userAge = birthDate != null ? calculateAge(birthDate, targetDate) : null;
     final evalAge = userAge ?? 30;
 
     ForfaitAgeTier selectedTier = profile.tiers.first;
@@ -253,19 +288,26 @@ class ForfaitService {
           ? (remote['lastSeasonStandard'] ?? remote['tiers'])
           : remote['tiers'];
       final remoteUpdated = remote['updatedDate']?.toString();
+      final remoteTarget = remote['targetDate']?.toString() ?? _remoteTargetDateIso;
       final remoteSeason = remote['seasonMode']?.toString() ?? _remoteSeasonMode;
       final expectedSeason = highSeason ? 'high' : 'low';
       final seasonMatches = remoteSeason == null || remoteSeason == expectedSeason;
-      final canUseLiveTiers =
-          effectiveOffSeason || remoteUpdated == todayIso || seasonMatches;
+      final isFreshForTarget =
+          (remoteTarget != null && remoteTarget == targetIso) ||
+          (remoteTarget == null && remoteUpdated == targetIso) ||
+          (!isForTomorrow && remoteUpdated == todayIso);
+      final canUseLiveTiers = effectiveOffSeason ||
+          (remote['stale'] != true && isFreshForTarget) ||
+          seasonMatches;
+      final isLiveEligible = !effectiveOffSeason &&
+          remoteMode == 'live_official' &&
+          remote['stale'] != true &&
+          isFreshForTarget;
 
       final matched = canUseLiveTiers ? _matchTierPrice(tierMap, selectedTier.label) : null;
       if (matched != null) {
         basePrice = matched;
-        isLiveDaily = !effectiveOffSeason &&
-            remoteMode == 'live_official' &&
-            remoteUpdated == todayIso &&
-            remote['stale'] != true;
+        isLiveDaily = isLiveEligible;
       } else if (!effectiveOffSeason && canUseLiveTiers && profile.isDynamic) {
         final liveAdult = _matchTierPrice(tierMap, 'adulto') ??
             (remote['adult'] is num ? (remote['adult'] as num).toDouble() : null);
@@ -282,18 +324,16 @@ class ForfaitService {
         if (liveAdult != null && refAdultPrice > 0 && basePrice > 0) {
           final ratio = (liveAdult / refAdultPrice).clamp(0.55, 1.45);
           basePrice = ((basePrice * ratio) * 2).round() / 2.0;
-          isLiveDaily = remoteMode == 'live_official' &&
-              remoteUpdated == todayIso &&
-              remote['stale'] != true;
+          isLiveDaily = isLiveEligible;
         }
       } else if (!effectiveOffSeason && canUseLiveTiers) {
         final lbl = selectedTier.label.toLowerCase();
         if (lbl.contains('adult') && remote['adult'] is num) {
           basePrice = (remote['adult'] as num).toDouble();
-          isLiveDaily = remoteIsToday;
+          isLiveDaily = remoteMatchesDate && remote['stale'] != true;
         } else if (lbl.contains('infantil') && remote['child'] is num) {
           basePrice = (remote['child'] as num).toDouble();
-          isLiveDaily = remoteIsToday;
+          isLiveDaily = remoteMatchesDate && remote['stale'] != true;
         }
       }
     }
@@ -314,6 +354,8 @@ class ForfaitService {
       isDynamic: profile.isDynamic,
       isLiveDaily: isLiveDaily,
       isHighSeason: highSeason,
+      isForTomorrow: isForTomorrow,
+      targetDateIso: targetIso,
       isOffSeasonStandard: effectiveOffSeason,
       updatedDateIso: remote?['updatedDate']?.toString() ?? _remoteDateIso,
     );
@@ -386,11 +428,10 @@ class ForfaitService {
     ForfaitQuote quote, {
     DateTime? onDate,
   }) {
-    final now = onDate ?? DateTime.now();
-    final isoDate =
-        '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final (targetDate, _) = resolveTargetDate(onDate);
+    final isoDate = _formatIso(targetDate);
     final dmyDate =
-        '${now.day.toString().padLeft(2, '0')}-${now.month.toString().padLeft(2, '0')}-${now.year.toString().padLeft(4, '0')}';
+        '${targetDate.day.toString().padLeft(2, '0')}-${targetDate.month.toString().padLeft(2, '0')}-${targetDate.year.toString().padLeft(4, '0')}';
     final tierSlug = _normalizeTierSlug(quote.tierLabel);
     final ageStr = (quote.userAge ?? 30).toString();
 
@@ -562,9 +603,9 @@ class ForfaitService {
       isDynamic: true,
       tiers: [
         ForfaitAgeTier(label: 'Baby', minAge: 0, maxAge: 5, lowPrice: 7.0, highPrice: 7.0),
-        ForfaitAgeTier(label: 'Infantil', minAge: 6, maxAge: 11, lowPrice: 46.0, highPrice: 46.0),
-        ForfaitAgeTier(label: 'Juvenil', minAge: 12, maxAge: 17, lowPrice: 63.0, highPrice: 63.0),
-        ForfaitAgeTier(label: 'Adulto', minAge: 18, maxAge: 69, lowPrice: 69.0, highPrice: 69.0),
+        ForfaitAgeTier(label: 'Infantil', minAge: 6, maxAge: 11, lowPrice: 49.0, highPrice: 49.0),
+        ForfaitAgeTier(label: 'Juvenil', minAge: 12, maxAge: 17, lowPrice: 65.0, highPrice: 65.0),
+        ForfaitAgeTier(label: 'Adulto', minAge: 18, maxAge: 69, lowPrice: 74.0, highPrice: 74.0),
         ForfaitAgeTier(label: 'Sénior', minAge: 70, maxAge: 120, lowPrice: 7.0, highPrice: 7.0),
       ],
     ),
@@ -584,16 +625,19 @@ class ForfaitService {
       adultLow: 42.0, adultHigh: 46.0,
       youthLow: 37.5, youthHigh: 41.0,
       childLow: 33.0, childHigh: 36.0,
+      isDynamic: true,
     ),
     'espot-esqui': _fgcProfile(
       adultLow: 39.0, adultHigh: 43.0,
       youthLow: 35.0, youthHigh: 38.5,
       childLow: 31.0, childHigh: 34.0,
+      isDynamic: true,
     ),
     'vallter-2000': _fgcProfile(
       adultLow: 29.0, adultHigh: 35.0,
       youthLow: 26.0, youthHigh: 31.0,
       childLow: 23.0, childHigh: 27.5,
+      isDynamic: true,
     ),
     'vall-de-nuria': _fgcProfile(
       adultLow: 22.5, adultHigh: 26.5,

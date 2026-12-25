@@ -118,7 +118,7 @@ class FgcDynamicForfaitClient {
       for (final raw in productList) {
         if (raw is! Map) continue;
         final name = raw['Name']?.toString() ?? '';
-        final tier = _normalizeTierName(name);
+        final tier = normalizeTierName(name);
         if (tier == null) continue;
 
         final subId = _asInt(raw['SubProductIdentifier']);
@@ -313,7 +313,7 @@ class FgcDynamicForfaitClient {
     return (parsed != null && parsed > 0) ? parsed : 100.0;
   }
 
-  static String? _normalizeTierName(String rawName) {
+  static String? normalizeTierName(String rawName) {
     final s = rawName.toLowerCase();
     if (s.contains('adult')) return 'adulto';
     if (s.contains('joven') || s.contains('jove')) return 'joven';
@@ -321,8 +321,12 @@ class FgcDynamicForfaitClient {
     if (s.contains('menor')) return 'menor';
     if (s.contains('veterano ii') ||
         s.contains('veterà ii') ||
-        s.contains('70') ||
-        s.contains('75')) {
+        s.contains('+70') ||
+        s.contains('+75') ||
+        s.contains('mayores de 70') ||
+        s.contains('mayores de 75') ||
+        s.contains('més de 70') ||
+        s.contains('més de 75')) {
       return 'veterano ii';
     }
     if (s.contains('veterano') || s.contains('veterà')) return 'veterano i';

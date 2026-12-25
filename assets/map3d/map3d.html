@@ -908,9 +908,13 @@
       }
 
       window.initResort3D = function (jsonStr) {
+        const prevId = currentData ? currentData.id : null;
         currentData = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr;
-        activeGpsKind = null;
-        activeGpsId = null;
+        const sameResort = prevId !== null && prevId === currentData.id;
+        if (!sameResort) {
+          activeGpsKind = null;
+          activeGpsId = null;
+        }
         isDarkTheme = currentData.isDark !== false;
         is3DMode = currentData.is3D !== false;
         openFilter = currentData.openFilter || 'all';
@@ -975,7 +979,7 @@
           // Fallback so offline cached sessions never stay behind the loading veil
           setTimeout(finishInitialLoad, 2200);
         } else {
-          applyResortConstraints(true, true);
+          applyResortConstraints(!sameResort, !sameResort);
           applyGeoJsonData();
           renderUserMarker();
         }

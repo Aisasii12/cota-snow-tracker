@@ -49,6 +49,7 @@ jobs:
           which google-chrome || which chromium-browser || true
 
       - name: Update daily forfait prices (official websites)
+        id: update_forfaits
         run: python3 scripts/update_daily_forfaits.py --use-browser --debug
 
       - name: Commit & push updated daily data
@@ -66,18 +67,17 @@ jobs:
 
       - name: Check forfait health and notify via GitHub Issue
         if: always()
+        env:
+          FORFAIT_OUTCOME: ${{ steps.update_forfaits.outcome }}
         uses: actions/github-script@v7
         with:
           script: |
             const fs = require('fs');
             const reportPath = '/tmp/forfaits_alert.json';
-            if (!fs.existsSync(reportPath)) {
-              core.info('No alert report generated.');
-              return;
-            }
-            const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
             const title = '[COTA Bot] Alerta forfaits: posibles cambios en webs';
             const { owner, repo } = context.repo;
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const stepOutcome = process.env.FORFAIT_OUTCOME || 'unknown';
 
             const { data: openIssues } = await github.rest.issues.listForRepo({
               owner,
@@ -87,13 +87,39 @@ jobs:
             });
             const existing = openIssues.find(i => i.title === title);
 
-            if (!report.alertNeeded) {
+            let report = null;
+            if (fs.existsSync(reportPath)) {
+              report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+            }
+
+            if (stepOutcome !== 'success' && !report) {
+              const crashBody = [
+                `🚨 **El actualizador automático de forfaits ha fallado antes de terminar** (estado: \`${stepOutcome}\`).`,
+                '',
+                `- **Log completo de Actions:** ${runUrl}`,
+                '',
+                `cc @${owner}`,
+              ].join('\n');
+              if (existing) {
+                await github.rest.issues.update({ owner, repo, issue_number: existing.number, body: crashBody });
+              } else {
+                await github.rest.issues.create({ owner, repo, title, body: crashBody });
+              }
+              return;
+            }
+
+            if (!report) {
+              core.info('No alert report generated.');
+              return;
+            }
+
+            if (!report.alertNeeded && stepOutcome === 'success') {
               if (existing) {
                 await github.rest.issues.createComment({
                   owner,
                   repo,
                   issue_number: existing.number,
-                  body: `✅ Recuperado automáticamente (${report.madridTime}). Estaciones OK: **${report.liveCount}**, en miss: **${report.missedCount}**.`,
+                  body: `✅ Recuperado automáticamente (${report.madridTime}). Estaciones OK: **${report.liveCount}**, cerradas hoy: **${report.skippedClosedCount || 0}**, en miss: **${report.missedCount}**.`,
                 });
                 await github.rest.issues.update({
                   owner,
@@ -105,9 +131,8 @@ jobs:
               return;
             }
 
-            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
-            const rows = report.currentMisses.map(id => {
-              const p = report.persistentMisses.find(x => x.id === id);
+            const rows = (report.currentMisses || []).map(id => {
+              const p = (report.persistentMisses || []).find(x => x.id === id);
               const misses = p ? `${p.consecutiveMisses} seguidos` : '1-2';
               const lastOk = p ? p.lastOkDate : 'reciente';
               return `| \`${id}\` | ${misses} | ${lastOk} |`;
@@ -117,14 +142,14 @@ jobs:
               `⚠️ **Se han detectado fallos en la obtención automática de forfaits** (${report.madridTime}).`,
               '',
               `- **Fecha objetivo:** \`${report.targetDate}\``,
-              `- **Activas OK:** ${report.liveCount} · **En fallo:** ${report.missedCount}`,
+              `- **Activas OK:** ${report.liveCount} · **Cerradas hoy (sin venta):** ${report.skippedClosedCount || 0} · **En fallo:** ${report.missedCount}`,
+              ...(report.browserFailed ? ['- 🚨 **Navegador Playwright/Chrome falló al arrancar en CI.**'] : []),
               `- **Log completo de Actions:** ${runUrl}`,
               '',
-              '| Estación | Fallos | Último OK |',
-              '|---|---|---|',
-              rows,
+              ...(rows ? ['| Estación | Fallos | Último OK |', '|---|---|---|', rows, ''] : []),
+              `cc @${owner}`,
               '',
-              '_Este aviso salta solo si una estación falla 3 pasadas seguidas (~24h) o si fallan 3+ estaciones a la vez. Se cerrará automáticamente cuando vuelva a funcionar._',
+              '_Este aviso salta si Playwright falla, si una estación abierta falla 3 pasadas seguidas (~24h) o si fallan 3+ estaciones a la vez. Se cerrará automáticamente cuando vuelva a funcionar._',
             ].join('\n');
 
             if (existing) {

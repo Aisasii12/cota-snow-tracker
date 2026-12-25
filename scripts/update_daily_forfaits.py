@@ -505,19 +505,154 @@ class _BrowserSession:
 
 # ── EXTRACTORES HTML OFICIALES ───────────────────────────────────────────────
 
-def scrape_infonieve_ficha(slug: str, label: str) -> dict[str, Any] | None:
-    info_raw = fetch_html(f"https://www.infonieve.es/estacion-esqui/{slug}/ficha-tecnica/")
+def scrape_infonieve_ficha(
+    slug: str,
+    label: str,
+    section: str = "estacion-esqui",
+    min_adult: float = 6.0,
+    min_child: float = 3.0,
+) -> dict[str, Any] | None:
+    info_raw = fetch_html(f"https://www.infonieve.es/{section}/{slug}/ficha-tecnica/")
     if not info_raw:
         return None
     itxt = clean_text(info_raw)
-    adult = find_price_after(itxt, r"Adulto\s+1\s*d[íi]a\s*:", 15, 110)
-    child = find_price_after(itxt, r"Infantil\s+1\s*d[íi]a\s*:", 10, 90)
+    adult = find_price_after(itxt, r"Adulto\s+1\s*d[íi]a\s*:", min_adult, 110)
+    child = find_price_after(itxt, r"Infantil\s+1\s*d[íi]a\s*:", min_child, 90)
     tiers: dict[str, float] = {}
     if adult:
         tiers["adulto"] = adult
     if child:
         tiers["infantil"] = child
     return {"tiers": tiers, "source": f"infonieve.es ({label})"} if tiers else None
+
+
+def scrape_port_del_comte(high: bool) -> dict[str, Any] | None:
+    raw = fetch_html("https://portdelcomte.net/tarifes-generals/")
+    if raw:
+        txt = clean_text(raw)
+        season_pat = r"Temporada\s+Alta" if high else r"Temporada\s+Baixa"
+        m_a = re.search(r"adult\s+" + season_pat + r"(.*?)(?:adult|Infantil|Asseguran|$)", txt, re.I)
+        m_c = re.search(r"Infantil\s+" + season_pat + r"(.*?)(?:Infantil|Menor|Veter|Asseguran|$)", txt, re.I)
+        adult = find_price_after(m_a.group(1), r"1\s*dia", 25, 70) if m_a else None
+        child = find_price_after(m_c.group(1), r"1\s*dia", 18, 60) if m_c else None
+        tiers: dict[str, float] = {}
+        if adult:
+            tiers["adulto"] = adult
+        if child:
+            tiers["infantil"] = child
+            tiers["veterano"] = child
+        if tiers:
+            return {"tiers": tiers, "source": "portdelcomte.net"}
+    return scrape_infonieve_ficha("port-del-comte", "port-del-comte")
+
+
+def scrape_puerto_navacerrada() -> dict[str, Any] | None:
+    raw = fetch_html("https://puertonavacerrada.com/esqui/tarifas/")
+    if raw:
+        txt = clean_text(raw)
+        adult, child = find_two_prices_after(txt, r"INDIVIDUAL\s+ADULTO\s+KIDS\s+F\.F\.\s*D[íi]a", 15, 60)
+        if adult is None:
+            adult, child = find_two_prices_after(txt, r"F\.F\.\s*D[íi]a", 15, 60)
+        tiers: dict[str, float] = {}
+        if adult:
+            tiers["adulto"] = adult
+        if child:
+            tiers["infantil"] = child
+            tiers["veterano"] = child
+        if tiers:
+            return {"tiers": tiers, "source": "puertonavacerrada.com"}
+    return scrape_infonieve_ficha("puerto-de-navacerrada", "puerto-navacerrada")
+
+
+def scrape_sierra_bejar(high: bool) -> dict[str, Any] | None:
+    raw = fetch_html("http://www.sierradebejar-lacovatilla.com/tarifas-forfait/")
+    if raw:
+        txt = clean_text(raw)
+        a_hi, a_lo = find_two_prices_after(txt, r"Forfait\s+Diario", 12, 55)
+        m_inf = re.search(r"INFANTIL(.*?)(?:FAMILIA|ABONO|$)", txt, re.I)
+        c_hi, c_lo = find_two_prices_after(m_inf.group(1), r"Forfait\s+Diario", 10, 45) if m_inf else (None, None)
+        adult = a_hi if high else (a_lo or a_hi)
+        child = c_hi if high else (c_lo or c_hi)
+        tiers: dict[str, float] = {}
+        if adult:
+            tiers["adulto"] = adult
+        if child:
+            tiers["infantil"] = child
+            tiers["veterano"] = child
+        if tiers:
+            return {"tiers": tiers, "source": "sierradebejar-lacovatilla.com"}
+    return scrape_infonieve_ficha("sierra-de-bejar", "sierra-bejar")
+
+
+def scrape_larra_belagua() -> dict[str, Any] | None:
+    raw = fetch_html("https://www.esquilarrabelagua.com/entrada-de-dia/")
+    if raw:
+        txt = clean_text(raw)
+        m = re.search(r"Precios\s+d[íi]a\s+completo(.*?)(?:Precios\s+media\s+jornada|$)", txt, re.I)
+        block = m.group(1) if m else txt
+        adult = find_price_after(block, r"Adulto/a", 6, 30)
+        child = find_price_after(block, r"Infantil", 3, 25)
+        vet = find_price_after(block, r"Senior", 3, 25)
+        tiers: dict[str, float] = {}
+        if adult:
+            tiers["adulto"] = adult
+        if child:
+            tiers["infantil"] = child
+        if vet:
+            tiers["veterano"] = vet
+        if tiers:
+            return {"tiers": tiers, "source": "esquilarrabelagua.com"}
+    return scrape_infonieve_ficha("larra-belagua", "larra-belagua", section="espacio-nordico")
+
+
+def sanitize_tiers(tiers: dict[str, Any] | None) -> dict[str, float]:
+    """Limpia precios corruptos o imposibles (p. ej. joven > adulto o senior igual al adulto por fallo de clic)."""
+    if not isinstance(tiers, dict):
+        return {}
+    clean: dict[str, float] = {}
+    for k, v in tiers.items():
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0:
+            clean[str(k)] = round(float(v), 2)
+    adult = clean.get("adulto")
+    if adult and adult > 0:
+        for sub in ("joven", "júnior", "juvenil", "infantil", "veterano", "veterano i", "sénior"):
+            if sub in clean and clean[sub] > adult + 0.01:
+                del clean[sub]
+        if "sénior" in clean and abs(clean["sénior"] - adult) < 0.01:
+            del clean["sénior"]
+        ref_child = clean.get("infantil") or adult
+        if "veterano ii" in clean and clean["veterano ii"] > min(ref_child, 20.0):
+            del clean["veterano ii"]
+        if (
+            "menor" in clean
+            and "veterano ii" in clean
+            and clean["menor"] > 0
+            and clean["veterano ii"] > clean["menor"] + 4.0
+        ):
+            del clean["veterano ii"]
+    return clean
+
+
+def is_resort_temporarily_closed(
+    rid: str, today_iso: str, history_resorts: dict[str, Any]
+) -> bool:
+    """Devuelve True si el último parte diario oficial en daily_history.json marca la estación cerrada."""
+    days = history_resorts.get(rid)
+    if not isinstance(days, dict) or not days:
+        return False
+    today_entry = days.get(today_iso)
+    if isinstance(today_entry, dict):
+        return bool(today_entry.get("closed"))
+    latest_iso = max(days.keys())
+    latest = days.get(latest_iso)
+    if isinstance(latest, dict):
+        try:
+            age_days = (date.fromisoformat(today_iso) - date.fromisoformat(latest_iso)).days
+            if 0 <= age_days <= 2:
+                return bool(latest.get("closed"))
+        except ValueError:
+            pass
+    return False
 
 
 def scrape_baqueira(browser: _BrowserSession) -> dict[str, Any] | None:
@@ -1370,8 +1505,9 @@ def scrape_sierra_nevada_dynamic(
             tiers["adulto"] = adult_p
 
         for key, label_pat, min_v, max_v in [
-            ("infantil", r"Infantil", 20.0, 75.0),
-            ("sénior", r"Senior\s*\(mayor\s+de\s+65", 25.0, 85.0),
+            ("juvenil", r"Juvenil\s*\(de\s*6", 20.0, 75.0),
+            ("infantil", r"Infantil\s*\(de\s*0|Infantil", 3.0, 20.0),
+            ("sénior", r"S[ée]nior\s*\(de\s*65|Senior\s*\(mayor\s+de\s+65", 25.0, 85.0),
         ]:
             try:
                 clicked = page.evaluate(
@@ -1460,6 +1596,9 @@ def main() -> None:
     season_dates = history_data.get("seasonDates")
     if not isinstance(season_dates, dict):
         season_dates = {}
+    history_resorts = history_data.get("resorts")
+    if not isinstance(history_resorts, dict):
+        history_resorts = {}
 
     prev_payload = load_json_safe(OUT_PATH)
     prev_resorts = prev_payload.get("resorts")
@@ -1473,6 +1612,17 @@ def main() -> None:
             shared_cache[key] = fn()
         return shared_cache[key]
 
+    dynamic_browser_ids = {
+        "formigal-panticosa",
+        "cerler",
+        "javalambre",
+        "valdelinares",
+        "grandvalira",
+        "ordino-arcalis",
+        "pal-arinsal",
+        "sierra-nevada",
+    }
+
     browser = _BrowserSession(args.use_browser, debug=args.debug)
     scrapers: dict[str, Any] = {
         "baqueira-beret": lambda: scrape_baqueira(browser),
@@ -1483,6 +1633,7 @@ def main() -> None:
         "vallter-2000": lambda: scrape_fgc_pirineu365("vallter", browser, target_date, day_tag),
         "vall-de-nuria": lambda: scrape_fgc_pirineu365("valldenuria", browser, target_date, day_tag),
         "masella": lambda: scrape_masella(high),
+        "port-del-comte": lambda: scrape_port_del_comte(high),
         "astun": lambda: get_shared("astun_candanchu", scrape_astun_candanchu),
         "candanchu": lambda: get_shared("astun_candanchu", scrape_astun_candanchu),
         "alto-campoo": scrape_alto_campoo,
@@ -1502,9 +1653,23 @@ def main() -> None:
             high,
             "nieveleonleitariegos.com",
         ),
+        "manzaneda": lambda: scrape_infonieve_ficha("manzaneda", "manzaneda"),
         "valdezcaray": lambda: scrape_valdezcaray(high),
         "valdesqui": lambda: scrape_valdesqui(high),
+        "puerto-navacerrada": scrape_puerto_navacerrada,
+        "la-pinilla": lambda: scrape_infonieve_ficha("la-pinilla", "la-pinilla"),
+        "sierra-bejar": lambda: scrape_sierra_bejar(high),
         "tavascan": lambda: scrape_tavascan(high),
+        "larra-belagua": scrape_larra_belagua,
+        "llanos-del-hospital": lambda: scrape_infonieve_ficha(
+            "llanos-del-hospital", "llanos-del-hospital", section="espacio-nordico"
+        ),
+        "balneario-panticosa": lambda: scrape_infonieve_ficha(
+            "balneario-de-panticosa", "balneario-panticosa", section="espacio-nordico"
+        ),
+        "navafria": lambda: scrape_infonieve_ficha(
+            "puerto-de-navafria", "navafria", section="espacio-nordico"
+        ),
         "tuixent-la-vansa": lambda: get_shared("tot_nordic", scrape_tot_nordic),
         "aransa": lambda: get_shared("tot_nordic", scrape_tot_nordic),
         "llessui-lles": lambda: get_shared("tot_nordic", scrape_tot_nordic),
@@ -1547,15 +1712,16 @@ def main() -> None:
     resorts_out: dict[str, dict[str, Any]] = {}
     live_count = 0
     off_season_count = 0
+    skipped_closed_ids: list[str] = []
     failed_ids: list[str] = []
 
     all_ids = sorted(set(scrapers.keys()) | set(prev_resorts.keys()))
     try:
         for rid in all_ids:
             prev = prev_resorts.get(rid) if isinstance(prev_resorts.get(rid), dict) else {}
-            prev_standard = prev.get("lastSeasonStandard")
-            if not isinstance(prev_standard, dict):
-                prev_standard = prev.get("tiers") if isinstance(prev.get("tiers"), dict) else None
+            prev_standard = sanitize_tiers(prev.get("lastSeasonStandard"))
+            if not prev_standard:
+                prev_standard = sanitize_tiers(prev.get("tiers"))
 
             if is_resort_off_season(rid, target_date, season_dates):
                 off_season_count += 1
@@ -1583,27 +1749,48 @@ def main() -> None:
                         print(f"  [ERROR] {rid}: {exc}")
                     scraped = None
 
-            if scraped and isinstance(scraped.get("tiers"), dict) and scraped["tiers"]:
+            clean_tiers = sanitize_tiers(scraped.get("tiers") if isinstance(scraped, dict) else None)
+            if scraped and clean_tiers:
                 live_count += 1
-                merged_standard = dict(prev_standard) if isinstance(prev_standard, dict) else {}
+                merged_standard = dict(prev_standard)
                 if high or not merged_standard:
-                    merged_standard.update(scraped["tiers"])
+                    merged_standard.update(clean_tiers)
                 else:
-                    for k, v in scraped["tiers"].items():
+                    for k, v in clean_tiers.items():
                         merged_standard.setdefault(k, v)
+                merged_standard = sanitize_tiers(merged_standard)
                 resorts_out[rid] = {
                     "mode": "live_official",
                     "season": season_lbl,
                     "seasonMode": "high" if high else "low",
                     "source": scraped.get("source") or "official",
-                    "tiers": scraped["tiers"],
+                    "tiers": clean_tiers,
                     "lastSeasonStandard": merged_standard,
                     "targetDate": target_iso,
                     "updatedDate": today_iso,
                     "consecutiveMisses": 0,
                 }
                 if args.debug:
-                    print(f"  [OK] {rid} ({scraped.get('source')}): {scraped['tiers']}")
+                    print(f"  [OK] {rid} ({scraped.get('source')}): {clean_tiers}")
+            elif rid in dynamic_browser_ids and is_resort_temporarily_closed(
+                rid, today_iso, history_resorts
+            ):
+                # Estación cerrada temporalmente hoy (p. ej. sin nieve o viento): la tienda
+                # no vende forfait de día para una jornada cerrada -> NO es fallo del scraper.
+                skipped_closed_ids.append(rid)
+                if args.debug:
+                    print(f"  [CLOSED_TODAY] {rid} (cerrada en parte oficial) -> sin alerta de fallo")
+                if prev_standard:
+                    resorts_out[rid] = {
+                        "mode": "temporarily_closed",
+                        "season": prev.get("season") or season_lbl,
+                        "source": prev.get("source") or "official",
+                        "tiers": prev_standard,
+                        "lastSeasonStandard": prev_standard,
+                        "targetDate": prev.get("targetDate") or target_iso,
+                        "updatedDate": prev.get("updatedDate") or today_iso,
+                        "consecutiveMisses": 0,
+                    }
             else:
                 failed_ids.append(rid)
                 prev_misses = int(prev.get("consecutiveMisses") or 0)
@@ -1611,6 +1798,8 @@ def main() -> None:
                 if args.debug:
                     print(f"  [MISS] {rid} (fallos seguidos={misses_now}) -> mantiene fallback/previo")
                 kept = dict(prev) if prev else {}
+                if prev_standard:
+                    kept["lastSeasonStandard"] = prev_standard
                 kept["stale"] = True
                 kept["consecutiveMisses"] = misses_now
                 if kept:
@@ -1643,19 +1832,24 @@ def main() -> None:
                 "lastOkDate": entry.get("updatedDate") or "sin datos",
             })
 
-    alert_needed = len(persistent_misses) > 0 or len(failed_ids) >= 3
+    browser_failed = bool(args.use_browser and browser._failed)
+    alert_needed = browser_failed or len(persistent_misses) > 0 or len(failed_ids) >= 3
     alert_report = {
         "alertNeeded": alert_needed,
+        "browserFailed": browser_failed,
         "targetDate": target_iso,
         "madridTime": now_madrid.strftime("%Y-%m-%d %H:%M %Z"),
         "liveCount": live_count,
         "offSeasonCount": off_season_count,
+        "skippedClosedCount": len(skipped_closed_ids),
+        "skippedClosed": skipped_closed_ids,
         "missedCount": len(failed_ids),
         "currentMisses": failed_ids,
         "persistentMisses": persistent_misses,
     }
     try:
-        Path("/tmp/forfaits_alert.json").write_text(
+        alert_path = Path("/tmp/forfaits_alert.json") if os.name != "nt" else Path(os.environ.get("TEMP", ".")) / "forfaits_alert.json"
+        alert_path.write_text(
             json.dumps(alert_report, ensure_ascii=False, indent=2), encoding="utf-8"
         )
     except Exception:
@@ -1663,9 +1857,12 @@ def main() -> None:
 
     print(
         f"Wrote {OUT_PATH} (live_official={live_count}, off_season={off_season_count}, "
-        f"missed={len(failed_ids)}, total={len(resorts_out)}, targetDate={target_iso}, "
+        f"closed_skipped={len(skipped_closed_ids)}, missed={len(failed_ids)}, "
+        f"total={len(resorts_out)}, targetDate={target_iso}, "
         f"seasonMode={payload['seasonMode']}, alertNeeded={alert_needed})"
     )
+    if skipped_closed_ids:
+        print("Closed (skipped):", ", ".join(skipped_closed_ids))
     if failed_ids:
         print("Missed resorts:", ", ".join(failed_ids))
 

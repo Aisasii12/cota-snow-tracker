@@ -18206,8 +18206,8 @@
     ],
     "roads": [
       {
-        "code": "Acceso",
-        "name": "Carretera acceso Manzaneda (Trives)",
+        "code": "OU-0704",
+        "name": "Pobra de Trives – Estación de Manzaneda",
         "elevation": 1500,
         "status": "open",
         "dgtLevel": "verde",
@@ -26998,8 +26998,8 @@
     ],
     "roads": [
       {
-        "code": "Acceso",
-        "name": "Carretera acceso Tavascan (Pallars Sobirà)",
+        "code": "L-504",
+        "name": "Llavorsí – Tavascan – Pleta del Prat",
         "elevation": 1750,
         "status": "chains",
         "dgtLevel": "rojo",
@@ -32387,9 +32387,17 @@
     ],
     "roads": [
       {
-        "code": "Acceso",
-        "name": "Carretera acceso Valle Laciana · Leitariegos (Villablino)",
+        "code": "LE-497",
+        "name": "Caboalles de Abajo – Puerto de Leitariegos",
         "elevation": 1513,
+        "status": "open",
+        "dgtLevel": "verde",
+        "note": "Circulación normal · Calzada limpia"
+      },
+      {
+        "code": "AS-213",
+        "name": "Vertiente Asturiana – Cangas del Narcea",
+        "elevation": 1525,
         "status": "open",
         "dgtLevel": "verde",
         "note": "Circulación normal · Calzada limpia"
@@ -34592,9 +34600,17 @@
     ],
     "roads": [
       {
-        "code": "Acceso",
-        "name": "Carretera acceso Lunada (Espinosa de los Monteros)",
-        "elevation": 1280,
+        "code": "BU-572",
+        "name": "Espinosa de los Monteros – Puerto de Lunada",
+        "elevation": 1350,
+        "status": "open",
+        "dgtLevel": "verde",
+        "note": "Circulación normal · Calzada limpia"
+      },
+      {
+        "code": "CA-643",
+        "name": "San Roque de Río Miera – Puerto de Lunada",
+        "elevation": 1350,
         "status": "open",
         "dgtLevel": "verde",
         "note": "Circulación normal · Calzada limpia"
@@ -35657,8 +35673,8 @@
     ],
     "roads": [
       {
-        "code": "Acceso",
-        "name": "Carretera acceso Santa Inés (Vinuesa)",
+        "code": "SO-830",
+        "name": "Vinuesa – Puerto de Santa Inés",
         "elevation": 1753,
         "status": "open",
         "dgtLevel": "verde",
@@ -36769,8 +36785,8 @@
     ],
     "roads": [
       {
-        "code": "Acceso",
-        "name": "Carretera acceso Larra-Belagua (Valle de Roncal)",
+        "code": "NA-137",
+        "name": "Isaba – Puerto de Belagua / Piedra de San Martín",
         "elevation": 1580,
         "status": "chains",
         "dgtLevel": "rojo",
@@ -37758,8 +37774,8 @@
     ],
     "roads": [
       {
-        "code": "Acceso",
-        "name": "Carretera acceso Llanos del Hospital (Benasque)",
+        "code": "A-139",
+        "name": "Benasque – Llanos del Hospital",
         "elevation": 1750,
         "status": "caution",
         "dgtLevel": "amarillo",
@@ -38841,8 +38857,8 @@
     ],
     "roads": [
       {
-        "code": "Acceso",
-        "name": "Carretera acceso Tuixent - La Vansa (Alt Urgell)",
+        "code": "C-462",
+        "name": "Tuixent – Coll del Port / Estació",
         "elevation": 1830,
         "status": "open",
         "dgtLevel": "verde",
@@ -39924,8 +39940,8 @@
     ],
     "roads": [
       {
-        "code": "Acceso",
-        "name": "Carretera acceso Aransa (La Cerdanya)",
+        "code": "LV-4036",
+        "name": "Martinet – Arànser – Estació",
         "elevation": 1850,
         "status": "open",
         "dgtLevel": "verde",
@@ -41007,8 +41023,8 @@
     ],
     "roads": [
       {
-        "code": "Acceso",
-        "name": "Carretera acceso Lles de Cerdanya (La Cerdanya)",
+        "code": "LV-4036",
+        "name": "Martinet – Lles de Cerdanya – Cap del Rec",
         "elevation": 1950,
         "status": "caution",
         "dgtLevel": "amarillo",
@@ -42043,8 +42059,8 @@
     ],
     "roads": [
       {
-        "code": "Acceso",
-        "name": "Carretera acceso Guils Fontanera (La Cerdanya)",
+        "code": "GIV-4035",
+        "name": "Puigcerdà – Guils de Cerdanya – Fontanera",
         "elevation": 1905,
         "status": "open",
         "dgtLevel": "verde",
@@ -43079,8 +43095,8 @@
     ],
     "roads": [
       {
-        "code": "Acceso",
-        "name": "Carretera acceso Puerto de La Ragua (Sierra Nevada Oriental)",
+        "code": "A-337",
+        "name": "La Calahorra / Laroles – Puerto de La Ragua",
         "elevation": 2000,
         "status": "open",
         "dgtLevel": "verde",
@@ -44068,8 +44084,8 @@
     ],
     "roads": [
       {
-        "code": "Acceso",
-        "name": "Carretera acceso Espacio Nórdico Somport (Valle del Aragón)",
+        "code": "N-330",
+        "name": "Canfranc – Puerto de Somport / Candanchú",
         "elevation": 1600,
         "status": "chains",
         "dgtLevel": "rojo",
@@ -45104,8 +45120,8 @@
     ],
     "roads": [
       {
-        "code": "Acceso",
-        "name": "Carretera acceso Balneario de Panticosa (Valle de Tena)",
+        "code": "A-2606",
+        "name": "Panticosa – Balneario de Panticosa",
         "elevation": 1636,
         "status": "open",
         "dgtLevel": "verde",
@@ -46187,8 +46203,8 @@
     ],
     "roads": [
       {
-        "code": "Acceso",
-        "name": "Carretera acceso Valle de Pineta (Bielsa)",
+        "code": "A-2611",
+        "name": "Bielsa – Valle de Pineta",
         "elevation": 1250,
         "status": "open",
         "dgtLevel": "verde",
@@ -47270,8 +47286,16 @@
     ],
     "roads": [
       {
-        "code": "Acceso",
-        "name": "Carretera acceso Navafría (Sierra de Guadarrama)",
+        "code": "SG-612",
+        "name": "Navafría – Puerto de Navafría",
+        "elevation": 1778,
+        "status": "open",
+        "dgtLevel": "verde",
+        "note": "Circulación normal · Calzada limpia"
+      },
+      {
+        "code": "M-637",
+        "name": "Lozoya – Puerto de Navafría",
         "elevation": 1778,
         "status": "open",
         "dgtLevel": "verde",

@@ -1,3 +1,5 @@
+import '../services/live_piste_status_service.dart';
+
 class TempInfo {
   int current;
   int min;
@@ -606,6 +608,8 @@ class Resort {
   bool hasLiveWeather;
   bool hasRealBreakdown;
   bool hasRealHistory30d;
+  LivePisteLiftReport? livePisteStatus;
+  int livePisteStatusVersion;
   bool kmOpenAvailable;
   bool kmOpenEstimated;
   bool elevationWeatherLoading;
@@ -657,6 +661,8 @@ class Resort {
     this.hasLiveWeather = false,
     this.hasRealBreakdown = false,
     this.hasRealHistory30d = false,
+    this.livePisteStatus,
+    this.livePisteStatusVersion = 0,
     this.kmOpenAvailable = true,
     this.kmOpenEstimated = false,
     this.elevationWeatherLoading = false,
@@ -689,6 +695,10 @@ class Resort {
   bool get hasLiveElevationWeather =>
       elevationWeather.length == 3 &&
       elevationWeather.values.any((b) => b.isLive && b.hourly.isNotEmpty);
+
+  bool get hasRealPisteLiftStatus =>
+      livePisteStatus != null &&
+      (livePisteStatus!.hasPistes || livePisteStatus!.hasLifts);
 
 
   bool get isOpenStatus {

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import '../models/resort.dart';
+import 'live_piste_status_service.dart';
 
 class _PisteOverride {
   final String? name;
@@ -62,7 +63,7 @@ class OsmLift {
   final String type; // gondola, chair, drag, carpet
   final List<List<double>> coords;
   final double lengthKm;
-  final String closingTime;
+  String closingTime;
   bool open;
 
   OsmLift({
@@ -910,6 +911,49 @@ class OsmMapService {
       }
       return;
     }
+
+    final live = resort.livePisteStatus;
+    if (live != null && live.hasPistes) {
+      final nonConnectors = pistes.where((p) => !p.isConnector).toList();
+      final matchedValues = <OsmPiste, bool>{};
+      for (final p in nonConnectors) {
+        final st = LivePisteStatusService.matchStatus(
+          p.name,
+          live.pistes,
+          isLift: false,
+        );
+        if (st != null) {
+          matchedValues[p] = st;
+        }
+      }
+
+      if (matchedValues.isNotEmpty || live.openListOnly) {
+        final openNonConnectors = <OsmPiste>[];
+        for (final p in nonConnectors) {
+          final st = matchedValues[p];
+          p.open = st ?? false;
+          if (p.open) openNonConnectors.add(p);
+        }
+
+        // Open connectors only when adjacent to at least one genuinely open piste
+        for (final c in pistes.where((p) => p.isConnector)) {
+          if (openNonConnectors.isEmpty) {
+            c.open = false;
+            continue;
+          }
+          bool touchesOpen = false;
+          for (final op in openNonConnectors) {
+            if (_minSegmentGapM(c.coords, op.coords) <= 180.0) {
+              touchesOpen = true;
+              break;
+            }
+          }
+          c.open = touchesOpen;
+        }
+        return;
+      }
+    }
+
     _applyOpenStatusByBreakdown(pistes, resort, resort.pistesBreakdown, resort.pistesOpen);
   }
 
@@ -995,6 +1039,39 @@ class OsmMapService {
       return;
     }
     if (lifts.isEmpty) return;
+
+    final live = resort.livePisteStatus;
+    if (live != null && live.hasLifts) {
+      final matchedValues = <OsmLift, bool>{};
+      for (final l in lifts) {
+        final st = LivePisteStatusService.matchStatus(
+          l.name,
+          live.lifts,
+          isLift: true,
+        );
+        if (st != null) {
+          matchedValues[l] = st;
+        }
+        if (live.liftClosingTimes.isNotEmpty) {
+          final ck = LivePisteStatusService.matchKey(
+            l.name,
+            live.liftClosingTimes.keys,
+            isLift: true,
+          );
+          if (ck != null && live.liftClosingTimes[ck] != null) {
+            l.closingTime = live.liftClosingTimes[ck]!;
+          }
+        }
+      }
+
+      if (matchedValues.isNotEmpty || live.openListOnly) {
+        for (final l in lifts) {
+          l.open = matchedValues[l] ?? false;
+        }
+        return;
+      }
+    }
+
     final ratio = resort.liftsTotal > 0
         ? (resort.liftsOpen / resort.liftsTotal).clamp(0.0, 1.0)
         : 1.0;

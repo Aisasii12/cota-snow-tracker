@@ -33,6 +33,14 @@ class SkiMap3DState extends State<SkiMap3D> {
   OsmResortMapData? _osmData;
   String? _tileProxyBase;
 
+  // Snapshot of the last resort state applied to _osmData (Resort is mutated in-place).
+  String? _loadedResortId;
+  int _loadedPistesOpen = -1;
+  int _loadedLiftsOpen = -1;
+  String _loadedStatus = '';
+  bool _loadedHasRealBreakdown = false;
+  int _loadedLiveStatusVersion = -1;
+
   bool _is3D = true;
   bool _showPistes = true;
   String _openFilter = 'all'; // 'all' | 'open' | 'closed'
@@ -86,11 +94,13 @@ class SkiMap3DState extends State<SkiMap3D> {
   @override
   void didUpdateWidget(covariant SkiMap3D oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.resort.id != widget.resort.id ||
-        oldWidget.resort.pistesOpen != widget.resort.pistesOpen ||
-        oldWidget.resort.liftsOpen != widget.resort.liftsOpen ||
-        oldWidget.resort.status != widget.resort.status ||
-        oldWidget.resort.hasRealBreakdown != widget.resort.hasRealBreakdown) {
+    final r = widget.resort;
+    if (_loadedResortId != r.id ||
+        _loadedPistesOpen != r.pistesOpen ||
+        _loadedLiftsOpen != r.liftsOpen ||
+        _loadedStatus != r.status ||
+        _loadedHasRealBreakdown != r.hasRealBreakdown ||
+        _loadedLiveStatusVersion != r.livePisteStatusVersion) {
       _loadOsmForResort();
     }
   }
@@ -145,7 +155,15 @@ class SkiMap3DState extends State<SkiMap3D> {
   }
 
   Future<void> _loadOsmForResort() async {
-    final data = await OsmMapService.loadForResort(widget.resort);
+    final r = widget.resort;
+    _loadedResortId = r.id;
+    _loadedPistesOpen = r.pistesOpen;
+    _loadedLiftsOpen = r.liftsOpen;
+    _loadedStatus = r.status;
+    _loadedHasRealBreakdown = r.hasRealBreakdown;
+    _loadedLiveStatusVersion = r.livePisteStatusVersion;
+
+    final data = await OsmMapService.loadForResort(r);
     final plan = OfflineMapCacheService.planTilesForResort(widget.resort, data);
     final info = await OfflineMapCacheService.instance.getCacheInfo(widget.resort.id);
     if (!mounted) return;

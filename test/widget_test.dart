@@ -8,11 +8,14 @@ import 'package:cota_snow/models/resort.dart';
 import 'package:cota_snow/screens/resort_detail_screen.dart';
 import 'package:cota_snow/screens/settings_screen.dart';
 import 'package:cota_snow/services/app_controller.dart';
+import 'package:cota_snow/services/fgc_dynamic_forfait_client.dart';
 import 'package:cota_snow/services/forfait_service.dart';
 import 'package:cota_snow/services/gps_track_matcher.dart';
 import 'package:cota_snow/services/infonieve_service.dart';
+import 'package:cota_snow/services/live_piste_status_service.dart';
 import 'package:cota_snow/services/offline_map_cache_service.dart';
 import 'package:cota_snow/services/osm_map_service.dart';
+import 'package:cota_snow/services/traffic_service.dart';
 import 'package:cota_snow/services/update_service.dart';
 import 'package:cota_snow/services/weather_service.dart';
 import 'package:cota_snow/theme/app_theme.dart';
@@ -469,6 +472,243 @@ void main() {
     // Plantilla de URL sustituye {date}, {tier} y {age}
     final templatedUri = svc.buyUriForResort('la-molina', adultMolinaHigh, onDate: highDay)!;
     expect(templatedUri.toString(), 'https://example.com/buy?d=2026-12-26&t=adulto&a=36');
+
+    // Corte de jornada a las 17:00 -> cita para mañana con isForTomorrow = true
+    final morning = DateTime(2026, 12, 25, 10, 30);
+    final evening = DateTime(2026, 12, 25, 18, 15);
+    final (morningTarget, morningTomorrow) = ForfaitService.resolveTargetDate(morning);
+    final (eveningTarget, eveningTomorrow) = ForfaitService.resolveTargetDate(evening);
+    expect(morningTarget.day, 25);
+    expect(morningTomorrow, isFalse);
+    expect(eveningTarget.day, 26);
+    expect(eveningTomorrow, isTrue);
+    final qTomorrow = svc.quoteForResort('port-aine', onDate: evening)!;
+    expect(qTomorrow.isForTomorrow, isTrue);
+    expect(qTomorrow.targetDateIso, '2026-12-26');
+
+    // FGC Axess tier normalization no debe confundir Veterano I (65 a 74 años) con Veterano II
+    expect(FgcDynamicForfaitClient.normalizeTierName('VETERANO I (65 a 74 años)'), 'veterano i');
+    expect(FgcDynamicForfaitClient.normalizeTierName('VETERANO II (+75 años)'), 'veterano ii');
+    expect(FgcDynamicForfaitClient.normalizeTierName('ADULTO (26 a 64 años)'), 'adulto');
+  });
+
+  test('LivePisteStatusService parses official FGC/Sierra Nevada reports and syncs exact open pistes and lifts on 3D map', () async {
+    expect(LivePisteStatusService.normalizeName('Telecadira JET CIM', isLift: true), 'jet cim');
+    expect(LivePisteStatusService.normalizeName('Cinta Debutants I', isLift: true), 'debutants 1');
+    expect(LivePisteStatusService.normalizeName('PRATS DELS CLOTS'), 'prats clots');
+
+    final fgcSample = jsonEncode({
+      'results': [
+        {
+          'bunit': jsonEncode({'id': 19, 'name': 'Port Ainé'}),
+          'skislopes': jsonEncode([
+            {
+              'is_open': true,
+              'skislope': {
+                'name': {
+                  'ca': "Pic de l'Orri - Bellavista",
+                  'es': "Pic de l'Orri - Bellavista",
+                },
+              },
+            },
+            {
+              'is_open': false,
+              'skislope': {
+                'name': {'ca': 'El Gall Fer', 'es': 'El Gall Fer'},
+              },
+            },
+          ]),
+          'skilifts': jsonEncode([
+            {
+              'is_open': true,
+              'skilift': {
+                'sections': [
+                  {
+                    'last_exit': '16:30:00',
+                    'name': {'ca': 'TSD Jet Cim', 'es': 'TSD Jet Cim'},
+                  },
+                ],
+              },
+            },
+            {
+              'is_open': false,
+              'skilift': {
+                'sections': [
+                  {
+                    'last_exit': '16:15:00',
+                    'name': {'ca': 'TC Roní', 'es': 'TC Roní'},
+                  },
+                ],
+              },
+            },
+          ]),
+        },
+      ],
+    });
+
+    final fgcParsed = LivePisteStatusService.parseFgcPayload(fgcSample);
+    expect(fgcParsed.containsKey('port-aine'), isTrue);
+    final paReport = fgcParsed['port-aine']!;
+    expect(
+      LivePisteStatusService.matchStatus("Pic de l'Orri - Bellavista", paReport.pistes),
+      isTrue,
+    );
+    expect(LivePisteStatusService.matchStatus('Gall Fer', paReport.pistes), isFalse);
+    expect(LivePisteStatusService.matchStatus('Telecadira Jet-Cim', paReport.lifts, isLift: true), isTrue);
+    expect(LivePisteStatusService.matchStatus('Telecadira Roní', paReport.lifts, isLift: true), isFalse);
+    expect(paReport.liftClosingTimes['jet cim'], '16:30');
+
+    final portAine = parsedResorts.firstWhere((r) => r.id == 'port-aine');
+    portAine.livePisteStatus = paReport;
+    portAine.livePisteStatusVersion++;
+    final osm = await OsmMapService.loadForResort(portAine);
+    final openPistes = osm.pistes.where((p) => p.open).toList();
+    final bellavista = osm.pistes.firstWhere((p) => p.name.toLowerCase().contains('bellavista'));
+    expect(bellavista.open, isTrue);
+    // Ninguna pista cerrada en el parte oficial debe marcarse abierta
+    final gallFer = osm.pistes.where((p) => p.name.toLowerCase().contains('gall fer'));
+    expect(gallFer, isNotEmpty);
+    for (final p in gallFer) {
+      expect(p.open, isFalse);
+    }
+    expect(openPistes.length, lessThan(osm.pistes.length));
+
+    final jetCim = osm.lifts.firstWhere((l) => l.name.toLowerCase().contains('jet'));
+    expect(jetCim.open, isTrue);
+    expect(jetCim.closingTime, '16:30');
+    final roni = osm.lifts.where((l) => l.name.toLowerCase().contains('ron'));
+    expect(roni, isNotEmpty);
+    for (final l in roni) {
+      expect(l.open, isFalse);
+    }
+    // Restaura estado limpio
+    portAine.livePisteStatus = null;
+
+    final snSample = jsonEncode({
+      'Partes': [
+        {
+          'Parte': {
+            'partenieve': {
+              'remontes': {
+                'r1': {'@nombre': 'Tcb. Al-Andalus', '#text': 'true'},
+                'r2': {'@nombre': 'Tsd. Stadium', '#text': 'false'},
+              },
+              'pistas': {
+                'paginas': [
+                  {
+                    'pista': [
+                      {'@nombre': 'El Río', '@estado': 'true'},
+                      {'@nombre': 'Neveros', '@estado': 'false'},
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        },
+      ],
+    });
+    final snReport = LivePisteStatusService.parseSierraNevadaPayload(snSample);
+    expect(snReport, isNotNull);
+    expect(LivePisteStatusService.matchStatus('El Río', snReport!.pistes), isTrue);
+    expect(LivePisteStatusService.matchStatus('Neveros', snReport.pistes), isFalse);
+    expect(LivePisteStatusService.matchStatus('Al-Andalus', snReport.lifts, isLift: true), isTrue);
+    expect(LivePisteStatusService.matchStatus('Stadium', snReport.lifts, isLift: true), isFalse);
+  });
+
+  test('TrafficService parses Mobilitat Andorra + FGC Cremallera and marks all 44 resorts official', () {
+    // 1. Ninguna de las 44 estaciones conserva un código genérico "Acceso"
+    for (final r in parsedResorts) {
+      for (final rd in r.roads) {
+        expect(rd.code.trim().toUpperCase(), isNot('ACCESO'),
+            reason: '${r.id} todavía tiene código genérico Acceso');
+      }
+    }
+
+    // 2. Mobilitat Andorra: Fase Amarilla = chains/amarillo (no closed por prohibición de motos),
+    //    ignora Obras y cierre invernal de Port de Cabús.
+    final mobSample = jsonEncode({
+      'success': true,
+      'result': [
+        {
+          'id': 393,
+          'category_id': 13,
+          'category': {'id': 13, 'title': 'Color de la nieve amarillo'},
+          'title': 'FASE AMARILLA CG2 - Puerto de Envalira',
+          'text': '<p>- Uso obligatorio de neumáticos especiales o equipamientos.</p><p>- Se prohíbe la circulación de motocicletas</p>',
+          'lat': '42.5400',
+          'lng': '1.7192',
+        },
+        {
+          'id': 992,
+          'category_id': 2,
+          'category': {'id': 2, 'title': 'Obras'},
+          'title': 'Obras de Embellecimiento CG-2 Canillo',
+          'text': '',
+          'lat': '42.5663',
+          'lng': '1.5998',
+        },
+        {
+          'id': 1030,
+          'category_id': 16,
+          'category': {'id': 16, 'title': 'Color de la nieve Negra'},
+          'title': 'FASE NEGRA CG4- Accés al Port de Cabús',
+          'text': '<p>- SE PROHÍBE LA CIRCULACIÓN</p>',
+          'lat': '42.5471',
+          'lng': '1.4526',
+        },
+      ],
+    });
+    final mobInc = TrafficService.parseMobilitatJson(mobSample);
+    expect(mobInc.length, 1);
+    expect(mobInc.first.status, 'chains');
+    expect(mobInc.first.dgtLevel, 'amarillo');
+    expect(mobInc.first.roadKeys, contains('CG2'));
+
+    // 3. FGC Cremallera Vall de Núria
+    final fgcSample = jsonEncode({
+      'results': [
+        {'name': 'Tren Cremallera Vall de Núria', 'facility_type': 'Accés', 'is_open': '1'},
+      ],
+    });
+    final fgcRes = TrafficService.parseFgcCremalleraJson(fgcSample);
+    expect(fgcRes.loaded, isTrue);
+    expect(fgcRes.isOpen, isTrue);
+
+    // 4. Con los 4 feeds oficiales cargados, TODAS las carreteras de las 44 estaciones son oficiales
+    final snap = TrafficSnapshot(
+      dgtLoaded: true,
+      sctLoaded: true,
+      mobilitatLoaded: true,
+      fgcCremalleraLoaded: true,
+      fgcCremalleraOpen: true,
+      incidents: mobInc,
+      fetchedAt: DateTime.now(),
+    );
+    final trafficSvc = TrafficService();
+    for (final r in parsedResorts) {
+      trafficSvc.applyToResort(r, snap);
+      for (final rd in r.roads) {
+        expect(rd.isLiveOfficial, isTrue,
+            reason: '${r.id} (${rd.code}) debería tener datos oficiales reales');
+      }
+    }
+
+    // 5. En Grandvalira, Fase Amarilla del Puerto de Envalira aplica al Puerto pero NO al Túnel
+    final gv = parsedResorts.firstWhere((r) => r.id == 'grandvalira');
+    final portEnvalira = gv.roads.firstWhere((rd) => rd.name.contains('Port'));
+    final tunelEnvalira = gv.roads.firstWhere((rd) => rd.name.contains('Túnel'));
+    final n145 = gv.roads.firstWhere((rd) => rd.code == 'N-145');
+    expect(portEnvalira.status, 'chains');
+    expect(portEnvalira.source, 'mobilitat');
+    expect(tunelEnvalira.status, 'open');
+    expect(tunelEnvalira.source, 'mobilitat');
+    expect(n145.source, 'sct');
+    expect(TrafficService.resortTrafficSummary(gv.roads), 'Mobilitat AND / SCT oficial');
+
+    final nuria = parsedResorts.firstWhere((r) => r.id == 'vall-de-nuria');
+    expect(nuria.roads.first.source, 'fgc');
+    expect(TrafficService.resortTrafficSummary(nuria.roads), 'FGC oficial');
   });
 
   testWidgets('HomeScreen, DetailScreen, ElevationWeatherCard, Settings, SkiMap3D and ShareReportSheet render with zero overflows on 360dp phone',
