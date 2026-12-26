@@ -339,7 +339,7 @@ class FriendGroupService extends ChangeNotifier {
     final h = diff.inHours;
     final m = diff.inMinutes % 60;
     if (m == 0) return 'en $h h';
-    return 'en ${h} h ${m} min';
+    return 'en $h h $m min';
   }
 
   /// True si `(lat, lon)` está dentro del perímetro 3D de [resort].

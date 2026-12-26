@@ -185,7 +185,7 @@ class NativeBridge {
           'currentResortId': currentResortId ?? '',
           'currentResortName': currentResortName ?? '',
           'nextCheckDelaySeconds': nextCheckDelaySeconds,
-          if (resortBoundsJson != null) 'resortBoundsJson': resortBoundsJson,
+          'resortBoundsJson': ?resortBoundsJson,
         });
       } catch (_) {}
     }
