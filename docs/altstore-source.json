@@ -1,0 +1,59 @@
+{
+  "name": "COTA Snow Tracker",
+  "identifier": "com.cota.snow.source",
+  "sourceURL": "https://raw.githubusercontent.com/Aisasii12/cota-snow-tracker/main/docs/altstore-source.json",
+  "subtitle": "Actualizaciones automáticas de COTA para iPhone (SideStore / AltStore)",
+  "description": "Fuente oficial de COTA para recibir nuevas versiones directamente en SideStore y AltStore con 1 toque y sin conectar el iPhone al ordenador.",
+  "iconURL": "https://raw.githubusercontent.com/Aisasii12/cota-snow-tracker/main/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png",
+  "website": "https://github.com/Aisasii12/cota-snow-tracker",
+  "tintColor": "#18181B",
+  "featuredApps": [
+    "com.cota.snow.cotaSnow"
+  ],
+  "apps": [
+    {
+      "name": "COTA",
+      "bundleIdentifier": "com.cota.snow.cotaSnow",
+      "developerName": "COTA",
+      "subtitle": "Partes de nieve, mapa 3D, forfaits y amigos en pista",
+      "localizedDescription": "Sigue en tiempo real las nevadas y el estado de 44 estaciones de esquí de España y Andorra.\n\n• Partes de nieve reales: espesor, pistas por colores, remontes y km esquiables.\n• Mapa 3D interactivo con pistas abiertas en vivo, remontes, servicios y caché offline.\n• Grupos de amigos en pista: localiza a tu grupo en el mapa 3D con ahorro inteligente de batería.\n• Meteorología por 3 cotas (Base, Media y Cima), histórico de 30 días, webcams, carreteras y precios de forfaits.\n• Tema oscuro y Modo Nieve.",
+      "iconURL": "https://raw.githubusercontent.com/Aisasii12/cota-snow-tracker/main/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png",
+      "tintColor": "#18181B",
+      "category": "weather",
+      "version": "1.4.13",
+      "versionDate": "2026-12-26T12:40:37Z",
+      "versionDescription": "Cámara 3D centrada en las pistas mirando ladera arriba y persistencia en caché de km calculados sobre pistas reales.",
+      "downloadURL": "https://github.com/Aisasii12/cota-snow-tracker/releases/download/v1.4.13/cota-ios-v1.4.13.ipa",
+      "size": 9290778,
+      "versions": [
+        {
+          "version": "1.4.13",
+          "buildVersion": "34",
+          "date": "2026-12-26T12:40:37Z",
+          "localizedDescription": "Cámara 3D centrada en las pistas mirando ladera arriba y persistencia en caché de km calculados sobre pistas reales.",
+          "downloadURL": "https://github.com/Aisasii12/cota-snow-tracker/releases/download/v1.4.13/cota-ios-v1.4.13.ipa",
+          "size": 9290778,
+          "minOSVersion": "15.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSLocationWhenInUseUsageDescription": "COTA usa tu ubicación para mostrar tu marcador en el mapa 3D cuando estás en una estación.",
+          "NSLocationAlwaysAndWhenInUseUsageDescription": "COTA usa tu ubicación en segundo plano solo cuando estás dentro de una estación de esquí para compartir tu posición con tu grupo aunque tengas el móvil bloqueado."
+        }
+      }
+    }
+  ],
+  "news": [
+    {
+      "title": "COTA v1.4.13 disponible",
+      "identifier": "cota-release-1.4.13",
+      "caption": "Cámara 3D centrada en las pistas mirando ladera arriba y persistencia en caché de km calculados sobre pistas reales.",
+      "date": "2026-12-26T12:40:37Z",
+      "tintColor": "#18181B",
+      "appID": "com.cota.snow.cotaSnow",
+      "notify": false
+    }
+  ]
+}

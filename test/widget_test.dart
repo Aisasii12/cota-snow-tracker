@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
@@ -27,6 +28,7 @@ import 'package:cota_snow/theme/app_theme.dart';
 import 'package:cota_snow/widgets/elevation_weather_card.dart';
 import 'package:cota_snow/widgets/history_chart.dart';
 import 'package:cota_snow/widgets/interactive_webcam.dart';
+import 'package:cota_snow/widgets/ios_update_sheet.dart';
 import 'package:cota_snow/widgets/resort_logo.dart';
 import 'package:cota_snow/widgets/share_report_sheet.dart';
 import 'package:cota_snow/widgets/ski_map_3d.dart';
@@ -1513,6 +1515,101 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.text('EN PISTAS · Port Ainé'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('iPhone easy updates: AltStore/SideStore source JSON, deep-links and iOS update sheet render cleanly',
+      (WidgetTester tester) async {
+    const repo = 'Aisasii12/cota-snow-tracker';
+    const ipaUrl =
+        'https://github.com/Aisasii12/cota-snow-tracker/releases/download/v1.4.14/cota-ios-v1.4.14.ipa';
+
+    final srcUrl = UpdateService.altStoreSourceUrl(repo);
+    expect(
+      srcUrl,
+      'https://raw.githubusercontent.com/Aisasii12/cota-snow-tracker/main/docs/altstore-source.json',
+    );
+    expect(
+      UpdateService.sideStoreSourceUri(repo).toString(),
+      startsWith('sidestore://source?url=https%3A%2F%2Fraw.githubusercontent.com'),
+    );
+    expect(
+      UpdateService.altStoreSourceUri(repo).toString(),
+      startsWith('altstore://source?url=https%3A%2F%2Fraw.githubusercontent.com'),
+    );
+    expect(
+      UpdateService.sideStoreInstallUri(ipaUrl).toString(),
+      startsWith('sidestore://install?url=https%3A%2F%2Fgithub.com'),
+    );
+    expect(
+      UpdateService.altStoreInstallUri(ipaUrl).toString(),
+      startsWith('altstore://install?url=https%3A%2F%2Fgithub.com'),
+    );
+    expect(
+      UpdateService.trollStoreInstallUri(ipaUrl).toString(),
+      startsWith('apple-magnifier://install?url=https%3A%2F%2Fgithub.com'),
+    );
+
+    // Valida el esquema de docs/altstore-source.json para SideStore / AltStore
+    final sourceFile = File('docs/altstore-source.json');
+    expect(sourceFile.existsSync(), isTrue);
+    final sourceJson = jsonDecode(sourceFile.readAsStringSync()) as Map<String, dynamic>;
+    expect(sourceJson['identifier'], 'com.cota.snow.source');
+    expect(sourceJson['sourceURL'], srcUrl);
+    final apps = sourceJson['apps'] as List<dynamic>;
+    expect(apps, isNotEmpty);
+    final app = apps.first as Map<String, dynamic>;
+    expect(app['bundleIdentifier'], 'com.cota.snow.cotaSnow');
+    final versions = app['versions'] as List<dynamic>;
+    expect(versions, isNotEmpty);
+    final latest = versions.first as Map<String, dynamic>;
+    expect((latest['downloadURL'] as String).endsWith('.ipa'), isTrue);
+    expect((latest['size'] as num).toInt(), greaterThan(1000000));
+    final perms = app['appPermissions'] as Map<String, dynamic>;
+    expect((perms['privacy'] as Map<String, dynamic>).containsKey('NSLocationWhenInUseUsageDescription'), isTrue);
+
+    // Renderiza la hoja de actualización rápida para iPhone sin errores de layout/pintado
+    final controller = AppController();
+    controller.currentVersion = '1.4.13';
+    controller.detectedIosInstaller = IosInstallerApp.sideStore;
+    controller.updateResult = UpdateCheckResult(
+      status: UpdateStatus.updateAvailable,
+      currentVersion: '1.4.13',
+      message: 'Nueva versión v1.4.14 disponible',
+      release: ReleaseInfo(
+        version: '1.4.14',
+        tagName: 'v1.4.14',
+        releaseNotes: 'Actualizaciones fáciles en iPhone.',
+        htmlUrl: 'https://github.com/$repo/releases/tag/v1.4.14',
+        ipaBrowserUrl: ipaUrl,
+        ipaFileName: 'cota-ios-v1.4.14.ipa',
+        ipaSizeMb: 8.9,
+      ),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildCotaTheme(Brightness.dark),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: ElevatedButton(
+                onPressed: () => showIosUpdateSheet(context, controller),
+                child: const Text('Abrir hoja iOS'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Abrir hoja iOS'));
+    await tester.pumpAndSettle();
+    expect(find.text('Actualizar COTA en iPhone'), findsOneWidget);
+    expect(find.text('Actualizar en SideStore'), findsOneWidget);
+    expect(find.text('Actualizar en AltStore'), findsOneWidget);
+    expect(find.text('Descargar .ipa y compartir'), findsOneWidget);
+    expect(find.text('+ SideStore'), findsOneWidget);
+    expect(find.text('+ AltStore'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

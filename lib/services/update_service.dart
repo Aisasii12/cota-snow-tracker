@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:io' show Platform;
 import 'package:http/http.dart' as http;
+import 'package:url_launcher/url_launcher.dart';
 import '../config/app_config.dart';
 import 'native_bridge.dart';
 
@@ -13,6 +15,25 @@ enum UpdateStatus {
   error,
 }
 
+enum IosInstallerApp {
+  sideStore,
+  altStore,
+  trollStore,
+}
+
+extension IosInstallerAppLabel on IosInstallerApp {
+  String get displayName {
+    switch (this) {
+      case IosInstallerApp.sideStore:
+        return 'SideStore';
+      case IosInstallerApp.altStore:
+        return 'AltStore';
+      case IosInstallerApp.trollStore:
+        return 'TrollStore';
+    }
+  }
+}
+
 class ReleaseInfo {
   final String version;
   final String tagName;
@@ -22,7 +43,10 @@ class ReleaseInfo {
   final String? apkBrowserUrl;
   final String? apkFileName;
   final double? apkSizeMb;
+  final String? ipaApiUrl;
   final String? ipaBrowserUrl;
+  final String? ipaFileName;
+  final double? ipaSizeMb;
 
   ReleaseInfo({
     required this.version,
@@ -33,8 +57,15 @@ class ReleaseInfo {
     this.apkBrowserUrl,
     this.apkFileName,
     this.apkSizeMb,
+    this.ipaApiUrl,
     this.ipaBrowserUrl,
+    this.ipaFileName,
+    this.ipaSizeMb,
   });
+
+  bool get hasIpa =>
+      (ipaBrowserUrl != null && ipaBrowserUrl!.isNotEmpty) ||
+      (ipaApiUrl != null && ipaApiUrl!.isNotEmpty);
 }
 
 class UpdateCheckResult {
@@ -52,6 +83,63 @@ class UpdateCheckResult {
 }
 
 class UpdateService {
+  static String cleanRepoSlug(String repoSlug) =>
+      repoSlug.trim().isEmpty ? AppConfig.defaultGithubRepo : repoSlug.trim();
+
+  /// URL permanente del feed AltStore / SideStore autoactualizado en cada release por CI.
+  static String altStoreSourceUrl(String repoSlug) =>
+      'https://raw.githubusercontent.com/${cleanRepoSlug(repoSlug)}/main/docs/altstore-source.json';
+
+  static Uri sideStoreSourceUri(String repoSlug) => Uri.parse(
+        'sidestore://source?url=${Uri.encodeQueryComponent(altStoreSourceUrl(repoSlug))}',
+      );
+
+  static Uri altStoreSourceUri(String repoSlug) => Uri.parse(
+        'altstore://source?url=${Uri.encodeQueryComponent(altStoreSourceUrl(repoSlug))}',
+      );
+
+  static Uri sideStoreInstallUri(String ipaUrl) => Uri.parse(
+        'sidestore://install?url=${Uri.encodeQueryComponent(ipaUrl)}',
+      );
+
+  static Uri altStoreInstallUri(String ipaUrl) => Uri.parse(
+        'altstore://install?url=${Uri.encodeQueryComponent(ipaUrl)}',
+      );
+
+  static Uri trollStoreInstallUri(String ipaUrl) => Uri.parse(
+        'apple-magnifier://install?url=${Uri.encodeQueryComponent(ipaUrl)}',
+      );
+
+  static Uri iosInstallUriFor(IosInstallerApp app, String ipaUrl) {
+    switch (app) {
+      case IosInstallerApp.sideStore:
+        return sideStoreInstallUri(ipaUrl);
+      case IosInstallerApp.altStore:
+        return altStoreInstallUri(ipaUrl);
+      case IosInstallerApp.trollStore:
+        return trollStoreInstallUri(ipaUrl);
+    }
+  }
+
+  /// Detecta en iPhone si SideStore, AltStore o TrollStore están instalados
+  /// (requiere LSApplicationQueriesSchemes en ios/Runner/Info.plist).
+  Future<IosInstallerApp?> detectInstalledIosInstaller() async {
+    if (!Platform.isIOS) return null;
+    final checks = <(IosInstallerApp, String)>[
+      (IosInstallerApp.sideStore, 'sidestore://'),
+      (IosInstallerApp.altStore, 'altstore://'),
+      (IosInstallerApp.trollStore, 'apple-magnifier://'),
+    ];
+    for (final (app, scheme) in checks) {
+      try {
+        if (await canLaunchUrl(Uri.parse(scheme))) {
+          return app;
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
   static String normalizeVersion(String raw) {
     final clean = raw.trim().replaceFirst(RegExp(r'^[vV]'), '');
     return clean.split('+').first.split('-').first;
@@ -73,9 +161,11 @@ class UpdateService {
   Future<UpdateCheckResult> checkForUpdate({
     required String repoSlug,
     String githubToken = '',
+    bool? isIosOverride,
   }) async {
     final currentVersion = await NativeBridge.getAppVersion();
-    final slug = repoSlug.trim().isEmpty ? AppConfig.defaultGithubRepo : repoSlug.trim();
+    final slug = cleanRepoSlug(repoSlug);
+    final isIos = isIosOverride ?? Platform.isIOS;
     final uri = Uri.parse('https://api.github.com/repos/$slug/releases/latest');
 
     final headers = <String, String>{
@@ -137,7 +227,10 @@ class UpdateService {
       String? apkBrowserUrl;
       String? apkFileName;
       double? apkSizeMb;
+      String? ipaApiUrl;
       String? ipaBrowserUrl;
+      String? ipaFileName;
+      double? ipaSizeMb;
 
       final assets = data['assets'] as List<dynamic>? ?? [];
       for (final item in assets) {
@@ -150,7 +243,11 @@ class UpdateService {
           final bytes = (item['size'] as num?)?.toDouble();
           if (bytes != null) apkSizeMb = bytes / (1024 * 1024);
         } else if (name.endsWith('.ipa') && ipaBrowserUrl == null) {
+          ipaApiUrl = item['url'] as String?;
           ipaBrowserUrl = item['browser_download_url'] as String?;
+          ipaFileName = item['name'] as String?;
+          final bytes = (item['size'] as num?)?.toDouble();
+          if (bytes != null) ipaSizeMb = bytes / (1024 * 1024);
         }
       }
 
@@ -163,10 +260,24 @@ class UpdateService {
         apkBrowserUrl: apkBrowserUrl,
         apkFileName: apkFileName,
         apkSizeMb: apkSizeMb,
+        ipaApiUrl: ipaApiUrl,
         ipaBrowserUrl: ipaBrowserUrl,
+        ipaFileName: ipaFileName,
+        ipaSizeMb: ipaSizeMb,
       );
 
       if (isNewerVersion(version, currentVersion)) {
+        // En iPhone esperamos a que el job de macOS termine de adjuntar el .ipa
+        // para no mostrar un botón roto durante los 2-3 min intermedios.
+        if (isIos && !info.hasIpa) {
+          return UpdateCheckResult(
+            status: UpdateStatus.upToDate,
+            currentVersion: currentVersion,
+            release: info,
+            message:
+                'v$version detectada · compilando archivo .ipa para iPhone (vuelve a probar en unos minutos).',
+          );
+        }
         return UpdateCheckResult(
           status: UpdateStatus.updateAvailable,
           currentVersion: currentVersion,

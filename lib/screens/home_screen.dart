@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../models/friend_group.dart';
 import '../models/resort.dart';
 import '../services/app_controller.dart';
@@ -9,6 +8,7 @@ import '../services/native_bridge.dart';
 import '../services/update_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/birth_date_picker.dart';
+import '../widgets/ios_update_sheet.dart';
 import '../widgets/resort_card.dart';
 import '../widgets/resort_logo.dart';
 import '../widgets/ski_map_3d.dart';
@@ -584,7 +584,9 @@ class _HomeScreenState extends State<HomeScreen> {
                           final release = c.updateResult!.release!;
                           final sizeLabel = Platform.isAndroid && release.apkSizeMb != null
                               ? ' · ${release.apkSizeMb!.toStringAsFixed(1)} MB'
-                              : '';
+                              : (Platform.isIOS && release.ipaSizeMb != null
+                                  ? ' · ${release.ipaSizeMb!.toStringAsFixed(1)} MB'
+                                  : '');
                           return Container(
                             padding: const EdgeInsets.all(14),
                             margin: const EdgeInsets.only(bottom: 12),
@@ -705,7 +707,9 @@ class _HomeScreenState extends State<HomeScreen> {
                                       const SizedBox(width: 7),
                                       Expanded(
                                         child: Text(
-                                          'Descarga terminada · Abre el instalador para completar la actualización.',
+                                          Platform.isIOS
+                                              ? 'Descarga terminada · Elige SideStore, AltStore o Archivos para instalar.'
+                                              : 'Descarga terminada · Abre el instalador para completar la actualización.',
                                           style: TextStyle(
                                             fontSize: 12,
                                             fontWeight: FontWeight.w600,
@@ -719,7 +723,11 @@ class _HomeScreenState extends State<HomeScreen> {
                                 ] else ...[
                                   Text(
                                     c.updateDownloadError ??
-                                        'Actualiza directamente sin perder tus favoritos ni alertas.',
+                                        (Platform.isIOS
+                                            ? (c.detectedIosInstaller != null
+                                                ? 'Actualiza en 1 toque con ${c.detectedIosInstaller!.displayName} sin perder tus datos.'
+                                                : 'Actualiza fácilmente desde el iPhone (SideStore, AltStore o .ipa directo).')
+                                            : 'Actualiza directamente sin perder tus favoritos ni alertas.'),
                                     style: TextStyle(
                                       fontSize: 12,
                                       color: p.textSecondary,
@@ -742,21 +750,30 @@ class _HomeScreenState extends State<HomeScreen> {
                                       onPressed: () async {
                                         if (Platform.isAndroid) {
                                           await c.installLatestAndroidApk();
+                                        } else if (Platform.isIOS &&
+                                            c.detectedIosInstaller != null &&
+                                            release.hasIpa) {
+                                          final ok =
+                                              await c.installLatestIosIn(c.detectedIosInstaller!);
+                                          if (!ok && context.mounted) {
+                                            await showIosUpdateSheet(context, c);
+                                          }
                                         } else {
-                                          final url = release.htmlUrl.isNotEmpty
-                                              ? release.htmlUrl
-                                              : 'https://github.com/${c.githubRepo}/releases';
-                                          await launchUrl(
-                                            Uri.parse(url),
-                                            mode: LaunchMode.externalApplication,
-                                          );
+                                          await showIosUpdateSheet(context, c);
                                         }
                                       },
-                                      icon: const Icon(Icons.download_rounded, size: 16),
+                                      icon: Icon(
+                                        Platform.isIOS
+                                            ? Icons.bolt_rounded
+                                            : Icons.download_rounded,
+                                        size: 16,
+                                      ),
                                       label: Text(
                                         Platform.isAndroid
                                             ? 'Actualizar ahora'
-                                            : 'Ver actualización (iOS)',
+                                            : (c.detectedIosInstaller != null
+                                                ? 'Actualizar con ${c.detectedIosInstaller!.displayName}'
+                                                : 'Actualizar en iPhone'),
                                         style: const TextStyle(
                                           fontSize: 12.5,
                                           fontWeight: FontWeight.w700,
@@ -764,6 +781,27 @@ class _HomeScreenState extends State<HomeScreen> {
                                       ),
                                     ),
                                   ),
+                                  if (Platform.isIOS) ...[
+                                    const SizedBox(height: 4),
+                                    Align(
+                                      alignment: Alignment.centerRight,
+                                      child: TextButton(
+                                        style: TextButton.styleFrom(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 2,
+                                          ),
+                                          minimumSize: Size.zero,
+                                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                        ),
+                                        onPressed: () => showIosUpdateSheet(context, c),
+                                        child: Text(
+                                          'Más opciones / fuente automática',
+                                          style: TextStyle(fontSize: 11, color: p.textMuted),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ],
                               ],
                             ),

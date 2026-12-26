@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../config/app_config.dart';
 import '../models/resort.dart';
 import 'forfait_service.dart';
@@ -126,6 +128,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   String? updateDownloadError;
   bool updateBannerDismissed = false;
   bool updateDownloadCompleted = false;
+  IosInstallerApp? detectedIosInstaller;
   DateTime? _lastUpdateCheckAt;
   String _lastNotifiedUpdateTag = '';
   String _lastBannerUpdateTag = '';
@@ -428,6 +431,9 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
           notificationsEnabled &&
           (subscribedResorts.isNotEmpty || autoCheckUpdates),
       intervalMinutes: 15,
+      githubRepo: githubRepo,
+      githubToken: githubToken,
+      autoCheckUpdates: autoCheckUpdates,
     );
   }
 
@@ -1158,6 +1164,9 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       repoSlug: githubRepo,
       githubToken: githubToken,
     );
+    if (Platform.isIOS) {
+      detectedIosInstaller = await updateService.detectInstalledIosInstaller();
+    }
     _lastUpdateCheckAt = DateTime.now();
 
     currentVersion = res.currentVersion;
@@ -1221,6 +1230,84 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
         url: url,
         token: githubToken,
         fileName: rel.apkFileName ?? 'cota-v${rel.version}.apk',
+      );
+      isDownloadingUpdate = false;
+      updateDownloadProgress = 1.0;
+      updateDownloadCompleted = true;
+      notifyListeners();
+      return true;
+    } catch (e) {
+      isDownloadingUpdate = false;
+      updateDownloadError = e.toString().replaceFirst('PlatformException(', '').split(',').last.trim();
+      notifyListeners();
+      return false;
+    } finally {
+      NativeBridge.setUpdateProgressListener(null);
+    }
+  }
+
+  String get altStoreSourceUrl => UpdateService.altStoreSourceUrl(githubRepo);
+
+  Future<bool> openIosSourceIn(IosInstallerApp app) async {
+    final uri = app == IosInstallerApp.altStore
+        ? UpdateService.altStoreSourceUri(githubRepo)
+        : UpdateService.sideStoreSourceUri(githubRepo);
+    try {
+      return await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> installLatestIosIn(IosInstallerApp app) async {
+    final rel = updateResult?.release;
+    final ipaUrl = rel?.ipaBrowserUrl;
+    if (rel == null || ipaUrl == null || ipaUrl.isEmpty) {
+      updateDownloadError = 'Esta release todavía no tiene un archivo .ipa listo.';
+      notifyListeners();
+      return false;
+    }
+    final uri = UpdateService.iosInstallUriFor(app, ipaUrl);
+    try {
+      final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (launched) {
+        updateDownloadError = null;
+        notifyListeners();
+      }
+      return launched;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> downloadAndShareLatestIosIpa() async {
+    final rel = updateResult?.release;
+    if (rel == null) return false;
+    final url = (githubToken.isNotEmpty ? rel.ipaApiUrl : rel.ipaBrowserUrl) ??
+        rel.ipaBrowserUrl ??
+        rel.ipaApiUrl;
+    if (url == null || url.isEmpty) {
+      updateDownloadError = 'Esta release no incluye un archivo .ipa adjunto.';
+      notifyListeners();
+      return false;
+    }
+
+    isDownloadingUpdate = true;
+    updateDownloadCompleted = false;
+    updateDownloadProgress = 0.0;
+    updateDownloadError = null;
+    notifyListeners();
+
+    NativeBridge.setUpdateProgressListener((pct) {
+      updateDownloadProgress = pct;
+      notifyListeners();
+    });
+
+    try {
+      await NativeBridge.downloadAndShareIpa(
+        url: url,
+        token: githubToken,
+        fileName: rel.ipaFileName ?? 'cota-ios-v${rel.version}.ipa',
       );
       isDownloadingUpdate = false;
       updateDownloadProgress = 1.0;

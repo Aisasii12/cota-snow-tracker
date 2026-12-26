@@ -1,9 +1,11 @@
+import BackgroundTasks
 import CoreLocation
 import Flutter
 import UIKit
+import UserNotifications
 
 @main
-@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, CLLocationManagerDelegate {
+@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, CLLocationManagerDelegate, URLSessionDownloadDelegate {
   private struct IosResortBound {
     let id: String
     let name: String
@@ -20,6 +22,8 @@ import UIKit
     }
   }
 
+  private static let bgRefreshTaskId = "com.cota.snow.refresh"
+
   private var nativeChannel: FlutterMethodChannel?
   private var locationManager: CLLocationManager?
   private var coarseLocationManager: CLLocationManager?
@@ -28,6 +32,11 @@ import UIKit
   private var pendingSingleLocationResult: FlutterResult?
   private var pendingBackgroundPermResult: FlutterResult?
   private var pendingSingleTimeout: DispatchWorkItem?
+  private var ipaDownloadSession: URLSession?
+  private var ipaDownloadTask: URLSessionDownloadTask?
+  private var pendingIpaResult: FlutterResult?
+  private var pendingIpaFileName: String = "cota-ios.ipa"
+  private var lastIpaProgressEmitAt: TimeInterval = 0
 
   // Background friend-group config (only active while inside a resort 3D map)
   private var bgEnabled: Bool = false
@@ -49,6 +58,16 @@ import UIKit
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    BGTaskScheduler.shared.register(
+      forTaskWithIdentifier: Self.bgRefreshTaskId,
+      using: nil
+    ) { [weak self] task in
+      guard let refreshTask = task as? BGAppRefreshTask else {
+        task.setTaskCompleted(success: false)
+        return
+      }
+      self?.handleBackgroundUpdateRefresh(task: refreshTask)
+    }
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
@@ -68,7 +87,7 @@ import UIKit
       }
       switch call.method {
       case "getAppVersion":
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.13"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.14"
         result(version)
       case "hasLocationPermission":
         let mgr = self.locationManager ?? CLLocationManager()
@@ -110,7 +129,23 @@ import UIKit
       case "stopLocationUpdates":
         self.stopLocationUpdates()
         result(true)
-      case "vibrate", "scheduleBackgroundSync":
+      case "downloadAndShareIpa":
+        guard
+          let args = call.arguments as? [String: Any],
+          let urlStr = args["url"] as? String,
+          !urlStr.isEmpty
+        else {
+          result(FlutterError(code: "INVALID_URL", message: "Enlace del archivo .ipa no válido", details: nil))
+          return
+        }
+        let fileName = (args["fileName"] as? String) ?? "cota-ios.ipa"
+        let token = (args["token"] as? String) ?? ""
+        self.downloadAndShareIpa(urlString: urlStr, fileName: fileName, token: token, result: result)
+      case "scheduleBackgroundSync":
+        let args = call.arguments as? [String: Any] ?? [:]
+        self.configureBackgroundUpdateSync(args: args)
+        result(true)
+      case "vibrate":
         result(true)
       default:
         result(FlutterMethodNotImplemented)
@@ -556,5 +591,289 @@ import UIKit
     DispatchQueue.main.async {
       self.nativeChannel?.invokeMethod("onLocationUpdate", arguments: payload)
     }
+  }
+
+  // MARK: - iOS Easy Updates (.ipa Download + Share Sheet & Background Update Checks)
+
+  private func downloadAndShareIpa(
+    urlString: String,
+    fileName: String,
+    token: String,
+    result: @escaping FlutterResult
+  ) {
+    guard let url = URL(string: urlString) else {
+      result(FlutterError(code: "INVALID_URL", message: "URL de descarga no válida", details: nil))
+      return
+    }
+
+    ipaDownloadTask?.cancel()
+    ipaDownloadSession?.invalidateAndCancel()
+    ipaDownloadTask = nil
+    ipaDownloadSession = nil
+    if let oldPending = pendingIpaResult {
+      pendingIpaResult = nil
+      oldPending(FlutterError(code: "CANCELLED", message: "Descarga anterior cancelada", details: nil))
+    }
+
+    let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-"))
+    let sanitized = String(fileName.unicodeScalars.map { allowed.contains($0) ? Character($0) : "_" })
+    pendingIpaFileName = sanitized.lowercased().hasSuffix(".ipa") ? sanitized : "\(sanitized).ipa"
+    pendingIpaResult = result
+    lastIpaProgressEmitAt = 0
+
+    var req = URLRequest(url: url)
+    req.timeoutInterval = 180
+    req.setValue("COTA-Snow-App/1.4.14", forHTTPHeaderField: "User-Agent")
+    if url.host?.contains("api.github.com") == true {
+      req.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
+    }
+    let cleanToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !cleanToken.isEmpty {
+      req.setValue("Bearer \(cleanToken)", forHTTPHeaderField: "Authorization")
+    }
+
+    let config = URLSessionConfiguration.default
+    config.waitsForConnectivity = true
+    let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+    ipaDownloadSession = session
+    let task = session.downloadTask(with: req)
+    ipaDownloadTask = task
+    task.resume()
+  }
+
+  func urlSession(
+    _ session: URLSession,
+    downloadTask: URLSessionDownloadTask,
+    didWriteData bytesWritten: Int64,
+    totalBytesWritten: Int64,
+    totalBytesExpectedToWrite: Int64
+  ) {
+    guard session === self.ipaDownloadSession, totalBytesExpectedToWrite > 0 else { return }
+    let now = Date().timeIntervalSince1970
+    let pct = min(0.99, max(0.0, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)))
+    if now - lastIpaProgressEmitAt >= 0.12 || pct >= 0.99 {
+      lastIpaProgressEmitAt = now
+      DispatchQueue.main.async {
+        self.nativeChannel?.invokeMethod("onUpdateProgress", arguments: pct)
+      }
+    }
+  }
+
+  func urlSession(
+    _ session: URLSession,
+    downloadTask: URLSessionDownloadTask,
+    didFinishDownloadingTo location: URL
+  ) {
+    guard session === self.ipaDownloadSession else { return }
+    if let http = downloadTask.response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+      let code = http.statusCode
+      DispatchQueue.main.async {
+        self.resolvePendingIpa(
+          FlutterError(code: "HTTP_\(code)", message: "Error al descargar .ipa (HTTP \(code))", details: nil)
+        )
+      }
+      return
+    }
+
+    let fm = FileManager.default
+    let tempDir = fm.temporaryDirectory
+    if let existing = try? fm.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: nil) {
+      for item in existing where item.pathExtension.lowercased() == "ipa" {
+        try? fm.removeItem(at: item)
+      }
+    }
+
+    let destUrl = tempDir.appendingPathComponent(pendingIpaFileName)
+    do {
+      if fm.fileExists(atPath: destUrl.path) {
+        try fm.removeItem(at: destUrl)
+      }
+      try fm.moveItem(at: location, to: destUrl)
+    } catch {
+      DispatchQueue.main.async {
+        self.resolvePendingIpa(
+          FlutterError(code: "IO_ERROR", message: error.localizedDescription, details: nil)
+        )
+      }
+      return
+    }
+
+    DispatchQueue.main.async {
+      self.nativeChannel?.invokeMethod("onUpdateProgress", arguments: 1.0)
+      let activityVC = UIActivityViewController(activityItems: [destUrl], applicationActivities: nil)
+      guard let rootVC = self.topViewController() else {
+        self.resolvePendingIpa(
+          FlutterError(code: "NO_VIEW", message: "No se encontró ventana activa para compartir el .ipa", details: nil)
+        )
+        return
+      }
+      if let popover = activityVC.popoverPresentationController {
+        popover.sourceView = rootVC.view
+        popover.sourceRect = CGRect(
+          x: rootVC.view.bounds.midX,
+          y: rootVC.view.bounds.midY,
+          width: 1,
+          height: 1
+        )
+        popover.permittedArrowDirections = []
+      }
+      rootVC.present(activityVC, animated: true) {
+        self.resolvePendingIpa(true)
+      }
+    }
+  }
+
+  func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+    session.finishTasksAndInvalidate()
+    let isCurrent = (session === self.ipaDownloadSession)
+    if isCurrent, let err = error {
+      DispatchQueue.main.async {
+        self.resolvePendingIpa(
+          FlutterError(code: "DOWNLOAD_ERROR", message: err.localizedDescription, details: nil)
+        )
+      }
+    }
+    DispatchQueue.main.async {
+      if self.ipaDownloadSession === session {
+        self.ipaDownloadSession = nil
+        self.ipaDownloadTask = nil
+      }
+    }
+  }
+
+  private func resolvePendingIpa(_ value: Any?) {
+    guard let pending = pendingIpaResult else { return }
+    pendingIpaResult = nil
+    pending(value)
+  }
+
+  private func configureBackgroundUpdateSync(args: [String: Any]) {
+    let enabled = (args["enabled"] as? Bool) ?? false
+    let autoUpdates = (args["autoCheckUpdates"] as? Bool) ?? true
+    let repo = ((args["githubRepo"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let token = ((args["githubToken"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+
+    let defaults = UserDefaults.standard
+    defaults.set(enabled, forKey: "cota_ios_bg_enabled")
+    defaults.set(autoUpdates, forKey: "cota_ios_bg_auto_updates")
+    if !repo.isEmpty {
+      defaults.set(repo, forKey: "cota_ios_bg_repo")
+    }
+    defaults.set(token, forKey: "cota_ios_bg_token")
+
+    if enabled && autoUpdates {
+      scheduleNextBackgroundRefresh()
+    } else {
+      BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.bgRefreshTaskId)
+    }
+  }
+
+  private func scheduleNextBackgroundRefresh() {
+    let req = BGAppRefreshTaskRequest(identifier: Self.bgRefreshTaskId)
+    req.earliestBeginDate = Date(timeIntervalSinceNow: 4 * 3600)
+    do {
+      try BGTaskScheduler.shared.submit(req)
+    } catch {}
+  }
+
+  private func isVersion(_ latest: String, newerThan current: String) -> Bool {
+    func parseParts(_ raw: String) -> [Int] {
+      let cleaned = raw
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .replacingOccurrences(of: "^[vV]", with: "", options: .regularExpression)
+        .split(separator: "+").first.map(String.init)?
+        .split(separator: "-").first.map(String.init) ?? ""
+      return cleaned.split(separator: ".").map { Int($0) ?? 0 }
+    }
+    let lParts = parseParts(latest)
+    let cParts = parseParts(current)
+    let count = max(lParts.count, cParts.count)
+    for i in 0..<count {
+      let lv = i < lParts.count ? lParts[i] : 0
+      let cv = i < cParts.count ? cParts[i] : 0
+      if lv > cv { return true }
+      if lv < cv { return false }
+    }
+    return false
+  }
+
+  private func handleBackgroundUpdateRefresh(task: BGAppRefreshTask) {
+    let defaults = UserDefaults.standard
+    let enabled = defaults.bool(forKey: "cota_ios_bg_enabled")
+    let autoUpdates = defaults.object(forKey: "cota_ios_bg_auto_updates") as? Bool ?? true
+    guard enabled && autoUpdates else {
+      task.setTaskCompleted(success: true)
+      return
+    }
+
+    scheduleNextBackgroundRefresh()
+
+    let repo = (defaults.string(forKey: "cota_ios_bg_repo") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let slug = repo.isEmpty ? "Aisasii12/cota-snow-tracker" : repo
+    let token = (defaults.string(forKey: "cota_ios_bg_token") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.14"
+
+    guard let url = URL(string: "https://api.github.com/repos/\(slug)/releases/latest") else {
+      task.setTaskCompleted(success: false)
+      return
+    }
+
+    var req = URLRequest(url: url)
+    req.timeoutInterval = 12
+    req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+    req.setValue("COTA-Snow-App/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+    if !token.isEmpty {
+      req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+    }
+
+    let dataTask = URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
+      guard let self = self,
+            error == nil,
+            let http = response as? HTTPURLResponse,
+            http.statusCode == 200,
+            let data = data,
+            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        task.setTaskCompleted(success: false)
+        return
+      }
+
+      let tagName = ((json["tag_name"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      let assets = (json["assets"] as? [[String: Any]]) ?? []
+      let hasIpa = assets.contains { item in
+        ((item["name"] as? String) ?? "").lowercased().hasSuffix(".ipa")
+      }
+
+      guard !tagName.isEmpty, hasIpa, self.isVersion(tagName, newerThan: currentVersion) else {
+        task.setTaskCompleted(success: true)
+        return
+      }
+
+      let lastNotified = defaults.string(forKey: "cota_ios_last_notified_tag") ?? ""
+      if lastNotified == tagName {
+        task.setTaskCompleted(success: true)
+        return
+      }
+
+      defaults.set(tagName, forKey: "cota_ios_last_notified_tag")
+      let cleanVer = tagName.replacingOccurrences(of: "^[vV]", with: "", options: .regularExpression)
+      let content = UNMutableNotificationContent()
+      content.title = "Nueva versión de COTA (v\(cleanVer))"
+      content.body = "Abre COTA para actualizar en 1 toque con SideStore o AltStore."
+      content.sound = .default
+
+      let notifReq = UNNotificationRequest(
+        identifier: "cota_ios_update_\(tagName)",
+        content: content,
+        trigger: nil
+      )
+      UNUserNotificationCenter.current().add(notifReq) { _ in
+        task.setTaskCompleted(success: true)
+      }
+    }
+
+    task.expirationHandler = {
+      dataTask.cancel()
+    }
+    dataTask.resume()
   }
 }

@@ -274,6 +274,21 @@ class NativeBridge {
     });
   }
 
+  static Future<void> downloadAndShareIpa({
+    required String url,
+    required String fileName,
+    String token = '',
+  }) async {
+    if (!Platform.isIOS) {
+      throw UnsupportedError('Descarga directa de IPA solo disponible en iOS');
+    }
+    await _channel.invokeMethod('downloadAndShareIpa', {
+      'url': url,
+      'token': token,
+      'fileName': fileName,
+    });
+  }
+
   static Future<void> vibrate(List<int> pattern) async {
     if (Platform.isAndroid) {
       try {
@@ -291,12 +306,18 @@ class NativeBridge {
   static Future<void> scheduleBackgroundSync({
     required bool enabled,
     int intervalMinutes = 15,
+    String githubRepo = '',
+    String githubToken = '',
+    bool autoCheckUpdates = true,
   }) async {
-    if (!Platform.isAndroid) return;
+    if (!Platform.isAndroid && !Platform.isIOS) return;
     try {
       await _channel.invokeMethod('scheduleBackgroundSync', {
         'enabled': enabled,
         'intervalMinutes': intervalMinutes,
+        'githubRepo': githubRepo,
+        'githubToken': githubToken,
+        'autoCheckUpdates': autoCheckUpdates,
       });
     } catch (_) {}
   }

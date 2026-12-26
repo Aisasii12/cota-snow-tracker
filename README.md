@@ -20,9 +20,13 @@ Entra en la pestaña **[Releases](https://github.com/Aisasii12/cota-snow-tracker
 2. **Actualizaciones automáticas con 1 toque:** al ser un repositorio público, no necesitas configurar ningún token (solo sería necesario si se pasara a privado). Cuando salga una nueva versión recibirás una notificación push instantánea; al tocarla podrás descargar e instalar la actualización encima sin perder favoritos ni ajustes (la caché del `.apk` se limpia automáticamente).
 3. *Recomendado en Android:* concede el permiso de notificaciones al abrir la app y, si tu fabricante limita el segundo plano, pon **COTA** en **Batería → Sin restricciones**.
 
-### iPhone / iOS (`.ipa`)
-Cada Release incluye automáticamente `cota-ios-vX.Y.Z.ipa` compilado en macOS por GitHub Actions:
-- **SideStore / AltStore (gratis, recomendado):** solo requiere PC/Mac la primera vez para instalar SideStore; después puedes instalar y actualizar el `.ipa` desde el propio iPhone por Wi-Fi.
+### iPhone / iOS (`.ipa`) — Actualizaciones fáciles en 1 toque
+Cada Release incluye automáticamente `cota-ios-vX.Y.Z.ipa` compilado en macOS por GitHub Actions **y actualiza automáticamente la fuente oficial de SideStore / AltStore**:
+- **Fuente automática (recomendado, 1 toque sin PC):**
+  1. Instala **SideStore** (o **AltStore**) una sola vez en tu iPhone.
+  2. Abre **COTA → Ajustes → Actualizaciones → `+ SideStore` / `+ AltStore`** (o añade manualmente la URL de la fuente: `https://raw.githubusercontent.com/Aisasii12/cota-snow-tracker/main/docs/altstore-source.json`).
+  3. A partir de ahí, cuando salga una nueva versión, **COTA te avisará** y podrás actualizarla con **1 toque** desde el banner de la app o desde la pestaña *Actualizaciones* de SideStore/AltStore sin descargar archivos manualmente ni conectar cables.
+- **Descarga directa desde COTA:** también puedes pulsar **Descargar `.ipa` y compartir** dentro de la app para enviarlo directamente a SideStore, AltStore, Feather, LiveContainer o Archivos.
 - **Sideloadly (gratis desde Windows/Mac):** conecta el iPhone por cable y arrastra el archivo `.ipa`.
 - **TestFlight / Apple Developer:** firma y sube el proyecto `ios/` desde Xcode.
 

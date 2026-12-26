@@ -1,10 +1,12 @@
 import 'dart:io';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../models/resort.dart';
 import '../services/app_controller.dart';
 import '../services/update_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/ios_update_sheet.dart';
 import '../widgets/resort_logo.dart';
 import '../widgets/birth_date_picker.dart';
 import '../widgets/ski_map_3d.dart';
@@ -61,6 +63,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _showSnack(String text) {
+    if (!mounted) return;
     final p = context.cota;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -843,7 +846,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 const SizedBox(width: 7),
                                 Expanded(
                                   child: Text(
-                                    'Descarga terminada · Completa la instalación desde el instalador de Android.',
+                                    Platform.isIOS
+                                        ? 'Descarga terminada · Selecciona SideStore, AltStore o Archivos para instalar.'
+                                        : 'Descarga terminada · Completa la instalación desde el instalador de Android.',
                                     style: TextStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.w600,
@@ -868,20 +873,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 onPressed: () async {
                                   if (Platform.isAndroid) {
                                     await c.installLatestAndroidApk();
+                                  } else if (Platform.isIOS &&
+                                      c.detectedIosInstaller != null &&
+                                      (c.updateResult?.release?.hasIpa ?? false)) {
+                                    final ok =
+                                        await c.installLatestIosIn(c.detectedIosInstaller!);
+                                    if (!ok && context.mounted) {
+                                      await showIosUpdateSheet(context, c);
+                                    }
                                   } else {
-                                    final url = c.updateResult?.release?.htmlUrl ??
-                                        'https://github.com/${c.githubRepo}/releases';
-                                    await launchUrl(
-                                      Uri.parse(url),
-                                      mode: LaunchMode.externalApplication,
-                                    );
+                                    await showIosUpdateSheet(context, c);
                                   }
                                 },
-                                icon: const Icon(Icons.system_update_rounded, size: 16),
+                                icon: Icon(
+                                  Platform.isIOS
+                                      ? Icons.bolt_rounded
+                                      : Icons.system_update_rounded,
+                                  size: 16,
+                                ),
                                 label: Text(
                                   Platform.isAndroid
                                       ? 'Descargar e instalar v${c.updateResult!.release!.version}'
-                                      : 'Abrir v${c.updateResult!.release!.version} en GitHub (iOS)',
+                                      : (c.detectedIosInstaller != null
+                                          ? 'Actualizar v${c.updateResult!.release!.version} en ${c.detectedIosInstaller!.displayName}'
+                                          : 'Actualizar v${c.updateResult!.release!.version} en iPhone'),
                                   style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
                                 ),
                               ),
@@ -892,6 +907,130 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             Text(
                               c.updateDownloadError!,
                               style: TextStyle(fontSize: 11.5, color: p.textSecondary),
+                            ),
+                          ],
+                          if (Platform.isIOS) ...[
+                            const SizedBox(height: 12),
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: p.bg,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: p.border),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Icon(Icons.phone_iphone_rounded, size: 15, color: p.accent),
+                                      const SizedBox(width: 6),
+                                      Expanded(
+                                        child: Text(
+                                          'Actualizaciones fáciles en iPhone (sin PC)',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: p.textPrimary,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'Añade la fuente oficial de COTA a SideStore o AltStore una sola vez y las nuevas versiones te aparecerán listas en 1 toque.',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: p.textSecondary,
+                                      height: 1.35,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 9),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: OutlinedButton(
+                                          style: OutlinedButton.styleFrom(
+                                            foregroundColor: p.textPrimary,
+                                            side: BorderSide(color: p.borderStrong),
+                                            padding: const EdgeInsets.symmetric(vertical: 8),
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius: BorderRadius.circular(10),
+                                            ),
+                                          ),
+                                          onPressed: () async {
+                                            final ok = await c
+                                                .openIosSourceIn(IosInstallerApp.sideStore);
+                                            if (!ok) {
+                                              await Clipboard.setData(
+                                                ClipboardData(text: c.altStoreSourceUrl),
+                                              );
+                                              _showSnack(
+                                                'SideStore no detectado · URL de la fuente copiada.',
+                                              );
+                                            }
+                                          },
+                                          child: const Text(
+                                            '+ SideStore',
+                                            style: TextStyle(fontSize: 12),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Expanded(
+                                        child: OutlinedButton(
+                                          style: OutlinedButton.styleFrom(
+                                            foregroundColor: p.textPrimary,
+                                            side: BorderSide(color: p.borderStrong),
+                                            padding: const EdgeInsets.symmetric(vertical: 8),
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius: BorderRadius.circular(10),
+                                            ),
+                                          ),
+                                          onPressed: () async {
+                                            final ok =
+                                                await c.openIosSourceIn(IosInstallerApp.altStore);
+                                            if (!ok) {
+                                              await Clipboard.setData(
+                                                ClipboardData(text: c.altStoreSourceUrl),
+                                              );
+                                              _showSnack(
+                                                'AltStore no detectado · URL de la fuente copiada.',
+                                              );
+                                            }
+                                          },
+                                          child: const Text(
+                                            '+ AltStore',
+                                            style: TextStyle(fontSize: 12),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      OutlinedButton(
+                                        style: OutlinedButton.styleFrom(
+                                          foregroundColor: p.textSecondary,
+                                          side: BorderSide(color: p.border),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 8,
+                                          ),
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius: BorderRadius.circular(10),
+                                          ),
+                                        ),
+                                        onPressed: () async {
+                                          await Clipboard.setData(
+                                            ClipboardData(text: c.altStoreSourceUrl),
+                                          );
+                                          _showSnack('Enlace de la fuente iPhone copiado.');
+                                        },
+                                        child: const Icon(Icons.copy_rounded, size: 15),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
                             ),
                           ],
                           const SizedBox(height: 12),
@@ -958,6 +1097,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               label: const Text('Abrir GitHub Releases (.apk e .ipa)', style: TextStyle(fontSize: 12)),
                             ),
                           ),
+                          if (!Platform.isIOS) ...[
+                            const SizedBox(height: 6),
+                            SizedBox(
+                              width: double.infinity,
+                              child: OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: p.textSecondary,
+                                  side: BorderSide(color: p.border),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                ),
+                                onPressed: () async {
+                                  await Clipboard.setData(
+                                    ClipboardData(text: c.altStoreSourceUrl),
+                                  );
+                                  _showSnack(
+                                    'Fuente SideStore / AltStore para iPhone copiada al portapapeles.',
+                                  );
+                                },
+                                icon: const Icon(Icons.phone_iphone_rounded, size: 14),
+                                label: const Text(
+                                  'Copiar fuente iPhone (SideStore / AltStore)',
+                                  style: TextStyle(fontSize: 12),
+                                ),
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
