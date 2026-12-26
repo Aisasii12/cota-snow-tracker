@@ -25,7 +25,11 @@ import html as html_lib
 import json
 import os
 import re
+import socket
 import ssl
+import time
+import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -101,7 +105,44 @@ def is_resort_off_season(rid: str, ref_date: date, season_dates: dict[str, Any])
     return 5 <= ref_date.month <= 10
 
 
-def fetch_html(url: str, timeout: int = 12) -> str | None:
+_ATTEMPT_DIAG: list[tuple[str, str]] = []
+
+
+def _reset_diag() -> None:
+    _ATTEMPT_DIAG.clear()
+
+
+def _record_diag(category: str, reason: str) -> None:
+    clean = re.sub(r"\s+", " ", str(reason)).strip().replace("|", "/")
+    if len(clean) > 150:
+        clean = clean[:147] + "..."
+    _ATTEMPT_DIAG.append((category, clean))
+
+
+def _summarize_miss_diag() -> tuple[str, str]:
+    """Devuelve (category, reason) más específico para una estación en MISS."""
+    if not _ATTEMPT_DIAG:
+        return ("unknown", "Sin respuesta ni detalle de error")
+    non_ok = [item for item in _ATTEMPT_DIAG if item[0] != "http_ok"]
+    if non_ok:
+        for pref in ("no_sale", "parse_change", "browser", "blocked", "network"):
+            matches = [item for item in non_ok if item[0] == pref]
+            if matches:
+                return matches[-1]
+        return non_ok[-1]
+    hosts: list[str] = []
+    for _, host in _ATTEMPT_DIAG:
+        if host not in hosts:
+            hosts.append(host)
+    host_txt = ", ".join(hosts[-2:])
+    return (
+        "parse_change",
+        f"HTML 200 OK sin coincidencia de precio en {host_txt} (posible cambio en web)",
+    )
+
+
+def fetch_html(url: str, timeout: int = 14, retries: int = 2) -> str | None:
+    host = urllib.parse.urlparse(url).netloc or url
     req = urllib.request.Request(
         url,
         headers={
@@ -111,12 +152,62 @@ def fetch_html(url: str, timeout: int = 12) -> str | None:
         },
     )
     ctx = ssl.create_default_context()
-    try:
-        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
-            if resp.status == 200:
-                return resp.read().decode("utf-8", errors="ignore")
-    except Exception:
-        return None
+    attempts = max(1, retries)
+    for attempt in range(1, attempts + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+                if resp.status == 200:
+                    body = resp.read().decode("utf-8", errors="ignore")
+                    if len(body.strip()) >= 100:
+                        _record_diag("http_ok", host)
+                        return body
+                    if attempt < attempts:
+                        time.sleep(2.5)
+                        continue
+                    _record_diag("parse_change", f"HTTP 200 vacío en {host}")
+                    return None
+                _record_diag("network", f"HTTP {resp.status} inesperado en {host}")
+                return None
+        except urllib.error.HTTPError as exc:
+            code = exc.code
+            if code in (429, 500, 502, 503, 504) and attempt < attempts:
+                time.sleep(2.5)
+                continue
+            if code in (401, 403, 429):
+                _record_diag("blocked", f"HTTP {code} (bloqueo WAF/IP) en {host}")
+            elif code == 404:
+                _record_diag("parse_change", f"HTTP 404 (URL no encontrada) en {host}")
+            else:
+                _record_diag("network", f"HTTP {code} en {host}")
+            return None
+        except (TimeoutError, socket.timeout):
+            if attempt < attempts:
+                time.sleep(2.5)
+                continue
+            _record_diag("network", f"Timeout (>{timeout}s) tras {attempts} intentos en {host}")
+            return None
+        except urllib.error.URLError as exc:
+            reason_obj = exc.reason
+            reason_str = str(reason_obj)
+            is_timeout = isinstance(reason_obj, (TimeoutError, socket.timeout)) or (
+                "timed out" in reason_str.lower()
+            )
+            if attempt < attempts:
+                time.sleep(2.5)
+                continue
+            if is_timeout:
+                _record_diag("network", f"Timeout (>{timeout}s) tras {attempts} intentos en {host}")
+            elif isinstance(reason_obj, ssl.SSLError) or "ssl" in reason_str.lower():
+                _record_diag("network", f"Error SSL en {host}")
+            else:
+                _record_diag("network", f"Error de red ({reason_str[:70]}) en {host}")
+            return None
+        except Exception as exc:
+            if attempt < attempts:
+                time.sleep(2.5)
+                continue
+            _record_diag("network", f"{type(exc).__name__} en {host}: {str(exc)[:60]}")
+            return None
     return None
 
 
@@ -1087,6 +1178,7 @@ def scrape_aramon_dynamic(
     - Pulsa 'Un día' y después el botón visible 'Hoy' o 'Mañana' para leer el precio real.
     """
     if not browser.enabled:
+        _record_diag("browser", "Navegador Playwright desactivado")
         return None
     url = f"https://www.aramon.com/{slug}/comprar-forfait-{slug}"
     target_iso = target_date.isoformat()
@@ -1171,6 +1263,7 @@ def scrape_aramon_dynamic(
     try:
         pair = browser.new_page()
         if pair is None:
+            _record_diag("browser", "No se pudo abrir página en Playwright/Chrome")
             return None
         ctx, page = pair
         json_hits, api_urls = browser.attach_json_collector(ctx)
@@ -1250,8 +1343,18 @@ def scrape_aramon_dynamic(
         if not tiers:
             note = f"popups={popups_closed}, clicked_1d={clicked_1d!r}, clicked_day={clicked_day!r}, saw_zero={saw_zero}"
             browser.log_miss_details(slug, page, api_urls, extra=note)
+            if saw_zero:
+                _record_diag("no_sale", f"Aramón devolvió 0 € para {day_tag} (sin venta activa para esa fecha)")
+            elif clicked_day is None:
+                _record_diag("parse_change", f"Botón '{day_label}' no encontrado en aramon.com (posible cambio en web)")
+            else:
+                _record_diag("parse_change", f"Sin precios visibles en aramon.com para {day_tag} (posible cambio en web)")
         return {"tiers": tiers, "source": f"aramon.com ({day_tag})"} if tiers else None
     except Exception as exc:
+        if "Timeout" in type(exc).__name__ or "Timeout" in str(exc):
+            _record_diag("network", f"Timeout de Playwright en aramon.com/{slug}")
+        else:
+            _record_diag("network", f"Error Playwright ({type(exc).__name__}) en aramon.com/{slug}")
         if browser.debug:
             print(f"  [DEBUG {slug} EXC] {type(exc).__name__}: {exc}")
         return None
@@ -1273,6 +1376,7 @@ def scrape_grandvalira_resorts_dynamic(
     max_adult: float,
 ) -> dict[str, Any] | None:
     if not browser.enabled:
+        _record_diag("browser", "Navegador Playwright desactivado")
         return None
     target_iso = target_date.isoformat()
     month_es = SPANISH_MONTHS[target_date.month]
@@ -1282,6 +1386,7 @@ def scrape_grandvalira_resorts_dynamic(
     try:
         pair = browser.new_page()
         if pair is None:
+            _record_diag("browser", "No se pudo abrir página en Playwright/Chrome")
             return None
         ctx, page = pair
         json_hits, api_urls = browser.attach_json_collector(ctx)
@@ -1421,8 +1526,22 @@ def scrape_grandvalira_resorts_dynamic(
             browser.log_miss_details(
                 source, page, api_urls, extra=f"calendar={picked_info} | steps={step_trace}"
             )
+            if picked_info == "not-found":
+                _record_diag(
+                    "no_sale",
+                    f"Día {day_str} {month_es} deshabilitado o no disponible en calendario de {source}",
+                )
+            else:
+                _record_diag(
+                    "parse_change",
+                    f"Calendario OK ({picked_info}) pero sin precios en {source} (posible cambio en web)",
+                )
         return {"tiers": tiers, "source": f"{source} ({day_tag})"} if tiers else None
     except Exception as exc:
+        if "Timeout" in type(exc).__name__ or "Timeout" in str(exc):
+            _record_diag("network", f"Timeout de Playwright en {source}")
+        else:
+            _record_diag("network", f"Error Playwright ({type(exc).__name__}) en {source}")
         if browser.debug:
             print(f"  [DEBUG {source} EXC] {type(exc).__name__}: {exc}")
         return None
@@ -1438,6 +1557,7 @@ def scrape_sierra_nevada_dynamic(
     browser: _BrowserSession, target_date: date, madrid_today: date, day_tag: str
 ) -> dict[str, Any] | None:
     if not browser.enabled:
+        _record_diag("browser", "Navegador Playwright desactivado")
         return None
     url = "https://centrocomercio.sierranevada.es/forfait-dias-consecutivos"
     target_iso = target_date.isoformat()
@@ -1445,6 +1565,7 @@ def scrape_sierra_nevada_dynamic(
     try:
         pair = browser.new_page()
         if pair is None:
+            _record_diag("browser", "No se pudo abrir página en Playwright/Chrome")
             return None
         ctx, page = pair
         json_hits, api_urls = browser.attach_json_collector(ctx)
@@ -1539,8 +1660,16 @@ def scrape_sierra_nevada_dynamic(
 
         if not tiers:
             browser.log_miss_details("sierra-nevada", page, api_urls)
+            _record_diag(
+                "parse_change",
+                f"Sin precios detectados para {target_iso} en sierranevada.es (posible cambio o sin venta)",
+            )
         return {"tiers": tiers, "source": f"sierranevada.es ({day_tag})"} if tiers else None
     except Exception as exc:
+        if "Timeout" in type(exc).__name__ or "Timeout" in str(exc):
+            _record_diag("network", "Timeout de Playwright en sierranevada.es")
+        else:
+            _record_diag("network", f"Error Playwright ({type(exc).__name__}) en sierranevada.es")
         if browser.debug:
             print(f"  [DEBUG sierra-nevada EXC] {type(exc).__name__}: {exc}")
         return None
@@ -1605,12 +1734,16 @@ def main() -> None:
     if not isinstance(prev_resorts, dict):
         prev_resorts = {}
 
-    shared_cache: dict[str, dict[str, Any] | None] = {}
+    shared_cache: dict[str, tuple[dict[str, Any] | None, list[tuple[str, str]]]] = {}
 
     def get_shared(key: str, fn) -> dict[str, Any] | None:
         if key not in shared_cache:
-            shared_cache[key] = fn()
-        return shared_cache[key]
+            _reset_diag()
+            res = fn()
+            shared_cache[key] = (res, list(_ATTEMPT_DIAG))
+        else:
+            _ATTEMPT_DIAG.extend(shared_cache[key][1])
+        return shared_cache[key][0]
 
     dynamic_browser_ids = {
         "formigal-panticosa",
@@ -1714,6 +1847,7 @@ def main() -> None:
     off_season_count = 0
     skipped_closed_ids: list[str] = []
     failed_ids: list[str] = []
+    miss_details: list[dict[str, Any]] = []
 
     all_ids = sorted(set(scrapers.keys()) | set(prev_resorts.keys()))
     try:
@@ -1742,12 +1876,33 @@ def main() -> None:
 
             scraped = None
             if rid in scrapers:
+                _reset_diag()
                 try:
                     scraped = scrapers[rid]()
                 except Exception as exc:
+                    _record_diag("network", f"Excepción {type(exc).__name__}: {str(exc)[:80]}")
                     if args.debug:
                         print(f"  [ERROR] {rid}: {exc}")
                     scraped = None
+
+                # Reintento único para tiendas dinámicas JS si falló por carga/red puntual
+                if (
+                    scraped is None
+                    and rid in dynamic_browser_ids
+                    and browser.enabled
+                    and not browser._failed
+                ):
+                    first_cat, _ = _summarize_miss_diag()
+                    if first_cat != "no_sale":
+                        if args.debug:
+                            print(f"  [RETRY] {rid} tras 3s ({first_cat})...")
+                        time.sleep(3.0)
+                        _reset_diag()
+                        try:
+                            scraped = scrapers[rid]()
+                        except Exception as exc:
+                            _record_diag("network", f"Excepción en reintento {type(exc).__name__}: {str(exc)[:70]}")
+                            scraped = None
 
             clean_tiers = sanitize_tiers(scraped.get("tiers") if isinstance(scraped, dict) else None)
             if scraped and clean_tiers:
@@ -1813,8 +1968,19 @@ def main() -> None:
                 failed_ids.append(rid)
                 prev_misses = int(prev.get("consecutiveMisses") or 0)
                 misses_now = prev_misses + 1
+                miss_cat, miss_reason = _summarize_miss_diag()
+                last_ok_date = prev.get("updatedDate") or "sin datos"
+                miss_details.append({
+                    "id": rid,
+                    "consecutiveMisses": misses_now,
+                    "lastOkDate": last_ok_date,
+                    "category": miss_cat,
+                    "reason": miss_reason,
+                })
                 if args.debug:
-                    print(f"  [MISS] {rid} (fallos seguidos={misses_now}) -> mantiene fallback/previo")
+                    print(
+                        f"  [MISS] {rid} (fallos seguidos={misses_now}) | {miss_reason}"
+                    )
                 kept = dict(prev) if prev else {}
                 if prev_standard:
                     kept["lastSeasonStandard"] = prev_standard
@@ -1839,16 +2005,7 @@ def main() -> None:
     OUT_PATH.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     # Reporte de salud para alerta automática en GitHub Actions (fuera del repo git)
-    persistent_misses = []
-    for rid in failed_ids:
-        entry = resorts_out.get(rid) or {}
-        cm = int(entry.get("consecutiveMisses") or 1)
-        if cm >= 3:
-            persistent_misses.append({
-                "id": rid,
-                "consecutiveMisses": cm,
-                "lastOkDate": entry.get("updatedDate") or "sin datos",
-            })
+    persistent_misses = [d for d in miss_details if d["consecutiveMisses"] >= 3]
 
     browser_failed = bool(args.use_browser and browser._failed)
     alert_needed = browser_failed or len(persistent_misses) > 0 or len(failed_ids) >= 3
@@ -1864,6 +2021,7 @@ def main() -> None:
         "missedCount": len(failed_ids),
         "currentMisses": failed_ids,
         "persistentMisses": persistent_misses,
+        "missDetails": miss_details,
     }
     try:
         alert_path = Path("/tmp/forfaits_alert.json") if os.name != "nt" else Path(os.environ.get("TEMP", ".")) / "forfaits_alert.json"

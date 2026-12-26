@@ -78,9 +78,9 @@ class MainActivity : FlutterActivity() {
                 "getAppVersion" -> {
                     try {
                         val pInfo = packageManager.getPackageInfo(packageName, 0)
-                        result.success(pInfo.versionName ?: "1.4.14")
+                        result.success(pInfo.versionName ?: "1.4.15")
                     } catch (_: Exception) {
-                        result.success("1.4.14")
+                        result.success("1.4.15")
                     }
                 }
                 "hasLocationPermission" -> {

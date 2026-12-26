@@ -133,11 +133,34 @@ jobs:
               return;
             }
 
-            const rows = (report.currentMisses || []).map(id => {
-              const p = (report.persistentMisses || []).find(x => x.id === id);
-              const misses = p ? `${p.consecutiveMisses} seguidos` : '1-2';
-              const lastOk = p ? p.lastOkDate : 'reciente';
-              return `| \`${id}\` | ${misses} | ${lastOk} |`;
+            const details = Array.isArray(report.missDetails) && report.missDetails.length
+              ? report.missDetails
+              : (report.currentMisses || []).map(id => {
+                  const p = (report.persistentMisses || []).find(x => x.id === id);
+                  return {
+                    id,
+                    consecutiveMisses: p ? p.consecutiveMisses : 1,
+                    lastOkDate: p ? p.lastOkDate : 'sin datos',
+                    category: 'unknown',
+                    reason: 'Sin detalle adicional (ver log de Actions)',
+                  };
+                });
+
+            const parseCount = details.filter(d => d.category === 'parse_change').length;
+            const netBlockedCount = details.filter(d => d.category === 'network' || d.category === 'blocked').length;
+            const noSaleCount = details.filter(d => d.category === 'no_sale').length;
+
+            const diagSummaryParts = [];
+            if (parseCount > 0) diagSummaryParts.push(`🔍 Posible cambio en web: **${parseCount}**`);
+            if (netBlockedCount > 0) diagSummaryParts.push(`🌐 Red / timeout / bloqueo IP: **${netBlockedCount}**`);
+            if (noSaleCount > 0) diagSummaryParts.push(`📅 Sin venta disponible para esa fecha: **${noSaleCount}**`);
+
+            const rows = details.map(d => {
+              const n = Number(d.consecutiveMisses) || 1;
+              const misses = n >= 3 ? `**${n} seguidos**` : (n === 2 ? '2 seguidos' : '1');
+              const lastOk = d.lastOkDate || 'sin datos';
+              const reason = String(d.reason || 'Sin detalle').replace(/\|/g, '/').replace(/\r?\n/g, ' ');
+              return `| \`${d.id}\` | ${misses} | ${lastOk} | ${reason} |`;
             }).join('\n');
 
             const body = [
@@ -145,10 +168,11 @@ jobs:
               '',
               `- **Fecha objetivo:** \`${report.targetDate}\``,
               `- **Activas OK:** ${report.liveCount} · **Cerradas hoy (sin venta):** ${report.skippedClosedCount || 0} · **En fallo:** ${report.missedCount}`,
+              ...(diagSummaryParts.length ? [`- **Diagnóstico:** ${diagSummaryParts.join(' · ')}`] : []),
               ...(report.browserFailed ? ['- 🚨 **Navegador Playwright/Chrome falló al arrancar en CI.**'] : []),
               `- **Log completo de Actions:** ${runUrl}`,
               '',
-              ...(rows ? ['| Estación | Fallos | Último OK |', '|---|---|---|', rows, ''] : []),
+              ...(rows ? ['| Estación | Fallos seguidos | Último OK | Motivo detectado |', '|---|---|---|---|', rows, ''] : []),
               `cc @${owner}`,
               '',
               '_Este aviso salta si Playwright falla, si una estación abierta falla 3 pasadas seguidas (~24h) o si fallan 3+ estaciones a la vez. Se cerrará automáticamente cuando vuelva a funcionar._',

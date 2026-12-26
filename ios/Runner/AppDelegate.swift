@@ -87,7 +87,7 @@ import UserNotifications
       }
       switch call.method {
       case "getAppVersion":
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.14"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.15"
         result(version)
       case "hasLocationPermission":
         let mgr = self.locationManager ?? CLLocationManager()
@@ -623,7 +623,7 @@ import UserNotifications
 
     var req = URLRequest(url: url)
     req.timeoutInterval = 180
-    req.setValue("COTA-Snow-App/1.4.14", forHTTPHeaderField: "User-Agent")
+    req.setValue("COTA-Snow-App/1.4.15", forHTTPHeaderField: "User-Agent")
     if url.host?.contains("api.github.com") == true {
       req.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
     }
@@ -811,7 +811,7 @@ import UserNotifications
     let repo = (defaults.string(forKey: "cota_ios_bg_repo") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     let slug = repo.isEmpty ? "Aisasii12/cota-snow-tracker" : repo
     let token = (defaults.string(forKey: "cota_ios_bg_token") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.14"
+    let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.15"
 
     guard let url = URL(string: "https://api.github.com/repos/\(slug)/releases/latest") else {
       task.setTaskCompleted(success: false)

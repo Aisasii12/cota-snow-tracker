@@ -475,7 +475,7 @@ class TrafficService {
       final resp = await http.get(
         Uri.parse(url),
         headers: const {
-          'User-Agent': 'COTA-Snow-App/1.4.14',
+          'User-Agent': 'COTA-Snow-App/1.4.15',
           'Accept': 'application/xml, text/xml;q=0.9, */*;q=0.8',
         },
       ).timeout(const Duration(seconds: 16));
@@ -495,7 +495,7 @@ class TrafficService {
       final resp = await http.get(
         Uri.parse(_mobilitatUrl),
         headers: const {
-          'User-Agent': 'COTA-Snow-App/1.4.14',
+          'User-Agent': 'COTA-Snow-App/1.4.15',
           'Accept': 'application/json, text/plain, */*',
         },
       ).timeout(const Duration(seconds: 12));
@@ -514,7 +514,7 @@ class TrafficService {
       final resp = await http.get(
         Uri.parse(_fgcNuriaUrl),
         headers: const {
-          'User-Agent': 'COTA-Snow-App/1.4.14',
+          'User-Agent': 'COTA-Snow-App/1.4.15',
           'Accept': 'application/json, text/plain, */*',
         },
       ).timeout(const Duration(seconds: 12));
