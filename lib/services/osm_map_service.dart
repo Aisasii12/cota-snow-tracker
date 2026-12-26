@@ -210,8 +210,12 @@ class OsmMapService {
     'grandvalira': {'1122964916'}, // Martin Bonis (Porté-Puymorens)
   };
 
-  /// Remontes desmantelados, cerrados o fuera del encuadre esquiable.
+  /// Remontes desmantelados, cerrados, duplicados sin nombre o de estaciones vecinas.
   static const Map<String, Set<String>> _ignoredLiftIds = {
+    'astun': {
+      '1074007005', // Duplicado sin nombre en base
+      '1387991144', // Telecabina Astún-Candanchú (externo)
+    },
     'boi-taull': {'1554552741'}, // Unfinished Uni-G detachable quad Vall Fosca
     'cerler': {'1503685096'}, // Telecabina Benasque - Cerler
     'la-molina': {'393890764', '393890765'}, // Antiguo Telesilla Turó de la Perdiu (cerrado)
@@ -222,16 +226,60 @@ class OsmMapService {
       '153175077', // Telecadira l'Estivella
       '153175079', // Telesquí els Carbassers
     },
+    'vall-de-nuria': {'206017771', '259979656'}, // Duplicados sin nombre en debutantes
   };
 
-  /// Límite este (longitud máxima) para recortar estaciones vecinas coladas en OSM.
-  static const Map<String, double> _resortMaxLon = {
-    'larra-belagua': -0.757, // Excluye la estación francesa vecina
+  /// Recorte geográfico (minLat, maxLat, minLon, maxLon) para excluir estaciones
+  /// vecinas que se colaron en el bbox de OpenStreetMap.
+  static const Map<String, ({double? minLat, double? maxLat, double? minLon, double? maxLon})>
+      _resortGeoClip = {
+    'fuentes-de-invierno': (
+      minLat: 43.050, // Excluye Cebolledo y Riopinos (San Isidro)
+      maxLat: null,
+      minLon: null,
+      maxLon: -5.388, // Excluye Salencias / La Raya (San Isidro)
+    ),
+    'larra-belagua': (
+      minLat: null,
+      maxLat: null,
+      minLon: null,
+      maxLon: -0.757, // Excluye la estación francesa vecina
+    ),
+    'masella': (
+      minLat: 42.330, // Excluye sector Comabella / Sant Jordi (La Molina)
+      maxLat: null,
+      minLon: null,
+      maxLon: 1.922, // Excluye sector El Llac / Cadí-Moixeró (La Molina)
+    ),
   };
 
-  static bool _exceedsMaxLon(List<List<double>> coords, double? maxLon) {
-    if (maxLon == null) return false;
-    return coords.any((pt) => pt[0] > maxLon);
+  static bool _isOutsideGeoClip(
+    List<List<double>> coords,
+    ({double? minLat, double? maxLat, double? minLon, double? maxLon})? clip,
+  ) {
+    if (clip == null) return false;
+    return coords.any((pt) {
+      final lon = pt[0];
+      final lat = pt[1];
+      if (clip.minLat != null && lat < clip.minLat!) return true;
+      if (clip.maxLat != null && lat > clip.maxLat!) return true;
+      if (clip.minLon != null && lon < clip.minLon!) return true;
+      if (clip.maxLon != null && lon > clip.maxLon!) return true;
+      return false;
+    });
+  }
+
+  static bool _isPointOutsideGeoClip(
+    double lon,
+    double lat,
+    ({double? minLat, double? maxLat, double? minLon, double? maxLon})? clip,
+  ) {
+    if (clip == null) return false;
+    if (clip.minLat != null && lat < clip.minLat!) return true;
+    if (clip.maxLat != null && lat > clip.maxLat!) return true;
+    if (clip.minLon != null && lon < clip.minLon!) return true;
+    if (clip.maxLon != null && lon > clip.maxLon!) return true;
+    return false;
   }
 
   static Future<void> _ensureLoaded() async {
@@ -501,7 +549,7 @@ class OsmMapService {
     final rawPistes = entry['pistes'] as List<dynamic>? ?? [];
     final overrides = _pisteOverrides[resort.id];
     final ignoredPistes = _ignoredPisteIds[resort.id];
-    final maxLon = _resortMaxLon[resort.id];
+    final geoClip = _resortGeoClip[resort.id];
     final hasAnyOriginalNamed = rawPistes.any(
       (p) => p is Map<String, dynamic> && ((p['n'] as String?) ?? '').trim().isNotEmpty,
     );
@@ -522,7 +570,7 @@ class OsmMapService {
           .map((pt) => [(pt[0] as num).toDouble(), (pt[1] as num).toDouble()])
           .toList();
       if (coords.length < 2) continue;
-      if (_exceedsMaxLon(coords, maxLon)) continue;
+      if (_isOutsideGeoClip(coords, geoClip)) continue;
       final lenKm = (p['l'] as num?)?.toDouble() ?? _polylineLengthKm(coords);
 
       if (ov?.isConnector == true) {
@@ -722,41 +770,45 @@ class OsmMapService {
 
     if (entry != null) {
       final ignoredLifts = _ignoredLiftIds[resort.id];
-      final maxLon = _resortMaxLon[resort.id];
+      final geoClip = _resortGeoClip[resort.id];
       final rawLifts = entry['lifts'] as List<dynamic>? ?? [];
-      for (int i = 0; i < rawLifts.length; i++) {
-        final l = rawLifts[i] as Map<String, dynamic>;
-        final liftId = (l['id'] ?? 'l$i').toString();
-        if (ignoredLifts != null && ignoredLifts.contains(liftId)) continue;
-        final coords = (l['c'] as List<dynamic>)
-            .map((pt) => [(pt[0] as num).toDouble(), (pt[1] as num).toDouble()])
-            .toList();
-        if (coords.length < 2) continue;
-        if (_exceedsMaxLon(coords, maxLon)) continue;
+      // En dominios nórdicos sin remontes (liftsTotal == 0) no cargamos remontes ajenos de OSM
+      if (resort.liftsTotal > 0) {
+        for (int i = 0; i < rawLifts.length; i++) {
+          final l = rawLifts[i] as Map<String, dynamic>;
+          final liftId = (l['id'] ?? 'l$i').toString();
+          if (ignoredLifts != null && ignoredLifts.contains(liftId)) continue;
+          final coords = (l['c'] as List<dynamic>)
+              .map((pt) => [(pt[0] as num).toDouble(), (pt[1] as num).toDouble()])
+              .toList();
+          if (coords.length < 2) continue;
+          if (_isOutsideGeoClip(coords, geoClip)) continue;
 
-        final type = (l['t'] as String?) ?? 'chair';
-        final rawName = (l['n'] as String? ?? '').trim();
-        lifts.add(OsmLift(
-          id: liftId,
-          name: rawName.isEmpty ? 'Remonte #${i + 1}' : rawName,
-          type: type,
-          coords: coords,
-          lengthKm: _polylineLengthKm(coords),
-          closingTime: closingTimeForLift(resort, type),
-        ));
+          final type = (l['t'] as String?) ?? 'chair';
+          final rawName = (l['n'] as String? ?? '').trim();
+          lifts.add(OsmLift(
+            id: liftId,
+            name: rawName.isEmpty ? 'Remonte #${i + 1}' : rawName,
+            type: type,
+            coords: coords,
+            lengthKm: _polylineLengthKm(coords),
+            closingTime: closingTimeForLift(resort, type),
+          ));
+        }
       }
 
       final rawPois = entry['pois'] as List<dynamic>? ?? [];
       for (int i = 0; i < rawPois.length; i++) {
         final po = rawPois[i] as Map<String, dynamic>;
         final lon = (po['x'] as num).toDouble();
-        if (maxLon != null && lon > maxLon) continue;
+        final lat = (po['y'] as num).toDouble();
+        if (_isPointOutsideGeoClip(lon, lat, geoClip)) continue;
         pois.add(OsmPoi(
           id: 'poi$i',
           type: (po['t'] as String?) ?? 'cafe',
           name: (po['n'] as String?) ?? 'Servicio',
           lon: lon,
-          lat: (po['y'] as num).toDouble(),
+          lat: lat,
         ));
       }
     }

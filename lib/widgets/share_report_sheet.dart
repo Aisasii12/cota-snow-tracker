@@ -38,10 +38,11 @@ class ShareReportSheet extends StatefulWidget {
       _ => 'Accesos abiertos',
     };
 
+    final liftsPart = r.liftsTotal > 0 ? ' · Remontes ${r.liftsOpen}/${r.liftsTotal}' : '';
     return 'COTA · ${r.name} (${r.location})\n'
         'Estado: $statusStr\n'
         'Espesor: ${r.snowDepthMin}–${r.snowDepthMax} cm (${r.snowQuality})\n'
-        'Pistas: ${r.pistesOpen}/${r.pistesTotal} · $kmOpen/$kmTot km\n'
+        'Pistas: ${r.pistesOpen}/${r.pistesTotal} · $kmOpen/$kmTot km$liftsPart\n'
         'Temp: ${r.temp.current}°C · Viento ${r.temp.windKmh} km/h · Cota ${r.temp.snowline} m\n'
         'Previsión: +${r.forecastNext24hCm} cm (24 h) · +${r.forecastNext7dCm} cm (7 d)\n'
         'Carreteras: $roadStr';
@@ -380,7 +381,7 @@ class _ShareReportSheetState extends State<ShareReportSheet> {
 
   Widget _buildExportableCard({required CotaPalette palette, required bool isStory}) {
     final r = widget.resort;
-    final isOpen = r.status.toLowerCase() != 'cerrada';
+    final isOpen = r.isOpenStatus;
     final kmPct = r.kmTotal > 0 ? (r.kmOpen / r.kmTotal).clamp(0.0, 1.0) : 0.0;
     final pistesPct = r.pistesTotal > 0 ? (r.pistesOpen / r.pistesTotal).clamp(0.0, 1.0) : 0.0;
     final previewDays = r.forecast.take(5).toList();

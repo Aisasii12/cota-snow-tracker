@@ -108,6 +108,28 @@ class SkiMap3DState extends State<SkiMap3D> {
     super.dispose();
   }
 
+  void _syncSimulatedUserPosIfNeeded({bool recenter = false}) {
+    final fg = widget.controller?.friendGroupService;
+    if (fg == null) return;
+    if (fg.isSimulating &&
+        fg.simulatedResortId == widget.resort.id &&
+        fg.simulatedUserPosition != null) {
+      final pos = fg.simulatedUserPosition!;
+      final match = GpsTrackMatcher.match(
+        lat: pos.lat,
+        lon: pos.lon,
+        resort: widget.resort,
+        osmData: _osmData,
+      );
+      _gpsEnabled = true;
+      _gpsError = null;
+      _userPos = pos;
+      _gpsMatch = match;
+      _pushGpsToWebView(pos, recenter: recenter);
+      _pushActiveGpsFeatureToWebView(match, force: true);
+    }
+  }
+
   void _onFriendsChanged() {
     if (!mounted) return;
     if (_selectedFriend != null) {
@@ -115,6 +137,7 @@ class SkiMap3DState extends State<SkiMap3D> {
       final refreshed = fg?.activeGroup?.members[_selectedFriend!.memberId];
       _selectedFriend = refreshed;
     }
+    _syncSimulatedUserPosIfNeeded(recenter: false);
     setState(() {});
     _pushFriendsToWebView();
   }
@@ -174,6 +197,9 @@ class SkiMap3DState extends State<SkiMap3D> {
             _webReady = true;
             _pushResortToWebView();
             _pushFriendsToWebView();
+            if (mounted) {
+              setState(() => _syncSimulatedUserPosIfNeeded(recenter: false));
+            }
             if (_gpsEnabled && _userPos != null) {
               _pushGpsToWebView(_userPos!, recenter: false);
               _pushActiveGpsFeatureToWebView(_gpsMatch, force: true);
@@ -223,6 +249,7 @@ class SkiMap3DState extends State<SkiMap3D> {
     if (_webReady) {
       _pushResortToWebView();
       _pushFriendsToWebView();
+      _syncSimulatedUserPosIfNeeded(recenter: false);
       if (_gpsEnabled) {
         _pushActiveGpsFeatureToWebView(recomputedMatch, force: true);
       }
@@ -641,39 +668,51 @@ class SkiMap3DState extends State<SkiMap3D> {
 
   void _openFullscreen() {
     widget.onTapHaptic?.call();
+    final ctrl = widget.controller;
+    final resortId = widget.resort.id;
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => Scaffold(
-          appBar: AppBar(
-            titleSpacing: 0,
-            title: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Mapa 3D · ${widget.resort.name}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+        builder: (_) {
+          Widget buildPage(BuildContext ctx, Resort r) => Scaffold(
+                appBar: AppBar(
+                  titleSpacing: 0,
+                  title: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Mapa 3D · ${r.name}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                      ),
+                      Text(
+                        '${r.pistesOpen}/${r.pistesTotal} pistas abiertas · Satélite 3D',
+                        style: monoStyle(ctx, size: 10, color: ctx.cota.textMuted),
+                      ),
+                    ],
+                  ),
                 ),
-                Text(
-                  '${widget.resort.pistesOpen}/${widget.resort.pistesTotal} pistas abiertas · Satélite 3D',
-                  style: monoStyle(context, size: 10, color: context.cota.textMuted),
+                body: SafeArea(
+                  child: Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: SkiMap3D(
+                      resort: r,
+                      controller: ctrl,
+                      fullscreen: true,
+                      onTapHaptic: widget.onTapHaptic,
+                    ),
+                  ),
                 ),
-              ],
-            ),
-          ),
-          body: SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.all(10),
-              child: SkiMap3D(
-                resort: widget.resort,
-                controller: widget.controller,
-                fullscreen: true,
-                onTapHaptic: widget.onTapHaptic,
-              ),
-            ),
-          ),
-        ),
+              );
+
+          if (ctrl != null) {
+            return ListenableBuilder(
+              listenable: ctrl,
+              builder: (ctx, _) => buildPage(ctx, ctrl.resortById(resortId) ?? widget.resort),
+            );
+          }
+          return Builder(builder: (ctx) => buildPage(ctx, widget.resort));
+        },
       ),
     );
   }
@@ -796,10 +835,23 @@ class SkiMap3DState extends State<SkiMap3D> {
     final listedPistes = allPistes.where((e) => !e.isConnector).toList();
     final allLifts = _osmData?.lifts ?? const <OsmLift>[];
     final allPois = _osmData?.pois ?? const <OsmPoi>[];
-    final openCount = listedPistes.where((e) => e.open).length;
-    final closedCount = listedPistes.length - openCount;
-    final openLiftsCount = allLifts.where((e) => e.open).length;
-    final closedLiftsCount = allLifts.length - openLiftsCount;
+
+    // Contadores unificados con el parte oficial de las tarjetas (abiertas + cerradas == total)
+    final osmOpenPistes = listedPistes.where((e) => e.open).length;
+    final totalPistes =
+        widget.resort.pistesTotal > 0 ? widget.resort.pistesTotal : listedPistes.length;
+    final openCount = widget.resort.pistesTotal > 0
+        ? (widget.resort.isOpenStatus ? widget.resort.pistesOpen.clamp(0, totalPistes) : 0)
+        : osmOpenPistes;
+    final closedCount = (totalPistes - openCount).clamp(0, totalPistes);
+
+    final osmOpenLifts = allLifts.where((e) => e.open).length;
+    final totalLifts =
+        widget.resort.liftsTotal > 0 ? widget.resort.liftsTotal : allLifts.length;
+    final openLiftsCount = widget.resort.liftsTotal > 0
+        ? (widget.resort.isOpenStatus ? widget.resort.liftsOpen.clamp(0, totalLifts) : 0)
+        : osmOpenLifts;
+    final closedLiftsCount = (totalLifts - openLiftsCount).clamp(0, totalLifts);
 
     final filteredPistes = listedPistes.where((e) {
       if (_openFilter == 'open') return e.open;
@@ -978,7 +1030,7 @@ class SkiMap3DState extends State<SkiMap3D> {
             child: Row(
               children: [
                 _toggleLayerChip(
-                  'Pistas (${listedPistes.length})',
+                  'Pistas ($totalPistes)',
                   Icons.downhill_skiing_rounded,
                   _showPistes,
                   () {
@@ -991,19 +1043,19 @@ class SkiMap3DState extends State<SkiMap3D> {
                   },
                 ),
                 const SizedBox(width: 6),
-                _statusFilterChip('Todas (${listedPistes.length})', 'all'),
+                _statusFilterChip('Todas ($totalPistes)', 'all'),
                 _statusFilterChip('Abiertas ($openCount)', 'open'),
                 _statusFilterChip('Cerradas ($closedCount)', 'closed'),
               ],
             ),
           ),
-          if (allLifts.isNotEmpty) ...[
+          if (totalLifts > 0) ...[
             const SizedBox(height: 7),
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: [
-                  _toggleLayerChip('Remontes (${allLifts.length})', Icons.cable_rounded, _showLifts, () {
+                  _toggleLayerChip('Remontes ($totalLifts)', Icons.cable_rounded, _showLifts, () {
                     widget.onTapHaptic?.call();
                     setState(() {
                       _showLifts = !_showLifts;
@@ -1012,7 +1064,7 @@ class SkiMap3DState extends State<SkiMap3D> {
                     _pushFiltersToWebView();
                   }),
                   const SizedBox(width: 6),
-                  _liftFilterChip('Todos (${allLifts.length})', 'all'),
+                  _liftFilterChip('Todos ($totalLifts)', 'all'),
                   _liftFilterChip('Abiertos ($openLiftsCount)', 'open'),
                   _liftFilterChip('Cerrados ($closedLiftsCount)', 'closed'),
                 ],

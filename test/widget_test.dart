@@ -933,6 +933,74 @@ void main() {
     expect(del1.ok, isTrue);
     expect(dbStore.containsKey(code1), isFalse);
     expect(svc.groups, isEmpty);
+
+    // 4. Modo simulación local (Ajustes -> Probar ubicación): no toca Firebase y restaura al detenerse
+    await svc.startSimulation(portAine);
+    expect(svc.isSimulating, isTrue);
+    expect(svc.trackingMode, FriendTrackingMode.activeInResort);
+    expect(svc.activeGroup?.code, 'DEMO01');
+    expect(svc.membersForResort(portAine, includeSelf: false).length, 3);
+    expect(svc.simulatedUserPosition, isNotNull);
+    svc.stepSimulationMovement();
+    svc.setSimulationOffline(true);
+    expect(svc.isOfflineFallback, isTrue);
+    await svc.stopSimulation();
+    expect(svc.isSimulating, isFalse);
+    expect(svc.groups, isEmpty);
+  });
+
+  test('Resort.normalizeConsistency and OSM geo-clipping keep cards, breakdown, history, and 3D map aligned', () async {
+    final fuentes = parsedResorts.firstWhere((r) => r.id == 'fuentes-de-invierno');
+    final fuentesOsm = await OsmMapService.loadForResort(fuentes);
+    expect(fuentesOsm.lifts.length, 5); // Sin remontes colados de San Isidro
+
+    final nuria = parsedResorts.firstWhere((r) => r.id == 'vall-de-nuria');
+    final nuriaOsm = await OsmMapService.loadForResort(nuria);
+    expect(nuriaOsm.lifts.length, 5); // Sin duplicados sin nombre
+
+    final larra = parsedResorts.firstWhere((r) => r.id == 'larra-belagua');
+    final larraOsm = await OsmMapService.loadForResort(larra);
+    expect(larraOsm.lifts, isEmpty); // Estación nórdica sin remontes ajenos
+
+    // normalizeConsistency reconcilia desglose, límites e histórico de hoy
+    final raw = await rootBundle.loadString('assets/data/resorts.json');
+    final copyList = (jsonDecode(raw) as List<dynamic>)
+        .map((e) => Resort.fromJson(e as Map<String, dynamic>))
+        .toList();
+    final testResort = copyList.firstWhere((r) => r.id == 'port-aine');
+    testResort.pistesTotal = 25;
+    testResort.pistesOpen = 12;
+    testResort.snowDepthMax = 90;
+    testResort.snowDepthMin = 120; // inconsistente > max
+    testResort.pistesBreakdown = PistesBreakdown(
+      green: [4, 5],
+      blue: [6, 10],
+      red: [6, 8],
+      black: [2, 2],
+    ); // suma 18 abiertas != 12
+    testResort.normalizeConsistency();
+    expect(testResort.snowDepthMin, 90);
+    final pb = testResort.pistesBreakdown;
+    expect(pb.green[0] + pb.blue[0] + pb.red[0] + pb.black[0], 12);
+    expect(pb.green[1] + pb.blue[1] + pb.red[1] + pb.black[1], 25);
+    expect(testResort.history30d.last.pistesOpen, 12);
+    expect(testResort.history30d.last.snowDepthCm, 90);
+
+    // Estación cerrada -> 0 abiertas en tarjetas, desglose, remontes y km
+    testResort.status = 'Cerrada';
+    testResort.liftsOpen = 5;
+    testResort.kmOpen = 12.0;
+    testResort.normalizeConsistency();
+    expect(testResort.pistesOpen, 0);
+    expect(testResort.liftsOpen, 0);
+    expect(testResort.kmOpen, 0.0);
+    expect(
+      testResort.pistesBreakdown.green[0] +
+          testResort.pistesBreakdown.blue[0] +
+          testResort.pistesBreakdown.red[0] +
+          testResort.pistesBreakdown.black[0],
+      0,
+    );
   });
 
   testWidgets('HomeScreen, DetailScreen, ElevationWeatherCard, Settings, SkiMap3D and ShareReportSheet render with zero overflows on 360dp phone',
@@ -1192,6 +1260,9 @@ void main() {
     expect(find.textContaining('Cafeterías'), findsOneWidget);
     expect(find.textContaining('Alquiler'), findsOneWidget);
     expect(find.textContaining('offline'), findsOneWidget);
+    expect(find.text('Todas (${baqueira.pistesTotal})'), findsOneWidget);
+    expect(find.text('Abiertas (${baqueira.pistesOpen})'), findsOneWidget);
+    expect(find.text('Cerradas (${baqueira.pistesTotal - baqueira.pistesOpen})'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     // ShareReportSheet (Postal 4:5 and Story 9:16)

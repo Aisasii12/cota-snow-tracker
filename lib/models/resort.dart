@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import '../services/live_piste_status_service.dart';
 
 class TempInfo {
@@ -819,6 +820,161 @@ class Resort {
     return isStatusUnconfirmed ? '$base (sin confirmar)' : base;
   }
 
+  /// Garantiza coherencia estricta entre estado abierta/cerrada, pistas abiertas/totales,
+  /// desglose por colores (Verdes+Azules+Rojas+Negras), remontes, km, espesor, temperatura
+  /// y el punto de hoy del histórico de 30 días.
+  void normalizeConsistency() {
+    if (pistesTotal < 0) pistesTotal = 0;
+    if (liftsTotal < 0) liftsTotal = 0;
+    if (kmTotal < 0) kmTotal = 0.0;
+    if (snowDepthMax < 0) snowDepthMax = 0;
+
+    if (!isOpenStatus) {
+      pistesOpen = 0;
+      liftsOpen = 0;
+      kmOpen = 0.0;
+      kmOpenAvailable = true;
+      kmOpenEstimated = false;
+    } else {
+      if (pistesTotal > 0) {
+        pistesOpen = pistesOpen.clamp(0, pistesTotal);
+      } else if (pistesOpen < 0) {
+        pistesOpen = 0;
+      }
+      if (liftsTotal > 0) {
+        liftsOpen = liftsOpen.clamp(0, liftsTotal);
+      } else {
+        liftsOpen = 0;
+      }
+      if (kmTotal > 0) {
+        kmOpen = kmOpen.clamp(0.0, kmTotal);
+      } else if (kmOpen < 0) {
+        kmOpen = 0.0;
+      }
+    }
+
+    snowDepthMin = snowDepthMin.clamp(0, snowDepthMax);
+    if (temp.min > temp.current) temp.min = temp.current;
+    if (temp.max < temp.current) temp.max = temp.current;
+
+    // Reconcilia totales y abiertas del desglose por colores con pistesOpen / pistesTotal
+    final pb = pistesBreakdown;
+    final totals = [
+      math.max(0, pb.green[1]),
+      math.max(0, pb.blue[1]),
+      math.max(0, pb.red[1]),
+      math.max(0, pb.black[1]),
+    ];
+    final opens = [
+      math.max(0, pb.green[0]),
+      math.max(0, pb.blue[0]),
+      math.max(0, pb.red[0]),
+      math.max(0, pb.black[0]),
+    ];
+
+    int sumTot = totals.fold(0, (a, b) => a + b);
+    if (pistesTotal > 0 && sumTot > 0 && sumTot != pistesTotal) {
+      final scaled = List<int>.generate(
+        4,
+        (i) => ((totals[i] * pistesTotal) / sumTot).round(),
+      );
+      int diff = pistesTotal - scaled.fold(0, (a, b) => a + b);
+      int guard = 0;
+      while (diff != 0 && guard < 200) {
+        guard++;
+        if (diff > 0) {
+          // Suma al color con mayor peso original
+          int best = 0;
+          for (int i = 1; i < 4; i++) {
+            if (totals[i] > totals[best]) best = i;
+          }
+          scaled[best]++;
+          diff--;
+        } else {
+          int best = -1;
+          for (int i = 3; i >= 0; i--) {
+            if (scaled[i] > 0 && (best == -1 || scaled[i] > scaled[best])) {
+              best = i;
+            }
+          }
+          if (best == -1) break;
+          scaled[best]--;
+          diff++;
+        }
+      }
+      for (int i = 0; i < 4; i++) {
+        totals[i] = scaled[i];
+      }
+      sumTot = pistesTotal;
+    }
+
+    if (pistesOpen <= 0 || !isOpenStatus) {
+      for (int i = 0; i < 4; i++) {
+        opens[i] = 0;
+      }
+    } else if (sumTot > 0) {
+      for (int i = 0; i < 4; i++) {
+        opens[i] = opens[i].clamp(0, totals[i]);
+      }
+      final targetOpen = pistesOpen.clamp(0, sumTot);
+      int curOpen = opens.fold(0, (a, b) => a + b);
+      int guard = 0;
+      while (curOpen != targetOpen && guard < 300) {
+        guard++;
+        if (curOpen < targetOpen) {
+          bool added = false;
+          for (int i = 0; i < 4 && curOpen < targetOpen; i++) {
+            if (opens[i] < totals[i]) {
+              opens[i]++;
+              curOpen++;
+              added = true;
+            }
+          }
+          if (!added) break;
+        } else {
+          bool removed = false;
+          for (int i = 3; i >= 0 && curOpen > targetOpen; i--) {
+            if (opens[i] > 0) {
+              opens[i]--;
+              curOpen--;
+              removed = true;
+            }
+          }
+          if (!removed) break;
+        }
+      }
+    }
+
+    pistesBreakdown = PistesBreakdown(
+      green: [opens[0], totals[0]],
+      blue: [opens[1], totals[1]],
+      red: [opens[2], totals[2]],
+      black: [opens[3], totals[3]],
+    );
+
+    // Mantiene el punto "Hoy" (daysAgo == 0) del histórico de 30 días coherente con las tarjetas
+    if (history30d.isNotEmpty && history30d.last.daysAgo == 0) {
+      final last = history30d.last;
+      final nextKm = kmOpenAvailable ? kmOpen : last.kmOpen;
+      if (last.snowDepthCm != snowDepthMax ||
+          last.pistesOpen != pistesOpen ||
+          (kmOpenAvailable && (last.kmOpen - nextKm).abs() > 0.05)) {
+        history30d = [
+          ...history30d.sublist(0, history30d.length - 1),
+          HistoryPoint(
+            daysAgo: 0,
+            snowDepthCm: snowDepthMax,
+            kmOpen: nextKm,
+            pistesOpen: pistesOpen,
+            snowfallCm: last.snowfallCm,
+            isEstimated: last.isEstimated,
+            kmEstimated: kmOpenAvailable ? kmOpenEstimated : last.kmEstimated,
+          ),
+        ];
+      }
+    }
+  }
+
   /// Instantánea ligera de los datos dinámicos recibidos en vivo (excluye metadatos estáticos).
   Map<String, dynamic> toCachedSnapshot() => {
         'status': status,
@@ -968,6 +1124,7 @@ class Resort {
         }
       }
     }
+    normalizeConsistency();
   }
 
   /// Returns live 3-elevation Open-Meteo data for [band] ('base' | 'mid' | 'summit'),

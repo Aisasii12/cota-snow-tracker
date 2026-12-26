@@ -1772,6 +1772,24 @@ def main() -> None:
                 }
                 if args.debug:
                     print(f"  [OK] {rid} ({scraped.get('source')}): {clean_tiers}")
+            elif (
+                rid in dynamic_browser_ids
+                and not is_tomorrow
+                and now_madrid.hour >= 14
+                and prev.get("mode") == "live_official"
+                and prev.get("targetDate") == today_iso
+                and not prev.get("stale")
+                and sanitize_tiers(prev.get("tiers"))
+            ):
+                # Por la tarde (14:00-16:59) algunas tiendas dinámicas (Aramón/Grandvalira)
+                # cierran la venta del forfait del mismo día: conservamos el precio real
+                # obtenido esta mañana sin disparar una falsa alarma.
+                live_count += 1
+                kept = dict(prev)
+                kept["consecutiveMisses"] = 0
+                resorts_out[rid] = kept
+                if args.debug:
+                    print(f"  [AFTERNOON_KEEP] {rid} (venta del mismo día cerrada por la tarde -> mantiene precio de hoy)")
             elif rid in dynamic_browser_ids and is_resort_temporarily_closed(
                 rid, today_iso, history_resorts
             ):

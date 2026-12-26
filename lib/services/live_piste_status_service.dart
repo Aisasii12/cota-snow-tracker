@@ -19,6 +19,13 @@ class LivePisteLiftReport {
   /// source, so any unmatched named item is genuinely closed.
   final bool openListOnly;
 
+  /// Optional exact item-level official counts when the source provides a clean,
+  /// complete list of pistes and lifts separately (e.g. FGC Open Data, Spotlio, Candanchú).
+  final int? officialPistesOpen;
+  final int? officialPistesTotal;
+  final int? officialLiftsOpen;
+  final int? officialLiftsTotal;
+
   final DateTime fetchedAt;
 
   const LivePisteLiftReport({
@@ -28,6 +35,10 @@ class LivePisteLiftReport {
     required this.lifts,
     this.liftClosingTimes = const {},
     this.openListOnly = false,
+    this.officialPistesOpen,
+    this.officialPistesTotal,
+    this.officialLiftsOpen,
+    this.officialLiftsTotal,
     required this.fetchedAt,
   });
 
@@ -362,6 +373,8 @@ class LivePisteStatusService {
         if (rid == null) continue;
 
         final pistes = <String, bool>{};
+        int fgcPistesOpen = 0;
+        int fgcPistesTotal = 0;
         final slopes = decodeMaybeString(rec['skislopes']);
         if (slopes is List) {
           for (final item in slopes) {
@@ -371,6 +384,8 @@ class LivePisteStatusService {
                 item['is_open'] == true;
             final slope = item['skislope'];
             if (slope is! Map) continue;
+            fgcPistesTotal++;
+            if (isOpen) fgcPistesOpen++;
             final names = slope['name'];
             if (names is Map) {
               for (final lang in const ['ca', 'es', 'en']) {
@@ -384,6 +399,8 @@ class LivePisteStatusService {
 
         final lifts = <String, bool>{};
         final closingTimes = <String, String>{};
+        int fgcLiftsOpen = 0;
+        int fgcLiftsTotal = 0;
         final rawLifts = decodeMaybeString(rec['skilifts']);
         if (rawLifts is List) {
           for (final item in rawLifts) {
@@ -393,6 +410,8 @@ class LivePisteStatusService {
                 item['is_open'] == true;
             final lift = item['skilift'];
             if (lift is! Map) continue;
+            fgcLiftsTotal++;
+            if (isOpen) fgcLiftsOpen++;
             final sections = lift['sections'];
             if (sections is List) {
               for (final sec in sections) {
@@ -424,6 +443,10 @@ class LivePisteStatusService {
             pistes: pistes,
             lifts: lifts,
             liftClosingTimes: closingTimes,
+            officialPistesOpen: fgcPistesTotal > 0 ? fgcPistesOpen : null,
+            officialPistesTotal: fgcPistesTotal > 0 ? fgcPistesTotal : null,
+            officialLiftsOpen: fgcLiftsTotal > 0 ? fgcLiftsOpen : null,
+            officialLiftsTotal: fgcLiftsTotal > 0 ? fgcLiftsTotal : null,
             fetchedAt: now,
           );
         }

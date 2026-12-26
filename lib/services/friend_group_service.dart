@@ -77,6 +77,24 @@ class FriendGroupService extends ChangeNotifier {
   double? nearestResortDistKm;
   String? lastNotice;
 
+  // Modo simulación local (Ajustes -> Probar ubicación y grupo en pistas).
+  // No escribe en SharedPreferences ni en Firebase; restaura todo al detenerse.
+  bool isSimulating = false;
+  String? simulatedResortId;
+  GpsPosition? simulatedUserPosition;
+  int _simStep = 0;
+  List<List<List<double>>> _simTrackCoords = const [];
+  List<FriendGroup>? _savedRealGroups;
+  String? _savedRealActiveCode;
+  FriendTrackingMode? _savedRealMode;
+  bool? _savedRealOffline;
+  String? _savedRealResortId;
+  String? _savedRealResortName;
+  String? _savedRealPisteOrLift;
+  String? _savedRealNearestId;
+  String? _savedRealNearestName;
+  double? _savedRealNearestDistKm;
+
   StreamSubscription<GpsPosition>? _gpsSub;
   StreamSubscription<String>? _gpsErrSub;
   Timer? _presenceTimer;
@@ -322,6 +340,7 @@ class FriendGroupService extends ChangeNotifier {
   }
 
   Future<void> _persist() async {
+    if (isSimulating) return;
     final p = _prefs;
     if (p == null) return;
     await p.setString('cota_friend_device_id', deviceId);
@@ -648,6 +667,13 @@ class FriendGroupService extends ChangeNotifier {
   /// Elimina completamente el grupo en Firebase (solo disponible para el creador).
   Future<FriendGroupActionResult> deleteGroup(String code) async {
     final norm = normalizeGroupCode(code);
+    if (isSimulating && norm == 'DEMO01') {
+      await stopSimulation();
+      return const FriendGroupActionResult(
+        ok: true,
+        message: 'Simulación de prueba detenida.',
+      );
+    }
     final idx = groups.indexWhere((g) => g.code == norm);
     if (idx < 0) {
       return const FriendGroupActionResult(ok: false, message: 'Grupo no encontrado.');
@@ -693,6 +719,13 @@ class FriendGroupService extends ChangeNotifier {
   /// Sale del grupo (elimina únicamente tu miembro en Firebase y lo quita de este móvil).
   Future<FriendGroupActionResult> leaveGroup(String code) async {
     final norm = normalizeGroupCode(code);
+    if (isSimulating && norm == 'DEMO01') {
+      await stopSimulation();
+      return const FriendGroupActionResult(
+        ok: true,
+        message: 'Simulación de prueba detenida.',
+      );
+    }
     final idx = groups.indexWhere((g) => g.code == norm);
     if (idx < 0) {
       return const FriendGroupActionResult(ok: false, message: 'Grupo no encontrado.');
@@ -742,6 +775,7 @@ class FriendGroupService extends ChangeNotifier {
 
   /// Sincronización puntual por HTTP REST; si falla mantiene la última ubicación cacheada.
   Future<bool> refreshActiveGroupOnce() async {
+    if (isSimulating) return !isOfflineFallback;
     final g = activeGroup;
     if (g == null || !isBackendConfigured) return false;
 
@@ -1062,6 +1096,7 @@ class FriendGroupService extends ChangeNotifier {
   /// - Dentro de una estación (<= 12 km): activa el GPS en tiempo real para el grupo.
   /// - Fuera de estaciones: apaga/mantiene apagado el GPS para no gastar batería.
   Future<void> evaluateResortPresence({bool requestPermissionIfNeeded = false}) async {
+    if (isSimulating) return;
     if (groups.isEmpty) {
       await _stopActiveResortGps();
       trackingMode = FriendTrackingMode.idleNoGroups;
@@ -1303,8 +1338,259 @@ class FriendGroupService extends ChangeNotifier {
     }
   }
 
+  /// Inicia una simulación local completa en [resort] (sin tocar Firebase ni GPS real):
+  /// activa el modo EN PISTAS (botón verde animado) y coloca 3 amigos sobre pistas/remontes reales.
+  Future<void> startSimulation(Resort resort) async {
+    if (!isSimulating) {
+      _savedRealGroups = List<FriendGroup>.from(groups);
+      _savedRealActiveCode = activeGroupCode;
+      _savedRealMode = trackingMode;
+      _savedRealOffline = isOfflineFallback;
+      _savedRealResortId = currentResortId;
+      _savedRealResortName = currentResortName;
+      _savedRealPisteOrLift = currentPisteOrLift;
+      _savedRealNearestId = nearestResortId;
+      _savedRealNearestName = nearestResortName;
+      _savedRealNearestDistKm = nearestResortDistKm;
+    }
+
+    _presenceTimer?.cancel();
+    await _stopRealtimeListener();
+    await _stopActiveResortGps();
+
+    final osm = await OsmMapService.loadForResort(resort);
+    final openPistes = osm.pistes.where((p) => !p.isConnector && p.open && p.coords.length >= 2).toList();
+    final anyPistes = osm.pistes.where((p) => !p.isConnector && p.coords.length >= 2).toList();
+    final tracks = openPistes.length >= 4 ? openPistes : anyPistes;
+    final lifts = osm.lifts.where((l) => l.coords.length >= 2).toList();
+
+    List<List<double>> fallbackTrack(double dLon, double dLat) => [
+          [resort.lon + dLon, resort.lat + dLat],
+          [resort.lon + dLon + 0.0012, resort.lat + dLat - 0.0009],
+          [resort.lon + dLon + 0.0024, resort.lat + dLat - 0.0018],
+        ];
+
+    final meTrack = tracks.isNotEmpty ? tracks[0].coords : fallbackTrack(0.0, 0.0);
+    final carlosTrack = tracks.length > 1 ? tracks[1].coords : fallbackTrack(0.0020, 0.0014);
+    final lauraTrack = lifts.isNotEmpty
+        ? lifts[0].coords
+        : (tracks.length > 2 ? tracks[2].coords : fallbackTrack(-0.0022, 0.0012));
+    final marcosTrack = tracks.length > 3 ? tracks[3].coords : fallbackTrack(0.0018, -0.0022);
+
+    _simTrackCoords = [meTrack, carlosTrack, lauraTrack, marcosTrack];
+    _simStep = 0;
+
+    final mePt = meTrack[meTrack.length ~/ 2];
+    final carlosPt = carlosTrack[carlosTrack.length ~/ 2];
+    final lauraPt = lauraTrack[lauraTrack.length ~/ 2];
+    final marcosPt = marcosTrack[marcosTrack.length ~/ 2];
+
+    final meLabel = tracks.isNotEmpty ? 'Pista ${tracks[0].name}' : 'Zona central';
+    final carlosLabel = tracks.length > 1 ? 'Pista ${tracks[1].name}' : 'Sector norte';
+    final lauraLabel = lifts.isNotEmpty
+        ? GpsTrackMatcher.formatLiftName(lifts[0])
+        : (tracks.length > 2 ? 'Pista ${tracks[2].name}' : 'Sector oeste');
+    final marcosLabel = tracks.length > 3 ? 'Pista ${tracks[3].name}' : 'Zona baja';
+
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final myName = displayName.isEmpty ? 'Tú' : displayName;
+    final midAlt = resort.elevationMid.toDouble();
+    final hiAlt = ((resort.elevationMid + resort.elevationMax) / 2).roundToDouble();
+    final lowAlt = ((resort.elevationMin + resort.elevationMid) / 2).roundToDouble();
+
+    simulatedUserPosition = GpsPosition(
+      lat: mePt[1],
+      lon: mePt[0],
+      altitudeM: midAlt,
+      accuracyM: 6.0,
+      speedKmh: 24.0,
+      timestamp: DateTime.now(),
+    );
+
+    final demoMembers = <String, FriendMemberLocation>{
+      deviceId: FriendMemberLocation(
+        memberId: deviceId,
+        name: myName,
+        colorHex: avatarColorHex,
+        lat: mePt[1],
+        lon: mePt[0],
+        altitudeM: midAlt,
+        accuracyM: 6.0,
+        resortId: resort.id,
+        resortName: resort.name,
+        pisteOrLift: meLabel,
+        updatedAtMs: nowMs,
+        joinedAtMs: nowMs - 3600000,
+      ),
+      'sim_carlos': FriendMemberLocation(
+        memberId: 'sim_carlos',
+        name: 'Carlos',
+        colorHex: '#EC4899',
+        lat: carlosPt[1],
+        lon: carlosPt[0],
+        altitudeM: hiAlt,
+        accuracyM: 8.0,
+        resortId: resort.id,
+        resortName: resort.name,
+        pisteOrLift: carlosLabel,
+        updatedAtMs: nowMs - 15 * 1000,
+        joinedAtMs: nowMs - 3600000,
+      ),
+      'sim_laura': FriendMemberLocation(
+        memberId: 'sim_laura',
+        name: 'Laura',
+        colorHex: '#06B6D4',
+        lat: lauraPt[1],
+        lon: lauraPt[0],
+        altitudeM: midAlt + 65,
+        accuracyM: 9.0,
+        resortId: resort.id,
+        resortName: resort.name,
+        pisteOrLift: lauraLabel,
+        updatedAtMs: nowMs - 40 * 1000,
+        joinedAtMs: nowMs - 3600000,
+      ),
+      'sim_marcos': FriendMemberLocation(
+        memberId: 'sim_marcos',
+        name: 'Marcos',
+        colorHex: '#F97316',
+        lat: marcosPt[1],
+        lon: marcosPt[0],
+        altitudeM: lowAlt,
+        accuracyM: 18.0,
+        resortId: resort.id,
+        resortName: resort.name,
+        pisteOrLift: marcosLabel,
+        updatedAtMs: nowMs - 14 * 60 * 1000, // Última ubicación (sin señal hace 14 min)
+        joinedAtMs: nowMs - 3600000,
+      ),
+    };
+
+    isSimulating = true;
+    simulatedResortId = resort.id;
+    isOfflineFallback = false;
+    trackingMode = FriendTrackingMode.activeInResort;
+    currentResortId = resort.id;
+    currentResortName = resort.name;
+    currentPisteOrLift = meLabel;
+    nearestResortId = resort.id;
+    nearestResortName = resort.name;
+    nearestResortDistKm = 0.0;
+    groups = [
+      FriendGroup(
+        code: 'DEMO01',
+        name: 'Prueba · ${resort.name}',
+        creatorId: deviceId,
+        createdAtMs: nowMs,
+        members: demoMembers,
+        lastSyncedAtMs: nowMs,
+      ),
+    ];
+    activeGroupCode = 'DEMO01';
+    notifyListeners();
+  }
+
+  /// Avanza a los amigos simulados (y tu posición) a lo largo de sus pistas reales.
+  void stepSimulationMovement() {
+    if (!isSimulating || groups.isEmpty || _simTrackCoords.length < 3) return;
+    _simStep++;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final grp = groups.first;
+    final members = Map<String, FriendMemberLocation>.from(grp.members);
+
+    List<double> pointAlong(List<List<double>> coords, int step) {
+      if (coords.length <= 1) return coords.first;
+      final period = (coords.length - 1) * 2;
+      final pos = step % period;
+      final idx = pos < coords.length ? pos : period - pos;
+      return coords[idx.clamp(0, coords.length - 1)];
+    }
+
+    final mePt = pointAlong(_simTrackCoords[0], _simStep + (_simTrackCoords[0].length ~/ 2));
+    final carlosPt = pointAlong(_simTrackCoords[1], _simStep + (_simTrackCoords[1].length ~/ 2));
+    final lauraPt = pointAlong(_simTrackCoords[2], _simStep + (_simTrackCoords[2].length ~/ 2));
+
+    simulatedUserPosition = GpsPosition(
+      lat: mePt[1],
+      lon: mePt[0],
+      altitudeM: simulatedUserPosition?.altitudeM,
+      accuracyM: 6.0,
+      speedKmh: 28.0,
+      timestamp: DateTime.now(),
+    );
+
+    if (members[deviceId] != null) {
+      members[deviceId] = members[deviceId]!.copyWith(
+        lat: mePt[1],
+        lon: mePt[0],
+        updatedAtMs: nowMs,
+      );
+    }
+    if (members['sim_carlos'] != null) {
+      members['sim_carlos'] = members['sim_carlos']!.copyWith(
+        lat: carlosPt[1],
+        lon: carlosPt[0],
+        updatedAtMs: nowMs,
+      );
+    }
+    if (members['sim_laura'] != null) {
+      members['sim_laura'] = members['sim_laura']!.copyWith(
+        lat: lauraPt[1],
+        lon: lauraPt[0],
+        updatedAtMs: nowMs - 10 * 1000,
+      );
+    }
+
+    groups = [grp.copyWith(members: members, lastSyncedAtMs: nowMs)];
+    notifyListeners();
+  }
+
+  void setSimulationOffline(bool offline) {
+    if (!isSimulating) return;
+    isOfflineFallback = offline;
+    notifyListeners();
+  }
+
+  Future<void> stopSimulation() async {
+    if (!isSimulating) return;
+    isSimulating = false;
+    simulatedResortId = null;
+    simulatedUserPosition = null;
+    _simTrackCoords = const [];
+    _simStep = 0;
+
+    groups = _savedRealGroups ?? [];
+    activeGroupCode = _savedRealActiveCode;
+    trackingMode = _savedRealMode ?? FriendTrackingMode.idleNoGroups;
+    isOfflineFallback = _savedRealOffline ?? false;
+    currentResortId = _savedRealResortId;
+    currentResortName = _savedRealResortName;
+    currentPisteOrLift = _savedRealPisteOrLift;
+    nearestResortId = _savedRealNearestId;
+    nearestResortName = _savedRealNearestName;
+    nearestResortDistKm = _savedRealNearestDistKm;
+
+    _savedRealGroups = null;
+    _savedRealActiveCode = null;
+    _savedRealMode = null;
+    _savedRealOffline = null;
+
+    _recomputeIdleMode();
+    notifyListeners();
+
+    if (groups.isNotEmpty && isBackendConfigured && _isForeground) {
+      unawaited(refreshActiveGroupOnce());
+      _startRealtimeListener();
+      _startPresenceScheduler();
+      if (sharingEnabled) {
+        unawaited(evaluateResortPresence(requestPermissionIfNeeded: false));
+      }
+    }
+  }
+
   void onAppResumed() {
     _isForeground = true;
+    if (isSimulating) return;
     if (groups.isNotEmpty && isBackendConfigured) {
       unawaited(refreshActiveGroupOnce());
       _startRealtimeListener();
@@ -1317,6 +1603,7 @@ class FriendGroupService extends ChangeNotifier {
 
   void onAppPaused() {
     _isForeground = false;
+    if (isSimulating) return;
     _presenceTimer?.cancel();
     unawaited(_stopRealtimeListener());
     unawaited(_stopActiveResortGps());

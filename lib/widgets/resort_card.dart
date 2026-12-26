@@ -160,7 +160,7 @@ class ResortCard extends StatelessWidget {
                               ? 'PUERTO CERRADO'
                               : resort.worstRoadStatus == 'chains'
                                   ? 'CADENAS'
-                                  : 'HIELO',
+                                  : 'PRECAUCIÓN',
                           bg: Colors.transparent,
                           fg: p.textPrimary,
                           border: p.borderStrong,

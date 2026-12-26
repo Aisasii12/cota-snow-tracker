@@ -2,11 +2,12 @@ name: Update Official 30d Snow History (Infonieve)
 
 on:
   schedule:
-    # 07:30, 10:30, 12:30 y 17:30 CET (06:30, 09:30, 11:30 y 16:30 UTC) todos los días
-    - cron: '30 6 * * *'
-    - cron: '30 9 * * *'
-    - cron: '30 11 * * *'
-    - cron: '30 16 * * *'
+    # Horas fuera de picos (:00/:30) para reducir colas en GitHub Actions:
+    # 07:17, 10:17, 12:17 y 17:17 CET (06:17, 09:17, 11:17 y 16:17 UTC)
+    - cron: '17 6 * * *'
+    - cron: '17 9 * * *'
+    - cron: '17 11 * * *'
+    - cron: '17 16 * * *'
   workflow_dispatch:
     inputs:
       force_backfill:

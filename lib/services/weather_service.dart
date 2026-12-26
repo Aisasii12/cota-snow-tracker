@@ -220,6 +220,7 @@ class WeatherService {
       resort.snowQuality = 'Cerrada';
     }
     _syncBreakdownWithOpenTotal(resort);
+    resort.normalizeConsistency();
   }
 
   void rebuildConsistentHistory30d(
@@ -896,7 +897,7 @@ class WeatherService {
       final resp = await http.get(
         uri,
         headers: const {
-          'User-Agent': 'COTA-Snow-App/1.4.7 (https://github.com/Aisasii12/cota-snow-tracker)',
+          'User-Agent': 'COTA-Snow-App/1.4.8 (https://github.com/Aisasii12/cota-snow-tracker)',
         },
       ).timeout(const Duration(seconds: 12));
       if (resp.statusCode != 200) return const {};
@@ -1078,6 +1079,18 @@ class WeatherService {
               windKmh: mid.windKmh,
               snowline: mid.snowlineM,
             );
+            if (mid.isLive) {
+              if (mid.currentSnowfallCmH > 0.05) {
+                resort.isSnowingNow = true;
+                resort.currentSnowRateCmH = double.parse(
+                  (mid.currentSnowfallCmH < 0.5 ? 0.5 : mid.currentSnowfallCmH)
+                      .toStringAsFixed(1),
+                );
+              } else {
+                resort.isSnowingNow = false;
+                resort.currentSnowRateCmH = 0.0;
+              }
+            }
           }
         } else {
           resort.elevationWeatherFailed = !resort.hasLiveElevationWeather;
@@ -1133,6 +1146,7 @@ class WeatherService {
       } else if (detail.kmOpenMissing) {
         await _resolveMissingKmFromOsm(resort);
       }
+      resort.normalizeConsistency();
       onPartialUpdate?.call();
     }
 
@@ -1140,8 +1154,24 @@ class WeatherService {
     if (livePiste != null) {
       resort.livePisteStatus = livePiste;
       resort.livePisteStatusVersion++;
+      // Si el parte directo oficial (p. ej. FGC Open Data) coincide en total con la estación,
+      // sincroniza también las cifras de abiertas en las tarjetas si Infonieve iba desfasado.
+      if (resort.isOpenStatus) {
+        if (livePiste.officialPistesTotal != null &&
+            livePiste.officialPistesOpen != null &&
+            livePiste.officialPistesTotal == resort.pistesTotal) {
+          resort.pistesOpen = livePiste.officialPistesOpen!;
+        }
+        if (livePiste.officialLiftsTotal != null &&
+            livePiste.officialLiftsOpen != null &&
+            livePiste.officialLiftsTotal == resort.liftsTotal) {
+          resort.liftsOpen = livePiste.officialLiftsOpen!;
+        }
+      }
+      resort.normalizeConsistency();
       if ((resort.kmOpenEstimated || !resort.kmOpenAvailable) && resort.pistesOpen > 0) {
         await _resolveMissingKmFromOsm(resort);
+        resort.normalizeConsistency();
       }
       onPartialUpdate?.call();
     }

@@ -7,6 +7,7 @@ import '../services/update_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/resort_logo.dart';
 import '../widgets/birth_date_picker.dart';
+import '../widgets/ski_map_3d.dart';
 
 class SettingsScreen extends StatefulWidget {
   final AppController controller;
@@ -19,6 +20,7 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   String? _simResortId;
+  String? _simLocationResortId;
   late final TextEditingController _tokenCtrl;
 
   @override
@@ -85,6 +87,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ? watched.first.id
                 : (c.resorts.isNotEmpty ? c.resorts.first.id : null));
         final simResort = simId != null ? c.resortById(simId) : null;
+        final fg = c.friendGroupService;
+        final simLocId = _simLocationResortId ??
+            fg.simulatedResortId ??
+            (c.resortById('port-aine') != null
+                ? 'port-aine'
+                : (c.resorts.isNotEmpty ? c.resorts.first.id : null));
+        final simLocResort = simLocId != null ? c.resortById(simLocId) : null;
 
         return Scaffold(
           appBar: AppBar(
@@ -481,6 +490,233 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ),
                         ],
                       ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
+              _sectionTitle(context, 'PROBAR UBICACIÓN Y GRUPO EN PISTAS'),
+              _card(
+                context,
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Simula estar esquiando en cualquier estación con 3 amigos (2 en directo y 1 con última ubicación sin cobertura), activando el botón verde animado y los pines en el mapa 3D sin tocar tu Firebase real.',
+                        style: TextStyle(fontSize: 12, color: p.textSecondary, height: 1.35),
+                      ),
+                      const SizedBox(height: 10),
+                      if (simLocResort != null)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          decoration: BoxDecoration(
+                            color: p.bg,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: p.borderStrong),
+                          ),
+                          child: DropdownButtonHideUnderline(
+                            child: DropdownButton<String>(
+                              isExpanded: true,
+                              dropdownColor: p.surface,
+                              value: simLocResort.id,
+                              items: c.resorts
+                                  .map(
+                                    (r) => DropdownMenuItem(
+                                      value: r.id,
+                                      child: Text(
+                                        r.name,
+                                        style: TextStyle(fontSize: 13, color: p.textPrimary),
+                                      ),
+                                    ),
+                                  )
+                                  .toList(),
+                              onChanged: (v) async {
+                                setState(() => _simLocationResortId = v);
+                                if (fg.isSimulating && v != null) {
+                                  final r = c.resortById(v);
+                                  if (r != null) {
+                                    await fg.startSimulation(r);
+                                    _showSnack('Simulación cambiada a ${r.name}.');
+                                  }
+                                }
+                              },
+                            ),
+                          ),
+                        ),
+                      const SizedBox(height: 10),
+                      if (!fg.isSimulating)
+                        SizedBox(
+                          width: double.infinity,
+                          child: ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: p.accent,
+                              foregroundColor: p.accentInk,
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                            onPressed: simLocResort == null
+                                ? null
+                                : () async {
+                                    c.triggerTapFeedback();
+                                    await fg.startSimulation(simLocResort);
+                                    _showSnack(
+                                      'Simulación activada en ${simLocResort.name}. Prueba el botón verde abajo en la portada o abre el mapa 3D.',
+                                    );
+                                  },
+                            icon: const Icon(Icons.my_location_rounded, size: 16),
+                            label: const Text(
+                              'Activar simulación en pistas',
+                              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                        )
+                      else ...[
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF16A34A).withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(9),
+                            border: Border.all(
+                              color: const Color(0xFF22C55E).withValues(alpha: 0.55),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.radar_rounded, size: 15, color: Color(0xFF22C55E)),
+                              const SizedBox(width: 7),
+                              Expanded(
+                                child: Text(
+                                  'Simulación activa en ${fg.currentResortName ?? simLocResort?.name ?? ''} · 3 amigos',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: monoStyle(
+                                    context,
+                                    size: 10.5,
+                                    weight: FontWeight.w700,
+                                    color: p.textPrimary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 9),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: ElevatedButton.icon(
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: p.accent,
+                                  foregroundColor: p.accentInk,
+                                  elevation: 0,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                ),
+                                onPressed: simLocResort == null
+                                    ? null
+                                    : () {
+                                        c.triggerTapFeedback();
+                                        Navigator.of(context).push(
+                                          MaterialPageRoute(
+                                            builder: (_) => Scaffold(
+                                              appBar: AppBar(
+                                                titleSpacing: 0,
+                                                title: Text(
+                                                  'Simulación 3D · ${simLocResort.name}',
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    fontSize: 15,
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                                ),
+                                              ),
+                                              body: SafeArea(
+                                                child: Padding(
+                                                  padding: const EdgeInsets.all(10),
+                                                  child: SkiMap3D(
+                                                    resort: simLocResort,
+                                                    controller: c,
+                                                    fullscreen: true,
+                                                    onTapHaptic: c.triggerTapFeedback,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                icon: const Icon(Icons.terrain_rounded, size: 16),
+                                label: const Text('Ver mapa 3D', style: TextStyle(fontSize: 12)),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: p.textPrimary,
+                                  side: BorderSide(color: p.borderStrong),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                ),
+                                onPressed: () {
+                                  c.triggerTapFeedback();
+                                  fg.stepSimulationMovement();
+                                  _showSnack('Posiciones movidas por las pistas.');
+                                },
+                                icon: const Icon(Icons.directions_run_rounded, size: 16),
+                                label: const Text('Mover amigos', style: TextStyle(fontSize: 12)),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Simular sin conexión (última ubicación)',
+                                style: TextStyle(fontSize: 12.5, color: p.textPrimary),
+                              ),
+                            ),
+                            Switch.adaptive(
+                              value: fg.isOfflineFallback,
+                              activeTrackColor: p.accent,
+                              activeThumbColor: p.accentInk,
+                              onChanged: fg.setSimulationOffline,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFFEF4444),
+                              side: const BorderSide(color: Color(0xFFEF4444)),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                            onPressed: () async {
+                              c.triggerTapFeedback();
+                              await fg.stopSimulation();
+                              _showSnack('Simulación detenida y grupos reales restaurados.');
+                            },
+                            icon: const Icon(Icons.stop_circle_outlined, size: 16),
+                            label: const Text(
+                              'Detener simulación',
+                              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
