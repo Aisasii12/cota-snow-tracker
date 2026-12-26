@@ -37,9 +37,12 @@ import UIKit
   private var bgMemberName: String = "Esquiador"
   private var bgColorHex: String = "#06B6D4"
   private var bgInResort: Bool = false
+  private var bgIsResting: Bool = false
   private var bgResortBounds: [IosResortBound] = []
   private var bgLastUploadAt: Date?
   private var bgLastUploadLoc: CLLocation?
+  private var bgStationaryAnchor: CLLocation?
+  private var bgStationarySince: Date?
   private var bgOutsideStreak: Int = 0
 
   override func application(
@@ -65,7 +68,7 @@ import UIKit
       }
       switch call.method {
       case "getAppVersion":
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.11"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.12"
         result(version)
       case "hasLocationPermission":
         let mgr = self.locationManager ?? CLLocationManager()
@@ -229,6 +232,7 @@ import UIKit
     let rawColor = ((args["colorHex"] as? String) ?? "#06B6D4").trimmingCharacters(in: .whitespacesAndNewlines)
     bgColorHex = rawColor.isEmpty ? "#06B6D4" : rawColor
     bgInResort = (args["inResort"] as? Bool) ?? false
+    bgIsResting = (args["isRestingInResort"] as? Bool) ?? false
     if let boundsJson = args["resortBoundsJson"] as? String, !boundsJson.isEmpty {
       bgResortBounds = parseBoundsJson(boundsJson)
     }
@@ -251,7 +255,8 @@ import UIKit
       mgr.allowsBackgroundLocationUpdates = true
       mgr.showsBackgroundLocationIndicator = true
       mgr.pausesLocationUpdatesAutomatically = true
-      mgr.distanceFilter = 4
+      mgr.desiredAccuracy = bgIsResting ? kCLLocationAccuracyNearestTenMeters : kCLLocationAccuracyBest
+      mgr.distanceFilter = bgIsResting ? 15 : 3
       mgr.startUpdatingLocation()
     } else {
       mgr.allowsBackgroundLocationUpdates = false
@@ -447,10 +452,43 @@ import UIKit
 
     bgOutsideStreak = 0
     let now = Date()
+
+    // Modo ahorro cafetería / parado (>= 4 min en < 20 m): GPS relajado y latido cada 90 s
+    var stillSec: TimeInterval = 0
+    if let anchor = bgStationaryAnchor, let since = bgStationarySince {
+      if loc.distance(from: anchor) >= 20.0 {
+        bgStationaryAnchor = loc
+        bgStationarySince = now
+        bgIsResting = false
+        stillSec = 0
+      } else {
+        stillSec = now.timeIntervalSince(since)
+      }
+    } else {
+      bgStationaryAnchor = loc
+      bgStationarySince = now
+    }
+
+    let nextResting = bgIsResting || stillSec >= 240.0
+    if let mgr = locationManager {
+      let targetFilter: CLLocationDistance = nextResting ? 15 : 3
+      if mgr.distanceFilter != targetFilter {
+        mgr.desiredAccuracy = nextResting ? kCLLocationAccuracyNearestTenMeters : kCLLocationAccuracyBest
+        mgr.distanceFilter = targetFilter
+      }
+    }
+
     let elapsed = bgLastUploadAt != nil ? now.timeIntervalSince(bgLastUploadAt!) : 999.0
     let movedM = bgLastUploadLoc != nil ? loc.distance(from: bgLastUploadLoc!) : 999.0
-    let shouldUpload = bgLastUploadAt == nil || (movedM >= 8.0 && elapsed >= 5.0) || elapsed >= 25.0
-    guard shouldUpload, let resort = matched else { return }
+    let requiredSec: TimeInterval
+    if nextResting {
+      requiredSec = movedM >= 20.0 ? 3.0 : 90.0
+    } else if movedM >= 5.0 {
+      requiredSec = 3.0
+    } else {
+      requiredSec = 30.0
+    }
+    guard bgLastUploadAt == nil || elapsed >= requiredSec, let resort = matched else { return }
 
     bgLastUploadAt = now
     bgLastUploadLoc = loc

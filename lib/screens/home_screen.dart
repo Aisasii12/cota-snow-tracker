@@ -350,7 +350,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final fg = c.friendGroupService;
     final group = fg.activeGroup!;
     final targetResort = fg.preferredQuickMapResort(c.resorts, c.favorites);
-    final inResort = fg.trackingMode == FriendTrackingMode.activeInResort;
+    final inResort = fg.isInsideResortMode;
     final friendsInTarget = targetResort != null
         ? fg.membersForResort(targetResort, includeSelf: false)
         : const <FriendMemberLocation>[];

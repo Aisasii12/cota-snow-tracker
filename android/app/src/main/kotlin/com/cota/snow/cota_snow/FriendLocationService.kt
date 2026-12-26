@@ -20,9 +20,11 @@ import java.util.concurrent.Executors
 
 /**
  * Foreground Service nativo que SOLO corre mientras el usuario está dentro del mapa 3D
- * de una estación de esquí con un grupo activo, permitiendo que sus amigos vean su
- * ubicación en tiempo real aunque el móvil esté bloqueado en el bolsillo.
- * Se detiene automáticamente al salir de pistas o al quedarse parado de noche/apartamento.
+ * de una estación de esquí con un grupo activo:
+ * - Esquiando: GPS cada 2.5 s / 3 m y subida cada 3 s (>= 5 m).
+ * - Parado en cafetería (>= 4 min quieto o todos juntos): GPS relajado (20 s / 15 m)
+ *   y latido cada 90 s para ahorrar batería; despierta al instante al moverse >= 20 m.
+ * - Al salir de pistas o tras cierre de remontes: se apaga por completo (0% GPS).
  */
 class FriendLocationService : Service() {
     companion object {
@@ -32,10 +34,12 @@ class FriendLocationService : Service() {
         private const val NOTIFICATION_ID = 904310
 
         private const val EXIT_MARGIN_KM = 0.35
-        private const val MIN_MOVING_UPLOAD_MS = 5000L
-        private const val STATIONARY_HEARTBEAT_MS = 25000L
-        private const val MIN_UPLOAD_MOVE_M = 8.0
-        private const val STATIONARY_RADIUS_M = 25.0
+        private const val MIN_MOVING_UPLOAD_MS = 3000L
+        private const val BRIEF_STOP_HEARTBEAT_MS = 30000L
+        private const val CAFE_BREAK_HEARTBEAT_MS = 90000L
+        private const val MIN_UPLOAD_MOVE_M = 5.0
+        private const val STATIONARY_RADIUS_M = 20.0
+        private const val CAFE_STILL_MS = 4L * 60_000L
         private const val AFTER_SKI_STILL_MS = 20L * 60_000L
     }
 
@@ -53,6 +57,8 @@ class FriendLocationService : Service() {
     private var stationarySinceMs: Long = 0L
     private var outsideStreak: Int = 0
     private var activeResortName: String = ""
+    private var isRestingPowerMode: Boolean = false
+    private var clearedExternalRestByMotion: Boolean = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -73,8 +79,10 @@ class FriendLocationService : Service() {
 
         bounds = FriendLocationHelper.loadBounds(applicationContext)
         activeResortName = cfg.currentResortName.ifEmpty { "Pistas" }
+        val wantsResting = cfg.isRestingInResort
+        clearedExternalRestByMotion = false
 
-        val notif = buildNotification(activeResortName)
+        val notif = buildNotification(activeResortName, wantsResting)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
         } else {
@@ -82,7 +90,10 @@ class FriendLocationService : Service() {
         }
 
         FriendLocationHelper.cancelPresenceCheck(applicationContext)
-        startLocationListening()
+        if (listener == null || wantsResting != isRestingPowerMode) {
+            isRestingPowerMode = wantsResting
+            startLocationListening(resting = isRestingPowerMode)
+        }
         return START_STICKY
     }
 
@@ -103,7 +114,7 @@ class FriendLocationService : Service() {
         stopSelf()
     }
 
-    private fun buildNotification(resortName: String): Notification {
+    private fun buildNotification(resortName: String, resting: Boolean): Notification {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
@@ -134,11 +145,22 @@ class FriendLocationService : Service() {
         }
         val pausePi = PendingIntent.getService(this, 1002, pauseIntent, piFlags)
 
+        val title = if (resting) {
+            "COTA · Descanso en $resortName"
+        } else {
+            "COTA · En pistas ($resortName)"
+        }
+        val text = if (resting) {
+            "Modo ahorro en cafetería/pausa. Vuelve a directo al moverte."
+        } else {
+            "Compartiendo ubicación en directo. Se apaga al salir de pistas."
+        }
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_cota)
             .setColor(0xFF16A34A.toInt())
-            .setContentTitle("COTA · En pistas ($resortName)")
-            .setContentText("Compartiendo ubicación en directo con tu grupo. Se apaga al salir de pistas.")
+            .setContentTitle(title)
+            .setContentText(text)
             .setOngoing(true)
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -149,7 +171,7 @@ class FriendLocationService : Service() {
     }
 
     @Suppress("MissingPermission")
-    private fun startLocationListening() {
+    private fun startLocationListening(resting: Boolean) {
         stopLocationListening()
         val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
         locationManager = lm
@@ -166,10 +188,13 @@ class FriendLocationService : Service() {
         }
         listener = locListener
 
+        val minTimeMs = if (resting) 20_000L else 2_500L
+        val minDistM = if (resting) 15f else 3f
+
         for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
             try {
                 if (lm.isProviderEnabled(provider)) {
-                    lm.requestLocationUpdates(provider, 3000L, 4f, locListener, Looper.getMainLooper())
+                    lm.requestLocationUpdates(provider, minTimeMs, minDistM, locListener, Looper.getMainLooper())
                 }
             } catch (_: Exception) {
             }
@@ -218,7 +243,8 @@ class FriendLocationService : Service() {
         }
         outsideStreak = 0
 
-        // Detección de fin de jornada (parado en apartamento/hotel a pie de pistas tras cierre)
+        // Detección de parada (cafetería >= 4 min -> modo ahorro; tras cierre >= 20 min -> dormir hasta mañana)
+        var stillMs = 0L
         val anchorLat = stationaryLat
         val anchorLon = stationaryLon
         if (anchorLat == null || anchorLon == null) {
@@ -231,23 +257,36 @@ class FriendLocationService : Service() {
                 stationaryLat = loc.latitude
                 stationaryLon = loc.longitude
                 stationarySinceMs = nowMs
-            } else if (FriendLocationHelper.isAfterLiftsCloseNow() &&
-                (nowMs - stationarySinceMs) >= AFTER_SKI_STILL_MS
-            ) {
-                val delaySec = FriendLocationHelper.computeAdaptiveDelaySeconds(
-                    distanceKm = 0.0,
-                    isStationaryAfterSki = true
-                )
-                FriendLocationHelper.scheduleNextPresenceCheck(applicationContext, delaySec)
-                stopTrackingAndSelf()
-                return
+                stillMs = 0L
+                clearedExternalRestByMotion = true
+            } else {
+                stillMs = nowMs - stationarySinceMs
+                if (FriendLocationHelper.isAfterLiftsCloseNow() && stillMs >= AFTER_SKI_STILL_MS) {
+                    val delaySec = FriendLocationHelper.computeAdaptiveDelaySeconds(
+                        distanceKm = 0.0,
+                        isStationaryAfterSki = true
+                    )
+                    FriendLocationHelper.scheduleNextPresenceCheck(applicationContext, delaySec)
+                    stopTrackingAndSelf()
+                    return
+                }
             }
         }
 
+        val shouldRest = stillMs >= CAFE_STILL_MS || (cfg.isRestingInResort && !clearedExternalRestByMotion)
+        var needNotifUpdate = false
+        if (shouldRest != isRestingPowerMode) {
+            isRestingPowerMode = shouldRest
+            startLocationListening(resting = isRestingPowerMode)
+            needNotifUpdate = true
+        }
         if (inside.name != activeResortName) {
             activeResortName = inside.name
+            needNotifUpdate = true
+        }
+        if (needNotifUpdate) {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.notify(NOTIFICATION_ID, buildNotification(activeResortName))
+            nm.notify(NOTIFICATION_ID, buildNotification(activeResortName, isRestingPowerMode))
         }
 
         val elapsedMs = nowMs - lastUploadMs
@@ -257,10 +296,12 @@ class FriendLocationService : Service() {
             Double.POSITIVE_INFINITY
         }
 
-        val shouldUpload = lastUploadMs == 0L ||
-            (movedM >= MIN_UPLOAD_MOVE_M && elapsedMs >= MIN_MOVING_UPLOAD_MS) ||
-            elapsedMs >= STATIONARY_HEARTBEAT_MS
-        if (!shouldUpload) return
+        val requiredMs = when {
+            isRestingPowerMode -> if (movedM >= STATIONARY_RADIUS_M) MIN_MOVING_UPLOAD_MS else CAFE_BREAK_HEARTBEAT_MS
+            movedM >= MIN_UPLOAD_MOVE_M -> MIN_MOVING_UPLOAD_MS
+            else -> BRIEF_STOP_HEARTBEAT_MS
+        }
+        if (lastUploadMs != 0L && elapsedMs < requiredMs) return
 
         lastUploadMs = nowMs
         lastUploadLat = loc.latitude

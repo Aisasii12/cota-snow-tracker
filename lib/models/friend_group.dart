@@ -6,6 +6,7 @@ enum FriendTrackingMode {
   checkingResort,
   sleepingOutsideResorts,
   sleepingAfterSki,
+  restingInResort,
   activeInResort,
 }
 

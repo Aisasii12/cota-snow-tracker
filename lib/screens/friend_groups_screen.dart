@@ -511,7 +511,14 @@ class _FriendGroupsScreenState extends State<FriendGroupsScreen> {
         return (
           const Color(0xFF22C55E),
           'GPS en directo activo · $place',
-          'Compartiendo cada 5 s al moverte (25 s parado), incluso con el móvil bloqueado.',
+          'Compartiendo cada 3 s al esquiar, incluso con el móvil bloqueado.',
+        );
+      case FriendTrackingMode.restingInResort:
+        final place = _fg.currentResortName ?? 'Estación de esquí';
+        return (
+          const Color(0xFF10B981),
+          'En descanso / cafetería · $place',
+          'Ahorro de batería activo (cada 90 s mientras estáis parados o juntos). Vuelve a 3 s al moverte.',
         );
       case FriendTrackingMode.sleepingAfterSki:
         final nextStr = nextCheck != null ? ' Próxima comprobación $nextCheck.' : '';

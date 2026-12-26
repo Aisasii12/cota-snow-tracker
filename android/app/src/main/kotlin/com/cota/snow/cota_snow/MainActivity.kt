@@ -78,9 +78,9 @@ class MainActivity : FlutterActivity() {
                 "getAppVersion" -> {
                     try {
                         val pInfo = packageManager.getPackageInfo(packageName, 0)
-                        result.success(pInfo.versionName ?: "1.4.11")
+                        result.success(pInfo.versionName ?: "1.4.12")
                     } catch (_: Exception) {
-                        result.success("1.4.11")
+                        result.success("1.4.12")
                     }
                 }
                 "hasLocationPermission" -> {
@@ -100,6 +100,7 @@ class MainActivity : FlutterActivity() {
                     val memberName = call.argument<String>("memberName") ?: "Esquiador"
                     val colorHex = call.argument<String>("colorHex") ?: "#06B6D4"
                     val inResort = call.argument<Boolean>("inResort") ?: false
+                    val isRestingInResort = call.argument<Boolean>("isRestingInResort") ?: false
                     val currentResortId = call.argument<String>("currentResortId") ?: ""
                     val currentResortName = call.argument<String>("currentResortName") ?: ""
                     val nextDelaySec = (call.argument<Int>("nextCheckDelaySeconds") ?: 300).toLong()
@@ -112,6 +113,7 @@ class MainActivity : FlutterActivity() {
                         memberName = memberName,
                         colorHex = colorHex,
                         inResort = inResort,
+                        isRestingInResort = isRestingInResort,
                         currentResortId = currentResortId,
                         currentResortName = currentResortName,
                         nextDelaySec = nextDelaySec,
@@ -248,6 +250,7 @@ class MainActivity : FlutterActivity() {
         memberName: String,
         colorHex: String,
         inResort: Boolean,
+        isRestingInResort: Boolean,
         currentResortId: String,
         currentResortName: String,
         nextDelaySec: Long,
@@ -264,7 +267,8 @@ class MainActivity : FlutterActivity() {
                 colorHex = colorHex,
                 currentResortId = currentResortId,
                 currentResortName = currentResortName,
-                resortBoundsJson = boundsJson
+                resortBoundsJson = boundsJson,
+                isRestingInResort = isRestingInResort
             )
             val svcIntent = Intent(applicationContext, FriendLocationService::class.java)
             if (!enabled || dbUrl.isBlank() || groupCode.isBlank()) {
@@ -483,7 +487,7 @@ class MainActivity : FlutterActivity() {
             for (provider in providers) {
                 try {
                     if (lm.isProviderEnabled(provider)) {
-                        lm.requestLocationUpdates(provider, 3000L, 4f, listener, Looper.getMainLooper())
+                        lm.requestLocationUpdates(provider, 2500L, 3f, listener, Looper.getMainLooper())
                         startedAny = true
                     }
                     val last = lm.getLastKnownLocation(provider)

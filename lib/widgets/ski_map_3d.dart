@@ -195,8 +195,7 @@ class SkiMap3DState extends State<SkiMap3D> {
         return;
       }
       // Si el servicio de grupo ya está activo en pistas en esta estación, ya nos llegará su stream
-      if (fg.trackingMode == FriendTrackingMode.activeInResort &&
-          fg.currentResortId == widget.resort.id) {
+      if (fg.isInsideResortMode && fg.currentResortId == widget.resort.id) {
         return;
       }
       final inside = await fg.checkIfInsideResortForMap(widget.resort);
@@ -2297,11 +2296,13 @@ class SkiMap3DState extends State<SkiMap3D> {
         ? 'Sin conexión · última ubicación'
         : (fg.trackingMode == FriendTrackingMode.activeInResort
             ? 'En directo en pistas'
-            : (fg.trackingMode == FriendTrackingMode.sleepingAfterSki
-                ? 'Modo descanso · fin de jornada'
-                : (fg.trackingMode == FriendTrackingMode.sleepingOutsideResorts
-                    ? 'GPS en reposo fuera de pistas'
-                    : 'Grupo activo')));
+            : (fg.trackingMode == FriendTrackingMode.restingInResort
+                ? 'Descanso / cafetería · ahorro batería'
+                : (fg.trackingMode == FriendTrackingMode.sleepingAfterSki
+                    ? 'Modo descanso · fin de jornada'
+                    : (fg.trackingMode == FriendTrackingMode.sleepingOutsideResorts
+                        ? 'GPS en reposo fuera de pistas'
+                        : 'Grupo activo'))));
 
     return Container(
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),

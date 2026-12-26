@@ -1070,6 +1070,48 @@ void main() {
     );
     expect(restDur, const Duration(minutes: 30));
 
+    // Frecuencias adaptativas en pistas: esquiando 3 s, parada breve 30 s, cafetería/juntos 90 s
+    expect(
+      FriendGroupService.computeUploadIntervalMs(
+        movedM: 12.0,
+        stillMinutes: 0,
+        allFriendsTogether: false,
+      ),
+      3000,
+    );
+    expect(
+      FriendGroupService.computeUploadIntervalMs(
+        movedM: 1.0,
+        stillMinutes: 1,
+        allFriendsTogether: false,
+      ),
+      30000,
+    );
+    expect(
+      FriendGroupService.computeUploadIntervalMs(
+        movedM: 2.0,
+        stillMinutes: 5,
+        allFriendsTogether: false,
+      ),
+      90000,
+    );
+    expect(
+      FriendGroupService.computeUploadIntervalMs(
+        movedM: 4.0,
+        stillMinutes: 0,
+        allFriendsTogether: true,
+      ),
+      90000,
+    );
+    expect(
+      FriendGroupService.computeUploadIntervalMs(
+        movedM: 25.0,
+        stillMinutes: 10,
+        allFriendsTogether: true,
+      ),
+      3000, // Al salir de la cafetería (>= 20 m), vuelve al instante a 3 s
+    );
+
     // Plan offline 3D incluye zooms z10..satMaxZ y z8..demMaxZ (anti-aplanado 2D), anillo y bounds válidos
     final paOsm = await OsmMapService.loadForResort(portAine);
     final plan = OfflineMapCacheService.planTilesForResort(portAine, paOsm);

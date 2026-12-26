@@ -50,7 +50,8 @@ data class FriendBgConfig(
     val memberName: String,
     val colorHex: String,
     val currentResortId: String,
-    val currentResortName: String
+    val currentResortName: String,
+    val isRestingInResort: Boolean = false
 )
 
 data class ResortEvalResult(
@@ -73,11 +74,13 @@ object FriendLocationHelper {
         colorHex: String,
         currentResortId: String,
         currentResortName: String,
-        resortBoundsJson: String?
+        resortBoundsJson: String?,
+        isRestingInResort: Boolean = false
     ) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val ed = prefs.edit()
             .putBoolean("enabled", enabled)
+            .putBoolean("isRestingInResort", isRestingInResort)
             .putString("dbUrl", dbUrl)
             .putString("groupCode", groupCode)
             .putString("memberId", memberId)
@@ -113,7 +116,8 @@ object FriendLocationHelper {
             memberName = prefs.getString("memberName", "Esquiador")?.trim().orEmpty().ifEmpty { "Esquiador" },
             colorHex = prefs.getString("colorHex", "#06B6D4")?.trim().orEmpty().ifEmpty { "#06B6D4" },
             currentResortId = prefs.getString("currentResortId", "")?.trim() ?: "",
-            currentResortName = prefs.getString("currentResortName", "")?.trim() ?: ""
+            currentResortName = prefs.getString("currentResortName", "")?.trim() ?: "",
+            isRestingInResort = prefs.getBoolean("isRestingInResort", false)
         )
     }
 

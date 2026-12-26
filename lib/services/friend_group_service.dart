@@ -51,11 +51,19 @@ class FriendGroupService extends ChangeNotifier {
   static const double enterResortRadiusKm = 12.0;
   static const double exitResortRadiusKm = 14.5;
   static const double exitMapMarginKm = 0.35;
-  static const int _minMovingUploadIntervalMs = 5000;
-  static const int _stationaryHeartbeatMs = 25000;
-  static const double _minUploadMoveM = 8.0;
-  static const double _stationaryRadiusM = 25.0;
+  static const int _minMovingUploadIntervalMs = 3000;
+  static const int _briefStopHeartbeatMs = 30000;
+  static const int _cafeBreakHeartbeatMs = 90000;
+  static const double _minUploadMoveM = 5.0;
+  static const double _stationaryRadiusM = 20.0;
+  static const double _togetherRadiusM = 45.0;
+  static const int _cafeBreakStillMinutes = 4;
   static const int _afterSkiStationaryMinutes = 20;
+
+  /// True si el usuario está dentro de una estación (esquiando activamente o descansando en cafetería).
+  bool get isInsideResortMode =>
+      trackingMode == FriendTrackingMode.activeInResort ||
+      trackingMode == FriendTrackingMode.restingInResort;
 
   final http.Client _http;
   final bool _enableRealtimeSse;
@@ -330,6 +338,45 @@ class FriendGroupService extends ChangeNotifier {
     return dayDur;
   }
 
+  /// Determina el intervalo óptimo de subida en pistas (ms):
+  /// - Esquiando / separados (>= 5 m de movimiento y no todos juntos parados): 3 s
+  /// - Parada breve (< 4 min, cola de remonte): 30 s
+  /// - En cafetería / descanso (>= 4 min quieto) o todos los amigos juntos (< 45 m): 90 s (ahorro batería)
+  @visibleForTesting
+  static int computeUploadIntervalMs({
+    required double movedM,
+    required int stillMinutes,
+    required bool allFriendsTogether,
+  }) {
+    final isResting = stillMinutes >= _cafeBreakStillMinutes || allFriendsTogether;
+    if (isResting) {
+      // Si todos están juntos o llevando >= 4 min quietos, solo subimos si se mueven claramente (>= 20 m) o cada 90 s
+      return movedM >= _stationaryRadiusM ? _minMovingUploadIntervalMs : _cafeBreakHeartbeatMs;
+    }
+    if (movedM >= _minUploadMoveM) {
+      return _minMovingUploadIntervalMs;
+    }
+    return _briefStopHeartbeatMs;
+  }
+
+  /// True si hay al menos un amigo en directo en la misma estación y TODOS están junto a ti (< 45 m).
+  bool _areAllLiveFriendsTogether(double myLat, double myLon, Resort resort, DateTime now) {
+    final g = activeGroup;
+    if (g == null) return false;
+    int liveOthers = 0;
+    for (final m in g.members.values) {
+      if (m.memberId == deviceId) continue;
+      if (!m.hasCoordinates || !m.isLiveAt(now)) continue;
+      final inSameResort = m.resortId == resort.id ||
+          GpsTrackMatcher.haversineKm(m.lat!, m.lon!, resort.lat, resort.lon) <= 18.0;
+      if (!inSameResort) continue;
+      liveOthers++;
+      final distM = GpsTrackMatcher.haversineKm(myLat, myLon, m.lat!, m.lon!) * 1000.0;
+      if (distM > _togetherRadiusM) return false;
+    }
+    return liveOthers > 0;
+  }
+
   /// Formatea en español legible el tiempo restante hasta la próxima comprobación.
   String? nextCheckSummary([DateTime? now]) {
     final target = nextPresenceCheckAt;
@@ -512,7 +559,7 @@ class FriendGroupService extends ChangeNotifier {
         if (eval.insideResort != null &&
             sharingEnabled &&
             isBackendConfigured &&
-            trackingMode != FriendTrackingMode.activeInResort) {
+            !isInsideResortMode) {
           unawaited(_startActiveResortGps(eval.insideResort!, initialPos: coarse));
         } else {
           notifyListeners();
@@ -1333,7 +1380,7 @@ class FriendGroupService extends ChangeNotifier {
     nextPresenceCheckAt = DateTime.now().add(safeDelay);
     if (!_isForeground || groups.isEmpty || !sharingEnabled || !isBackendConfigured) return;
     _presenceTimer = Timer(safeDelay, () {
-      if (_isForeground && trackingMode != FriendTrackingMode.activeInResort) {
+      if (_isForeground && !isInsideResortMode) {
         unawaited(evaluateResortPresence(requestPermissionIfNeeded: false, forceCheck: true));
       }
     });
@@ -1343,7 +1390,8 @@ class FriendGroupService extends ChangeNotifier {
     if (isSimulating) return;
     await _ensureBoundsLoaded();
     final enabled = groups.isNotEmpty && sharingEnabled && isBackendConfigured;
-    final inResort = enabled && trackingMode == FriendTrackingMode.activeInResort;
+    final inResort = enabled && isInsideResortMode;
+    final isResting = enabled && trackingMode == FriendTrackingMode.restingInResort;
     int delaySec = 300;
     if (overrideNextDelay != null) {
       delaySec = overrideNextDelay.inSeconds.clamp(45, 39600);
@@ -1364,6 +1412,7 @@ class FriendGroupService extends ChangeNotifier {
       memberName: displayName.isEmpty ? 'Esquiador' : displayName,
       colorHex: avatarColorHex,
       inResort: inResort,
+      isRestingInResort: isResting,
       currentResortId: currentResortId,
       currentResortName: currentResortName,
       nextCheckDelaySeconds: delaySec,
@@ -1408,7 +1457,7 @@ class FriendGroupService extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    if (trackingMode == FriendTrackingMode.activeInResort) return;
+    if (isInsideResortMode) return;
 
     final now = DateTime.now();
     // Si todavía estamos dentro de la ventana ETA (p. ej. a 300 km) y no es comprobación forzada, no molestar al GPS
@@ -1649,26 +1698,29 @@ class FriendGroupService extends ChangeNotifier {
 
     _outsideResortStreak = 0;
 
-    // Detección de fin de jornada (parado en apartamento/hotel a pie de pistas tras cierre de remontes)
+    // Detección de parada (cafetería / descanso / fin de jornada) y de amigos todos juntos
+    int stillMins = 0;
     if (_stationaryAnchorLat == null || _stationaryAnchorLon == null) {
-      _stationaryAnchorLat = pos.lat;
-      _stationaryAnchorLon = pos.lon;
+      _stationaryAnchorLat = filteredPos.lat;
+      _stationaryAnchorLon = filteredPos.lon;
       _stationarySince = now;
     } else {
       final driftM = GpsTrackMatcher.haversineKm(
             _stationaryAnchorLat!,
             _stationaryAnchorLon!,
-            pos.lat,
-            pos.lon,
+            filteredPos.lat,
+            filteredPos.lon,
           ) *
           1000.0;
       if (driftM >= _stationaryRadiusM) {
-        _stationaryAnchorLat = pos.lat;
-        _stationaryAnchorLon = pos.lon;
+        _stationaryAnchorLat = filteredPos.lat;
+        _stationaryAnchorLon = filteredPos.lon;
         _stationarySince = now;
+        stillMins = 0;
       } else {
-        final stillMins = _stationarySince != null ? now.difference(_stationarySince!).inMinutes : 0;
-        final isAfterLiftsClose = (now.hour == 17 && now.minute >= 30) || now.hour >= 18 || now.hour < 7;
+        stillMins = _stationarySince != null ? now.difference(_stationarySince!).inMinutes : 0;
+        final isAfterLiftsClose =
+            (now.hour == 17 && now.minute >= 30) || now.hour >= 18 || now.hour < 7;
         if (isAfterLiftsClose && stillMins >= _afterSkiStationaryMinutes) {
           currentResortId = null;
           currentResortName = null;
@@ -1691,6 +1743,15 @@ class FriendGroupService extends ChangeNotifier {
     final resort = activeResort;
     currentResortId = resort.id;
     currentResortName = resort.name;
+
+    final allTogether = _areAllLiveFriendsTogether(filteredPos.lat, filteredPos.lon, resort, now);
+    final nextMode = (stillMins >= _cafeBreakStillMinutes || allTogether)
+        ? FriendTrackingMode.restingInResort
+        : FriendTrackingMode.activeInResort;
+    if (trackingMode != nextMode) {
+      trackingMode = nextMode;
+      unawaited(_syncNativeBackgroundTracking());
+    }
 
     double? calibratedAlt = filteredPos.altitudeM;
     if (calibratedAlt != null) {
@@ -1743,11 +1804,14 @@ class FriendGroupService extends ChangeNotifier {
             1000.0
         : double.infinity;
 
-    // En movimiento (>= 8 m): sube cada 5 s para seguimiento fluido; parado: latido cada 25 s para ahorrar batería
+    // Esquiando: cada 3 s (>= 5 m); parada breve: 30 s; cafetería / todos juntos: 90 s (ahorro batería)
     final isFirstUpload = _lastUploadedMs == 0;
-    final shouldUploadMoving = movedM >= _minUploadMoveM && elapsedMs >= _minMovingUploadIntervalMs;
-    final shouldUploadHeartbeat = elapsedMs >= _stationaryHeartbeatMs;
-    if (!isFirstUpload && !shouldUploadMoving && !shouldUploadHeartbeat) {
+    final requiredIntervalMs = computeUploadIntervalMs(
+      movedM: movedM,
+      stillMinutes: stillMins,
+      allFriendsTogether: allTogether,
+    );
+    if (!isFirstUpload && elapsedMs < requiredIntervalMs) {
       notifyListeners(); // Actualiza igualmente tu punto azul local en el mapa 3D al instante
       return;
     }
@@ -2081,7 +2145,7 @@ class FriendGroupService extends ChangeNotifier {
       unawaited(refreshActiveGroupOnce());
       _startRealtimeListener();
       if (sharingEnabled) {
-        if (trackingMode == FriendTrackingMode.activeInResort && currentResortId != null) {
+        if (isInsideResortMode && currentResortId != null) {
           final r = _resorts.where((x) => x.id == currentResortId).firstOrNull;
           if (r != null && _gpsSub == null) {
             await _startActiveResortGps(r);

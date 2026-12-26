@@ -109,7 +109,7 @@ class OfflineMapCacheService {
   final http.Client _httpClient = http.Client();
 
   static const Map<String, String> _upstreamHeaders = {
-    'User-Agent': 'COTA-Snow-App/1.4.11 (+https://github.com/Aisasii12/cota-snow-tracker)',
+    'User-Agent': 'COTA-Snow-App/1.4.12 (+https://github.com/Aisasii12/cota-snow-tracker)',
   };
 
   static int lonToTileX(double lon, int z) {
