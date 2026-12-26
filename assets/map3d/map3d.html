@@ -436,6 +436,10 @@
         const hasOsm = !!(currentData && (currentData.pistes || []).length > 0);
         const activePisteFilterId = (activeGpsKind === 'piste' && activeGpsId) ? activeGpsId : '__none__';
         const activeLiftFilterId = (activeGpsKind === 'lift' && activeGpsId) ? activeGpsId : '__none__';
+        const offline = (currentData && currentData.offlinePack) ? currentData.offlinePack : null;
+        const offlineBounds = (offline && Array.isArray(offline.bounds) && offline.bounds.length === 4)
+          ? offline.bounds
+          : null;
 
         const demUrl = tileProxyBase
           ? tileProxyBase + '/tiles/dem/{z}/{x}/{y}'
@@ -447,37 +451,48 @@
           ? tileProxyBase + '/tiles/opensnow/{z}/{x}/{y}'
           : 'https://tiles.opensnowmap.org/pistes/{z}/{x}/{y}.png';
 
+        const demSrc = {
+          type: 'raster-dem',
+          tiles: [demUrl],
+          tileSize: 256,
+          encoding: 'terrarium',
+          minzoom: offline && isFinite(offline.demMinZ) ? offline.demMinZ : 8,
+          maxzoom: offline && isFinite(offline.demMaxZ) ? offline.demMaxZ : 15
+        };
+        const satSrc = {
+          type: 'raster',
+          tiles: [satUrl],
+          tileSize: 256,
+          minzoom: offline && isFinite(offline.satMinZ) ? offline.satMinZ : 8,
+          maxzoom: offline && isFinite(offline.satMaxZ) ? offline.satMaxZ : 17
+        };
+        if (offlineBounds) {
+          demSrc.bounds = offlineBounds;
+          satSrc.bounds = offlineBounds;
+        }
+
         const sources = {
-          'terrarium-dem': {
-            type: 'raster-dem',
-            tiles: [demUrl],
-            tileSize: 256,
-            encoding: 'terrarium',
-            maxzoom: 15
-          },
-          'terrarium-hs': {
-            type: 'raster-dem',
-            tiles: [demUrl],
-            tileSize: 256,
-            encoding: 'terrarium',
-            maxzoom: 15
-          },
-          'satellite': {
-            type: 'raster',
-            tiles: [satUrl],
-            tileSize: 256,
-            maxzoom: 17
-          },
-          'opensnowmap': {
-            type: 'raster',
-            tiles: [snowUrl],
-            tileSize: 256,
-            maxzoom: 17
-          },
+          'terrarium-dem': demSrc,
+          'terrarium-hs': Object.assign({}, demSrc),
+          'satellite': satSrc,
           'resort-mask': { type: 'geojson', data: buildOutsideMaskGeoJson(resortBounds) },
           'pistes': { type: 'geojson', data: buildPistesGeoJson() },
           'lifts': { type: 'geojson', data: buildLiftsGeoJson() }
         };
+
+        // Solo pedimos tiles externos de opensnowmap cuando NO hay pistas vectoriales OSM
+        // (estaciones nórdicas sin trazas), evitando latencia y fallos offline en estaciones alpinas.
+        if (!hasOsm) {
+          const osSrc = {
+            type: 'raster',
+            tiles: [snowUrl],
+            tileSize: 256,
+            minzoom: offline && isFinite(offline.opensnowMinZ) ? offline.opensnowMinZ : 10,
+            maxzoom: offline && isFinite(offline.opensnowMaxZ) ? offline.opensnowMaxZ : 16
+          };
+          if (offlineBounds) osSrc.bounds = offlineBounds;
+          sources['opensnowmap'] = osSrc;
+        }
 
         const layers = [
           { id: 'bg', type: 'background', paint: { 'background-color': '#0d1117' } },
@@ -501,12 +516,12 @@
               'hillshade-illumination-direction': 315
             }
           },
-          {
+          ...(!hasOsm ? [{
             id: 'opensnow-bg',
             type: 'raster',
             source: 'opensnowmap',
-            paint: { 'raster-opacity': showPistes ? (hasOsm ? 0.16 : 0.72) : 0 }
-          },
+            paint: { 'raster-opacity': showPistes ? 0.72 : 0 }
+          }] : []),
           // Subtle translucent mask dimming terrain outside the ski resort perimeter
           {
             id: 'resort-outside-mask',
@@ -1127,7 +1142,12 @@
             if (el) el.classList.add('hidden');
           };
 
-          map.on('load', () => {
+          // Montamos servicios (POIs), amigos, tu ubicación e interacciones en style.load
+          // (instantáneo <50 ms) sin esperar a que descarguen todos los tiles remotos.
+          let initialWired = false;
+          const mountOverlaysNow = () => {
+            if (initialWired) return;
+            initialWired = true;
             applyResortConstraints(true, false);
             applyGeoJsonData();
             renderUserMarker();
@@ -1135,10 +1155,13 @@
             wireInteractions();
             finishInitialLoad();
             notifyFlutter({ type: 'ready' });
-          });
+          };
 
-          // Fallback so offline cached sessions never stay behind the loading veil
-          setTimeout(finishInitialLoad, 2200);
+          map.once('style.load', mountOverlaysNow);
+          map.on('load', mountOverlaysNow);
+
+          // Respaldo para entornos muy lentos
+          setTimeout(finishInitialLoad, 1400);
         } else {
           applyResortConstraints(!sameResort, !sameResort);
           applyGeoJsonData();

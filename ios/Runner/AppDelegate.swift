@@ -65,7 +65,7 @@ import UIKit
       }
       switch call.method {
       case "getAppVersion":
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.9"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.10"
         result(version)
       case "hasLocationPermission":
         let mgr = self.locationManager ?? CLLocationManager()

@@ -28,12 +28,26 @@ class ResortOfflineCacheInfo {
   final int tileCount;
   final int totalBytes;
   final DateTime updatedAt;
+  final int satMinZ;
+  final int satMaxZ;
+  final int demMinZ;
+  final int demMaxZ;
+  final int? opensnowMinZ;
+  final int? opensnowMaxZ;
+  final List<double>? bounds; // [minLon, minLat, maxLon, maxLat]
 
   const ResortOfflineCacheInfo({
     required this.resortId,
     required this.tileCount,
     required this.totalBytes,
     required this.updatedAt,
+    this.satMinZ = 10,
+    this.satMaxZ = 14,
+    this.demMinZ = 10,
+    this.demMaxZ = 13,
+    this.opensnowMinZ,
+    this.opensnowMaxZ,
+    this.bounds,
   });
 
   double get sizeMb => totalBytes / (1024 * 1024);
@@ -44,19 +58,43 @@ class ResortOfflineCacheInfo {
     }
     return '${sizeMb.toStringAsFixed(1)} MB';
   }
+
+  Map<String, dynamic> toMapConfig() => {
+        'satMinZ': satMinZ,
+        'satMaxZ': satMaxZ,
+        'demMinZ': demMinZ,
+        'demMaxZ': demMaxZ,
+        'opensnowMinZ': ?opensnowMinZ,
+        'opensnowMaxZ': ?opensnowMaxZ,
+        'bounds': ?bounds,
+      };
 }
 
 class OfflineDownloadPlan {
   final List<TileCoord> tiles;
   final double estimatedMb;
+  final int satMinZ;
+  final int satMaxZ;
+  final int demMinZ;
+  final int demMaxZ;
+  final int? opensnowMinZ;
+  final int? opensnowMaxZ;
+  final List<double> bounds; // [minLon, minLat, maxLon, maxLat]
 
   const OfflineDownloadPlan({
     required this.tiles,
     required this.estimatedMb,
+    required this.satMinZ,
+    required this.satMaxZ,
+    required this.demMinZ,
+    required this.demMaxZ,
+    this.opensnowMinZ,
+    this.opensnowMaxZ,
+    required this.bounds,
   });
 }
 
-/// Manages per-resort bounded offline map tiles (Satellite, Terrarium 3D DEM, Topo)
+/// Manages per-resort bounded offline map tiles (Satellite, Terrarium 3D DEM, OpenSnowMap)
 /// and runs a lightweight localhost HTTP tile proxy so MapLibre GL inside WebView
 /// serves cached tiles instantaneously with zero signal on the mountain.
 class OfflineMapCacheService {
@@ -67,10 +105,11 @@ class OfflineMapCacheService {
   HttpServer? _server;
   String? _proxyBaseUrl;
   String? _cacheRootPath;
+  DateTime? _offlineFastFailUntil;
   final http.Client _httpClient = http.Client();
 
   static const Map<String, String> _upstreamHeaders = {
-    'User-Agent': 'COTA-Snow-App/1.2 (+https://github.com/Aisasii12/cota-snow-tracker)',
+    'User-Agent': 'COTA-Snow-App/1.4.10 (+https://github.com/Aisasii12/cota-snow-tracker)',
   };
 
   static int lonToTileX(double lon, int z) {
@@ -108,7 +147,8 @@ class OfflineMapCacheService {
     return layer == 'satellite' ? 'image/jpeg' : 'image/png';
   }
 
-  /// Computes the compact geographic bounds of [resort] matching `map3d.html`.
+  /// Computes the compact geographic bounds of [resort] matching `map3d.html`
+  /// (inspecting ALL multi-segment piste geometries, lifts, and POIs).
   static ({double minLon, double maxLon, double minLat, double maxLat}) computeResortGeoBounds(
     Resort resort,
     OsmResortMapData? osmData,
@@ -116,13 +156,16 @@ class OfflineMapCacheService {
     final pts = <(double, double)>[];
     if (osmData != null) {
       for (final p in osmData.pistes) {
-        for (final c in p.coords) {
-          pts.add((c[0], c[1]));
+        final segs = p.segments.isNotEmpty ? p.segments : [p.coords];
+        for (final seg in segs) {
+          for (final c in seg) {
+            if (c.length >= 2) pts.add((c[0], c[1]));
+          }
         }
       }
       for (final l in osmData.lifts) {
         for (final c in l.coords) {
-          pts.add((c[0], c[1]));
+          if (c.length >= 2) pts.add((c[0], c[1]));
         }
       }
       for (final poi in osmData.pois) {
@@ -153,8 +196,9 @@ class OfflineMapCacheService {
     final cy = (minLat + maxLat) / 2.0;
     final spanLon = math.max(maxLon - minLon, 0.010);
     final spanLat = math.max(maxLat - minLat, 0.008);
-    final padLon = (spanLon * 0.16).clamp(0.003, 0.014);
-    final padLat = (spanLat * 0.16).clamp(0.0025, 0.010);
+    // Slightly wider than map3d.html's visible mask (0.14) so the entire visible area is 100% cached
+    final padLon = (spanLon * 0.18).clamp(0.0035, 0.015);
+    final padLat = (spanLat * 0.18).clamp(0.0030, 0.011);
 
     return (
       minLon: cx - spanLon / 2.0 - padLon,
@@ -164,17 +208,25 @@ class OfflineMapCacheService {
     );
   }
 
-  /// Plans the exact bounded tile set for offline 3D rendering of [resort].
+  /// Plans the exact bounded tile set for offline 3D rendering of [resort],
+  /// including z=10..12 horizon cushion tiles so tilted 3D camera views never hit missing terrain.
   static OfflineDownloadPlan planTilesForResort(Resort resort, OsmResortMapData? osmData) {
     final b = computeResortGeoBounds(resort, osmData);
 
-    List<TileCoord> tilesForZoomRange(String layer, int minZ, int maxZ) {
+    List<TileCoord> tilesForZoomRange(
+      String layer,
+      int minZ,
+      int maxZ, {
+      int padTilesUpToZoom = -1,
+    }) {
       final list = <TileCoord>[];
       for (int z = minZ; z <= maxZ; z++) {
-        final x0 = lonToTileX(b.minLon, z);
-        final x1 = lonToTileX(b.maxLon, z);
-        final y0 = latToTileY(b.maxLat, z); // North is smaller Y
-        final y1 = latToTileY(b.minLat, z);
+        final n = 1 << z;
+        final pad = z <= padTilesUpToZoom ? 1 : 0;
+        final x0 = (lonToTileX(b.minLon, z) - pad).clamp(0, n - 1);
+        final x1 = (lonToTileX(b.maxLon, z) + pad).clamp(0, n - 1);
+        final y0 = (latToTileY(b.maxLat, z) - pad).clamp(0, n - 1); // North is smaller Y
+        final y1 = (latToTileY(b.minLat, z) + pad).clamp(0, n - 1);
         for (int x = math.min(x0, x1); x <= math.max(x0, x1); x++) {
           for (int y = math.min(y0, y1); y <= math.max(y0, y1); y++) {
             list.add(TileCoord(layer: layer, z: z, x: x, y: y));
@@ -185,21 +237,27 @@ class OfflineMapCacheService {
     }
 
     // Check how many z15 satellite tiles cover this resort; for giant multi-sector domains
-    // (Grandvalira, Formigal-Panticosa) cap satellite at z14 so downloads stay fast (~3-6 MB).
+    // (Baqueira, Grandvalira, Formigal) cap satellite at z14 so downloads stay compact (~4-7 MB).
     final z15Count = tilesForZoomRange('satellite', 15, 15).length;
-    final satMaxZ = z15Count <= 70 ? 15 : 14;
-    final demMaxZ = z15Count <= 70 ? 14 : 13;
+    const satMinZ = 10;
+    const demMinZ = 10;
+    final satMaxZ = z15Count <= 100 ? 15 : 14;
+    final demMaxZ = z15Count <= 100 ? 14 : 13;
 
     final tiles = <TileCoord>[
-      ...tilesForZoomRange('satellite', 11, satMaxZ),
-      ...tilesForZoomRange('dem', 11, demMaxZ),
+      ...tilesForZoomRange('satellite', satMinZ, satMaxZ, padTilesUpToZoom: 12),
+      ...tilesForZoomRange('dem', demMinZ, demMaxZ, padTilesUpToZoom: 12),
     ];
 
+    int? opensnowMinZ;
+    int? opensnowMaxZ;
     if ((osmData?.pistes.isEmpty ?? true)) {
-      tiles.addAll(tilesForZoomRange('opensnow', 12, 14));
+      opensnowMinZ = 11;
+      opensnowMaxZ = 14;
+      tiles.addAll(tilesForZoomRange('opensnow', opensnowMinZ, opensnowMaxZ));
     }
 
-    // Approximate average KB per tile by layer (satellite ~22 KB, DEM ~42 KB, topo ~28 KB)
+    // Approximate average KB per tile by layer (satellite ~22 KB, DEM ~42 KB, opensnow ~14 KB)
     double estKb = 0;
     for (final t in tiles) {
       switch (t.layer) {
@@ -217,9 +275,18 @@ class OfflineMapCacheService {
       }
     }
 
+    // Inset bounds by ~20 m so MapLibre never requests an uncached neighbor tile on a tile border
+    const eps = 0.0002;
     return OfflineDownloadPlan(
       tiles: tiles,
       estimatedMb: math.max(0.3, estKb / 1024.0),
+      satMinZ: satMinZ,
+      satMaxZ: satMaxZ,
+      demMinZ: demMinZ,
+      demMaxZ: demMaxZ,
+      opensnowMinZ: opensnowMinZ,
+      opensnowMaxZ: opensnowMaxZ,
+      bounds: [b.minLon + eps, b.minLat + eps, b.maxLon - eps, b.maxLat - eps],
     );
   }
 
@@ -284,7 +351,9 @@ class OfflineMapCacheService {
     final z = int.tryParse(segs[2]);
     final x = int.tryParse(segs[3]);
     final y = int.tryParse(segs[4]);
-    if (z == null || x == null || y == null ||
+    if (z == null ||
+        x == null ||
+        y == null ||
         !const {'satellite', 'dem', 'topo', 'opensnow'}.contains(layer)) {
       res.statusCode = HttpStatus.badRequest;
       await res.close();
@@ -306,11 +375,20 @@ class OfflineMapCacheService {
         }
       }
 
+      // Fast-fail if we already detected no internet seconds ago, avoiding 8s socket pileups offline
+      final now = DateTime.now();
+      if (_offlineFastFailUntil != null && now.isBefore(_offlineFastFailUntil!)) {
+        res.statusCode = HttpStatus.notFound;
+        await res.close();
+        return;
+      }
+
       // Not cached on disk: proxy live from upstream tile provider
       final upstream = upstreamUriFor(layer, z, x, y);
       final upResp = await _httpClient
           .get(upstream, headers: _upstreamHeaders)
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 6));
+      _offlineFastFailUntil = null;
       if (upResp.statusCode == 200 && upResp.bodyBytes.isNotEmpty) {
         res.statusCode = HttpStatus.ok;
         res.headers.set(
@@ -326,18 +404,59 @@ class OfflineMapCacheService {
 
       res.statusCode = upResp.statusCode == 404 ? HttpStatus.notFound : HttpStatus.badGateway;
       await res.close();
+    } on SocketException {
+      _offlineFastFailUntil = DateTime.now().add(const Duration(seconds: 8));
+      res.statusCode = HttpStatus.notFound;
+      await res.close();
     } catch (_) {
-      // Offline or upstream unreachable for an uncached tile
       res.statusCode = HttpStatus.notFound;
       await res.close();
     }
   }
 
-  Future<ResortOfflineCacheInfo?> getCacheInfo(String resortId) async {
+  /// Derives min/max zooms from saved tile keys when reading legacy manifests created before v1.4.10.
+  static ({int satMinZ, int satMaxZ, int demMinZ, int demMaxZ, int? osMinZ, int? osMaxZ})
+      _inferZoomsFromTileKeys(List<dynamic>? rawKeys) {
+    int satMin = 99, satMax = 0, demMin = 99, demMax = 0, osMin = 99, osMax = 0;
+    for (final k in rawKeys ?? const []) {
+      final parts = k.toString().split('/');
+      if (parts.length != 4) continue;
+      final z = int.tryParse(parts[1]);
+      if (z == null) continue;
+      if (parts[0] == 'satellite') {
+        if (z < satMin) satMin = z;
+        if (z > satMax) satMax = z;
+      } else if (parts[0] == 'dem') {
+        if (z < demMin) demMin = z;
+        if (z > demMax) demMax = z;
+      } else if (parts[0] == 'opensnow') {
+        if (z < osMin) osMin = z;
+        if (z > osMax) osMax = z;
+      }
+    }
+    return (
+      satMinZ: satMin <= satMax ? satMin : 11,
+      satMaxZ: satMax > 0 ? satMax : 14,
+      demMinZ: demMin <= demMax ? demMin : 11,
+      demMaxZ: demMax > 0 ? demMax : 13,
+      osMinZ: osMin <= osMax ? osMin : null,
+      osMaxZ: osMax > 0 ? osMax : null,
+    );
+  }
+
+  Future<ResortOfflineCacheInfo?> getCacheInfo(
+    String resortId, {
+    List<double>? fallbackBounds,
+  }) async {
     try {
       final file = await _manifestFile(resortId);
       if (!await file.exists()) return null;
       final data = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      final inferred = _inferZoomsFromTileKeys(data['tiles'] as List?);
+      final rawBounds = data['bounds'] as List?;
+      final parsedBounds = (rawBounds != null && rawBounds.length == 4)
+          ? rawBounds.map((e) => (e as num).toDouble()).toList()
+          : fallbackBounds;
       return ResortOfflineCacheInfo(
         resortId: resortId,
         tileCount: (data['tileCount'] as num?)?.toInt() ?? 0,
@@ -345,6 +464,13 @@ class OfflineMapCacheService {
         updatedAt: DateTime.fromMillisecondsSinceEpoch(
           (data['updatedAtMs'] as num?)?.toInt() ?? 0,
         ),
+        satMinZ: (data['satMinZ'] as num?)?.toInt() ?? inferred.satMinZ,
+        satMaxZ: (data['satMaxZ'] as num?)?.toInt() ?? inferred.satMaxZ,
+        demMinZ: (data['demMinZ'] as num?)?.toInt() ?? inferred.demMinZ,
+        demMaxZ: (data['demMaxZ'] as num?)?.toInt() ?? inferred.demMaxZ,
+        opensnowMinZ: (data['opensnowMinZ'] as num?)?.toInt() ?? inferred.osMinZ,
+        opensnowMaxZ: (data['opensnowMaxZ'] as num?)?.toInt() ?? inferred.osMaxZ,
+        bounds: parsedBounds,
       );
     } catch (_) {
       return null;
@@ -358,6 +484,7 @@ class OfflineMapCacheService {
     void Function(int done, int total)? onProgress,
     bool Function()? isCancelled,
   }) async {
+    _offlineFastFailUntil = null;
     final plan = planTilesForResort(resort, osmData);
     final tiles = plan.tiles;
     if (tiles.isEmpty) return null;
@@ -425,6 +552,13 @@ class OfflineMapCacheService {
         'tileCount': savedCount,
         'totalBytes': totalBytes,
         'updatedAtMs': now.millisecondsSinceEpoch,
+        'satMinZ': plan.satMinZ,
+        'satMaxZ': plan.satMaxZ,
+        'demMinZ': plan.demMinZ,
+        'demMaxZ': plan.demMaxZ,
+        'opensnowMinZ': ?plan.opensnowMinZ,
+        'opensnowMaxZ': ?plan.opensnowMaxZ,
+        'bounds': plan.bounds,
         'tiles': savedKeys,
       }),
     );
@@ -434,6 +568,13 @@ class OfflineMapCacheService {
       tileCount: savedCount,
       totalBytes: totalBytes,
       updatedAt: now,
+      satMinZ: plan.satMinZ,
+      satMaxZ: plan.satMaxZ,
+      demMinZ: plan.demMinZ,
+      demMaxZ: plan.demMaxZ,
+      opensnowMinZ: plan.opensnowMinZ,
+      opensnowMaxZ: plan.opensnowMaxZ,
+      bounds: plan.bounds,
     );
   }
 

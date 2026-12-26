@@ -356,7 +356,10 @@ class SkiMap3DState extends State<SkiMap3D> {
     final data = await OsmMapService.loadForResort(r);
     final bounds = await OsmMapService.boundsForResort(r);
     final plan = OfflineMapCacheService.planTilesForResort(widget.resort, data);
-    final info = await OfflineMapCacheService.instance.getCacheInfo(widget.resort.id);
+    final info = await OfflineMapCacheService.instance.getCacheInfo(
+      widget.resort.id,
+      fallbackBounds: plan.bounds,
+    );
     if (!mounted) return;
     GpsTrackMatch? recomputedMatch;
     if (_userPos != null) {
@@ -462,6 +465,7 @@ class SkiMap3DState extends State<SkiMap3D> {
     _refreshLayersSheet();
 
     if (info != null && _webReady) {
+      _pushResortToWebView();
       _webCtrl?.runJavaScript('window.reloadTiles && window.reloadTiles();');
     }
   }
@@ -472,6 +476,10 @@ class SkiMap3DState extends State<SkiMap3D> {
     if (!mounted) return;
     setState(() => _offlineInfo = null);
     _refreshLayersSheet();
+    if (_webReady) {
+      _pushResortToWebView();
+      _webCtrl?.runJavaScript('window.reloadTiles && window.reloadTiles();');
+    }
   }
 
   void _pushResortToWebView() {
@@ -492,6 +500,7 @@ class SkiMap3DState extends State<SkiMap3D> {
       'liftFilter': _liftFilter,
       'visiblePois': _visiblePois.toList(),
       'tileProxyBase': _tileProxyBase,
+      'offlinePack': _offlineInfo?.toMapConfig(),
       'pistes': data.pistes
           .map((p) => {
                 'id': p.id,
@@ -1340,7 +1349,6 @@ class SkiMap3DState extends State<SkiMap3D> {
                   _layersCtrlBtn(
                     onTap: openLayers,
                     hasActiveFilters: _hasCustomLayerFilters,
-                    hasOffline: _offlineInfo != null,
                   ),
                   if (!widget.fullscreen) ...[
                     const SizedBox(width: 6),
@@ -1924,7 +1932,6 @@ class SkiMap3DState extends State<SkiMap3D> {
   Widget _layersCtrlBtn({
     required VoidCallback onTap,
     required bool hasActiveFilters,
-    required bool hasOffline,
   }) {
     final p = context.cota;
     return Tooltip(
@@ -1962,17 +1969,6 @@ class SkiMap3DState extends State<SkiMap3D> {
                     color: hasActiveFilters ? Colors.white : p.textPrimary,
                   ),
                 ),
-                if (hasOffline && !hasActiveFilters) ...[
-                  const SizedBox(width: 4),
-                  Container(
-                    width: 6,
-                    height: 6,
-                    decoration: const BoxDecoration(
-                      color: Color(0xFF22C55E),
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                ],
               ],
             ),
           ),

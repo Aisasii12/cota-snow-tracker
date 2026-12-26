@@ -1069,6 +1069,20 @@ void main() {
       isStationaryAfterSki: true,
     );
     expect(restDur, const Duration(minutes: 30));
+
+    // Plan offline 3D incluye zooms z10..satMaxZ/demMaxZ, anillo de horizonte y bounds válidos
+    final paOsm = await OsmMapService.loadForResort(portAine);
+    final plan = OfflineMapCacheService.planTilesForResort(portAine, paOsm);
+    expect(plan.satMinZ, 10);
+    expect(plan.demMinZ, 10);
+    expect(plan.satMaxZ, 15);
+    expect(plan.demMaxZ, 14);
+    expect(plan.bounds.length, 4);
+    expect(plan.bounds[0], lessThan(plan.bounds[2]));
+    expect(plan.bounds[1], lessThan(plan.bounds[3]));
+    expect(plan.tiles.any((t) => t.layer == 'satellite' && t.z == 10), isTrue);
+    expect(plan.tiles.any((t) => t.layer == 'dem' && t.z == 10), isTrue);
+    expect(plan.tiles.any((t) => t.layer == 'opensnow'), isFalse); // No desperdicia opensnow con pistas OSM
   });
 
   testWidgets('HomeScreen, DetailScreen, ElevationWeatherCard, Settings, SkiMap3D and ShareReportSheet render with zero overflows on 360dp phone',
