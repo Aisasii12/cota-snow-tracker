@@ -219,6 +219,13 @@ class OsmMapService {
     'boi-taull': {'1554552741'}, // Unfinished Uni-G detachable quad Vall Fosca
     'cerler': {'1503685096'}, // Telecabina Benasque - Cerler
     'la-molina': {'393890764', '393890765'}, // Antiguo Telesilla Turó de la Perdiu (cerrado)
+    'masella': {
+      '47853184', // TCB Cadí-Moixeró (La Molina)
+      '589088066', // Telecabina Cadí-Moixeró (La Molina)
+      '589089033', // TSC El Llac (La Molina)
+      '259999836', // CT Comabella (La Molina)
+      '260000026', // TQ Sant Jordi (La Molina)
+    },
     'port-aine': {'179954332'}, // Telecadira Pic de l'Orri (retirado)
     'port-del-comte': {
       '153175074', // Telesquí Prat de l'Orri (Estivella cerrado)
@@ -234,22 +241,22 @@ class OsmMapService {
   static const Map<String, ({double? minLat, double? maxLat, double? minLon, double? maxLon})>
       _resortGeoClip = {
     'fuentes-de-invierno': (
-      minLat: 43.050, // Excluye Cebolledo y Riopinos (San Isidro)
+      minLat: 43.0470, // Conserva TS Llomba (43.0496) y excluye Cebolledo / Riopinos (San Isidro <= 43.0447)
       maxLat: null,
       minLon: null,
-      maxLon: -5.388, // Excluye Salencias / La Raya (San Isidro)
+      maxLon: -5.3870, // Conserva pista Llana'l Fitu (-5.3873) y excluye Salencias / La Raya (San Isidro)
     ),
     'larra-belagua': (
       minLat: null,
       maxLat: null,
       minLon: null,
-      maxLon: -0.757, // Excluye la estación francesa vecina
+      maxLon: -0.757, // Excluye la estación francesa vecina (La Pierre Saint-Martin)
     ),
     'masella': (
-      minLat: 42.330, // Excluye sector Comabella / Sant Jordi (La Molina)
+      minLat: 42.3200, // Conserva La Tosa (Jumbo Tosa / Set Fonts >= 42.3210) y excluye Comabella / Dues Estacions (La Molina)
       maxLat: null,
       minLon: null,
-      maxLon: 1.922, // Excluye sector El Llac / Cadí-Moixeró (La Molina)
+      maxLon: 1.9230, // Conserva Rovellons / l'Excursió y excluye Olímpica / El Llac (La Molina)
     ),
   };
 

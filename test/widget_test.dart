@@ -952,7 +952,14 @@ void main() {
   test('Resort.normalizeConsistency and OSM geo-clipping keep cards, breakdown, history, and 3D map aligned', () async {
     final fuentes = parsedResorts.firstWhere((r) => r.id == 'fuentes-de-invierno');
     final fuentesOsm = await OsmMapService.loadForResort(fuentes);
-    expect(fuentesOsm.lifts.length, 5); // Sin remontes colados de San Isidro
+    expect(fuentesOsm.lifts.length, 5); // Sin remontes colados de San Isidro (mantiene Llomba)
+    expect(fuentesOsm.pistes.any((p) => p.name.contains("Llana'l Fitu")), isTrue);
+
+    final masella = parsedResorts.firstWhere((r) => r.id == 'masella');
+    final masellaOsm = await OsmMapService.loadForResort(masella);
+    expect(masellaOsm.lifts.length, 19); // Conserva La Tosa y excluye los 5 de La Molina
+    expect(masellaOsm.lifts.any((l) => l.name.contains('Jumbo Tosa')), isTrue);
+    expect(masellaOsm.lifts.any((l) => l.name.contains('Cadí-Moixeró')), isFalse);
 
     final nuria = parsedResorts.firstWhere((r) => r.id == 'vall-de-nuria');
     final nuriaOsm = await OsmMapService.loadForResort(nuria);
