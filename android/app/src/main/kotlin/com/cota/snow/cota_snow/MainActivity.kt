@@ -78,9 +78,9 @@ class MainActivity : FlutterActivity() {
                 "getAppVersion" -> {
                     try {
                         val pInfo = packageManager.getPackageInfo(packageName, 0)
-                        result.success(pInfo.versionName ?: "1.4.10")
+                        result.success(pInfo.versionName ?: "1.4.11")
                     } catch (_: Exception) {
-                        result.success("1.4.10")
+                        result.success("1.4.11")
                     }
                 }
                 "hasLocationPermission" -> {
@@ -402,7 +402,7 @@ class MainActivity : FlutterActivity() {
     private fun locationToMap(loc: Location): Map<String, Any?> = mapOf(
         "lat" to loc.latitude,
         "lon" to loc.longitude,
-        "altitude" to if (loc.hasAltitude()) loc.altitude else null,
+        "altitude" to FriendLocationHelper.extractSeaLevelAltitudeM(loc),
         "accuracy" to if (loc.hasAccuracy()) loc.accuracy.toDouble() else 100.0,
         "speedKmh" to if (loc.hasSpeed()) (loc.speed * 3.6).toDouble() else 0.0
     )
@@ -514,7 +514,7 @@ class MainActivity : FlutterActivity() {
         val payload = mapOf(
             "lat" to loc.latitude,
             "lon" to loc.longitude,
-            "altitude" to if (loc.hasAltitude()) loc.altitude else null,
+            "altitude" to FriendLocationHelper.extractSeaLevelAltitudeM(loc),
             "accuracy" to if (loc.hasAccuracy()) loc.accuracy.toDouble() else 25.0,
             "speedKmh" to if (loc.hasSpeed()) (loc.speed * 3.6).toDouble() else 0.0
         )

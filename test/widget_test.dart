@@ -1070,17 +1070,18 @@ void main() {
     );
     expect(restDur, const Duration(minutes: 30));
 
-    // Plan offline 3D incluye zooms z10..satMaxZ/demMaxZ, anillo de horizonte y bounds válidos
+    // Plan offline 3D incluye zooms z10..satMaxZ y z8..demMaxZ (anti-aplanado 2D), anillo y bounds válidos
     final paOsm = await OsmMapService.loadForResort(portAine);
     final plan = OfflineMapCacheService.planTilesForResort(portAine, paOsm);
     expect(plan.satMinZ, 10);
-    expect(plan.demMinZ, 10);
+    expect(plan.demMinZ, 8);
     expect(plan.satMaxZ, 15);
     expect(plan.demMaxZ, 14);
     expect(plan.bounds.length, 4);
     expect(plan.bounds[0], lessThan(plan.bounds[2]));
     expect(plan.bounds[1], lessThan(plan.bounds[3]));
     expect(plan.tiles.any((t) => t.layer == 'satellite' && t.z == 10), isTrue);
+    expect(plan.tiles.any((t) => t.layer == 'dem' && t.z == 8), isTrue);
     expect(plan.tiles.any((t) => t.layer == 'dem' && t.z == 10), isTrue);
     expect(plan.tiles.any((t) => t.layer == 'opensnow'), isFalse); // No desperdicia opensnow con pistas OSM
   });

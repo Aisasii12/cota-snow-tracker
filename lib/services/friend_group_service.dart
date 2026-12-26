@@ -118,6 +118,9 @@ class FriendGroupService extends ChangeNotifier {
   double? _lastUploadedLat;
   double? _lastUploadedLon;
   int _lastUploadedMs = 0;
+  double? _filteredLat;
+  double? _filteredLon;
+  DateTime? _lastGoodFixAt;
   double? _stationaryAnchorLat;
   double? _stationaryAnchorLon;
   DateTime? _stationarySince;
@@ -1558,6 +1561,9 @@ class FriendGroupService extends ChangeNotifier {
     _smoothedAltitudeM = null;
     _altitudeDeltaM = null;
     _lastTrackMatch = null;
+    _filteredLat = null;
+    _filteredLon = null;
+    _lastGoodFixAt = null;
     _stationaryAnchorLat = null;
     _stationaryAnchorLon = null;
     _stationarySince = null;
@@ -1572,12 +1578,43 @@ class FriendGroupService extends ChangeNotifier {
     }
 
     await _ensureBoundsLoaded();
-    lastKnownUserPosition = pos;
     final now = DateTime.now();
 
+    // Descarta picos GPS de baja precisión (>40 m) si ya tenemos una fijación buena reciente (<30 s)
+    if (pos.accuracyM > 40.0 &&
+        _lastGoodFixAt != null &&
+        now.difference(_lastGoodFixAt!) < const Duration(seconds: 30)) {
+      return;
+    }
+
+    // Suavizado ligero adaptativo para evitar saltos laterales de GPS cuando la señal oscila
+    double cleanLat = pos.lat;
+    double cleanLon = pos.lon;
+    if (_filteredLat != null && _filteredLon != null) {
+      final stepM = GpsTrackMatcher.haversineKm(_filteredLat!, _filteredLon!, pos.lat, pos.lon) * 1000.0;
+      if (stepM < 80.0) {
+        final alpha = pos.accuracyM <= 10.0 ? 0.85 : (pos.accuracyM <= 20.0 ? 0.65 : 0.45);
+        cleanLat = _filteredLat! + (pos.lat - _filteredLat!) * alpha;
+        cleanLon = _filteredLon! + (pos.lon - _filteredLon!) * alpha;
+      }
+    }
+    _filteredLat = cleanLat;
+    _filteredLon = cleanLon;
+    if (pos.accuracyM <= 30.0) _lastGoodFixAt = now;
+
+    final filteredPos = GpsPosition(
+      lat: cleanLat,
+      lon: cleanLon,
+      altitudeM: pos.altitudeM,
+      accuracyM: pos.accuracyM,
+      speedKmh: pos.speedKmh,
+      timestamp: pos.timestamp,
+    );
+    lastKnownUserPosition = filteredPos;
+
     final eval = evaluatePositionAgainstMapBounds(
-      lat: pos.lat,
-      lon: pos.lon,
+      lat: filteredPos.lat,
+      lon: filteredPos.lon,
       resorts: _resorts,
       boundsMap: _resortBounds,
       extraMarginKm: exitMapMarginKm,
@@ -1655,14 +1692,21 @@ class FriendGroupService extends ChangeNotifier {
     currentResortId = resort.id;
     currentResortName = resort.name;
 
-    if (pos.altitudeM != null) {
-      if (_smoothedAltitudeM == null) {
-        _smoothedAltitudeM = pos.altitudeM;
+    double? calibratedAlt = filteredPos.altitudeM;
+    if (calibratedAlt != null) {
+      // Descarta saltos absurdos de altitud GPS fuera del desnivel físico de la estación
+      final minPlausible = (resort.elevationMin - 180).toDouble();
+      final maxPlausible = (resort.elevationMax + 180).toDouble();
+      if (calibratedAlt < minPlausible || calibratedAlt > maxPlausible) {
+        calibratedAlt = _smoothedAltitudeM;
+      } else if (_smoothedAltitudeM == null) {
+        _smoothedAltitudeM = calibratedAlt;
         _altitudeDeltaM = 0.0;
       } else {
-        final rawDelta = pos.altitudeM! - _smoothedAltitudeM!;
+        final rawDelta = calibratedAlt - _smoothedAltitudeM!;
         _altitudeDeltaM = ((_altitudeDeltaM ?? 0.0) * 0.45) + (rawDelta * 0.55);
-        _smoothedAltitudeM = (_smoothedAltitudeM! * 0.65) + (pos.altitudeM! * 0.35);
+        _smoothedAltitudeM = (_smoothedAltitudeM! * 0.65) + (calibratedAlt * 0.35);
+        calibratedAlt = _smoothedAltitudeM;
       }
     }
 
@@ -1671,8 +1715,8 @@ class FriendGroupService extends ChangeNotifier {
     try {
       final osm = await OsmMapService.loadForResort(resort);
       final match = GpsTrackMatcher.match(
-        lat: pos.lat,
-        lon: pos.lon,
+        lat: filteredPos.lat,
+        lon: filteredPos.lon,
         resort: resort,
         osmData: osm,
         previousMatch: _lastTrackMatch,
@@ -1690,7 +1734,12 @@ class FriendGroupService extends ChangeNotifier {
     final nowMs = now.millisecondsSinceEpoch;
     final elapsedMs = nowMs - _lastUploadedMs;
     final movedM = (_lastUploadedLat != null && _lastUploadedLon != null)
-        ? GpsTrackMatcher.haversineKm(_lastUploadedLat!, _lastUploadedLon!, pos.lat, pos.lon) *
+        ? GpsTrackMatcher.haversineKm(
+              _lastUploadedLat!,
+              _lastUploadedLon!,
+              filteredPos.lat,
+              filteredPos.lon,
+            ) *
             1000.0
         : double.infinity;
 
@@ -1710,10 +1759,10 @@ class FriendGroupService extends ChangeNotifier {
       memberId: deviceId,
       name: displayName.isEmpty ? 'Esquiador' : displayName,
       colorHex: avatarColorHex,
-      lat: pos.lat,
-      lon: pos.lon,
-      altitudeM: pos.altitudeM,
-      accuracyM: pos.accuracyM,
+      lat: filteredPos.lat,
+      lon: filteredPos.lon,
+      altitudeM: calibratedAlt,
+      accuracyM: filteredPos.accuracyM,
       resortId: resort.id,
       resortName: resort.name,
       pisteOrLift: pisteOrLift,
@@ -1729,8 +1778,8 @@ class FriendGroupService extends ChangeNotifier {
 
     final ok = await _patchMemberFields(targetGroup.code, updatedSelf.toJson());
     if (ok) {
-      _lastUploadedLat = pos.lat;
-      _lastUploadedLon = pos.lon;
+      _lastUploadedLat = filteredPos.lat;
+      _lastUploadedLon = filteredPos.lon;
       _lastUploadedMs = nowMs;
       isOfflineFallback = false;
       await _persist();

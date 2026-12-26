@@ -109,7 +109,7 @@ class OfflineMapCacheService {
   final http.Client _httpClient = http.Client();
 
   static const Map<String, String> _upstreamHeaders = {
-    'User-Agent': 'COTA-Snow-App/1.4.10 (+https://github.com/Aisasii12/cota-snow-tracker)',
+    'User-Agent': 'COTA-Snow-App/1.4.11 (+https://github.com/Aisasii12/cota-snow-tracker)',
   };
 
   static int lonToTileX(double lon, int z) {
@@ -240,7 +240,9 @@ class OfflineMapCacheService {
     // (Baqueira, Grandvalira, Formigal) cap satellite at z14 so downloads stay compact (~4-7 MB).
     final z15Count = tilesForZoomRange('satellite', 15, 15).length;
     const satMinZ = 10;
-    const demMinZ = 10;
+    // Incluye z=8 y z=9 en DEM (~2 tiles, ~40 KB) para que MapLibre siempre tenga padre DEM
+    // al alejar o inclinar en 3D sin aplanarse jamás a un plano 2D.
+    const demMinZ = 8;
     final satMaxZ = z15Count <= 100 ? 15 : 14;
     final demMaxZ = z15Count <= 100 ? 14 : 13;
 

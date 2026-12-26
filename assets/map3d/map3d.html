@@ -108,62 +108,20 @@
       cursor: pointer;
       user-select: none;
       z-index: 15;
+      pointer-events: auto;
     }
 
     .friend-marker.selected {
       z-index: 28;
     }
 
-    .friend-avatar-wrap {
-      position: relative;
-      width: 30px;
-      height: 30px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-
-    .friend-pulse {
-      position: absolute;
-      inset: -4px;
-      border-radius: 50%;
-      opacity: 0.35;
-      animation: gpsPulse 2.2s ease-out infinite;
-    }
-
-    .friend-avatar {
-      position: relative;
-      width: 26px;
-      height: 26px;
-      border-radius: 50%;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 10px;
-      font-weight: 800;
-      color: #ffffff;
-      border: 2.2px solid #ffffff;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.58);
-      transition: transform 0.14s ease;
-    }
-
-    .friend-marker.stale .friend-avatar {
-      opacity: 0.84;
-      border-style: dashed;
-    }
-
-    .friend-marker.selected .friend-avatar {
-      transform: scale(1.22);
-      box-shadow: 0 0 0 2.5px #09090b, 0 4px 12px rgba(0, 0, 0, 0.7);
-    }
-
     .friend-label {
-      margin-top: 2px;
+      margin-bottom: 3px;
       padding: 1.5px 6px;
       border-radius: 999px;
-      background: rgba(9, 9, 11, 0.88);
+      background: rgba(9, 9, 11, 0.90);
       color: #fafafa;
-      border: 1px solid rgba(255, 255, 255, 0.22);
+      border: 1px solid rgba(255, 255, 255, 0.24);
       font-size: 9.5px;
       font-weight: 700;
       line-height: 1.25;
@@ -174,7 +132,67 @@
       display: flex;
       align-items: center;
       gap: 4px;
-      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.50);
+    }
+
+    .friend-pin {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    .friend-avatar-wrap {
+      position: relative;
+      width: 28px;
+      height: 28px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .friend-pulse {
+      position: absolute;
+      inset: -4px;
+      border-radius: 50%;
+      opacity: 0.32;
+      animation: gpsPulse 2.2s ease-out infinite;
+    }
+
+    .friend-avatar {
+      position: relative;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 9.5px;
+      font-weight: 800;
+      color: #ffffff;
+      border: 2px solid #ffffff;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.58);
+      transition: transform 0.14s ease;
+    }
+
+    .friend-pin-tip {
+      width: 0;
+      height: 0;
+      margin-top: -1px;
+      border-left: 5px solid transparent;
+      border-right: 5px solid transparent;
+      border-top: 7px solid #ffffff;
+      filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.65));
+    }
+
+    .friend-marker.stale .friend-avatar {
+      opacity: 0.84;
+      border-style: dashed;
+    }
+
+    .friend-marker.selected .friend-avatar {
+      transform: scale(1.18);
+      box-shadow: 0 0 0 2.5px #09090b, 0 4px 12px rgba(0, 0, 0, 0.7);
     }
 
     .friend-dot {
@@ -263,6 +281,8 @@
       let activeGpsId = null;
       let isReloadingStyle = false;
       let contextLost = false;
+      let markerSyncTimer = null;
+      let lastEmittedDemKey = '';
 
       const POI_CODE = { wc: 'WC', cafe: 'CF', rental: 'AL', school: 'ES', parking: 'P', medical: '+' };
 
@@ -432,6 +452,94 @@
         };
       }
 
+      function buildUserGpsGeoJson() {
+        if (!lastUserGps || !isFinite(lastUserGps.lat) || !isFinite(lastUserGps.lon)) {
+          return { type: 'FeatureCollection', features: [] };
+        }
+        return {
+          type: 'FeatureCollection',
+          features: [{
+            type: 'Feature',
+            properties: { acc: Number(lastUserGps.accuracyM) || 12 },
+            geometry: { type: 'Point', coordinates: [lastUserGps.lon, lastUserGps.lat] }
+          }]
+        };
+      }
+
+      function buildFriendsGroundGeoJson() {
+        if (!Array.isArray(lastFriendsList) || !lastFriendsList.length) {
+          return { type: 'FeatureCollection', features: [] };
+        }
+        return {
+          type: 'FeatureCollection',
+          features: lastFriendsList
+            .filter(f => isFinite(f.lat) && isFinite(f.lon))
+            .map(f => ({
+              type: 'Feature',
+              properties: {
+                id: f.id,
+                color: f.color || '#06B6D4',
+                live: f.live === true
+              },
+              geometry: { type: 'Point', coordinates: [f.lon, f.lat] }
+            }))
+        };
+      }
+
+      function getRealDemAltitudeM(lon, lat) {
+        if (!map || !map.terrain || !isFinite(lon) || !isFinite(lat)) return null;
+        try {
+          const exag = (typeof map.terrain.exaggeration === 'number' && map.terrain.exaggeration > 0)
+            ? map.terrain.exaggeration
+            : 1.0;
+          const raw = map.terrain.getElevationForLngLatZoom(
+            new maplibregl.LngLat(lon, lat),
+            map.transform.tileZoom
+          );
+          if (!isFinite(raw) || raw <= 5) return null;
+          return Math.round(raw / exag);
+        } catch (_) {
+          return null;
+        }
+      }
+
+      function emitDemAltitudesIfReady() {
+        if (!map || !map.terrain) return;
+        const friendAlts = {};
+        for (const f of (lastFriendsList || [])) {
+          if (!isFinite(f.lat) || !isFinite(f.lon)) continue;
+          const alt = getRealDemAltitudeM(f.lon, f.lat);
+          if (alt !== null) friendAlts[f.id] = alt;
+        }
+        const userAlt = (lastUserGps && isFinite(lastUserGps.lat) && isFinite(lastUserGps.lon))
+          ? getRealDemAltitudeM(lastUserGps.lon, lastUserGps.lat)
+          : null;
+        const key = JSON.stringify({ u: userAlt, f: friendAlts });
+        if (key === lastEmittedDemKey) return;
+        if (userAlt === null && Object.keys(friendAlts).length === 0) return;
+        lastEmittedDemKey = key;
+        notifyFlutter({ type: 'demAltitudes', user: userAlt, friends: friendAlts });
+      }
+
+      function syncMarkersToTerrain() {
+        if (!map) return;
+        for (const mk of friendMarkers) {
+          try { mk.setLngLat(mk.getLngLat()); } catch (_) { }
+        }
+        for (const mk of poiMarkers) {
+          try { mk.setLngLat(mk.getLngLat()); } catch (_) { }
+        }
+        emitDemAltitudesIfReady();
+      }
+
+      function scheduleMarkerTerrainSync() {
+        if (markerSyncTimer) return;
+        markerSyncTimer = setTimeout(() => {
+          markerSyncTimer = null;
+          syncMarkersToTerrain();
+        }, 120);
+      }
+
       function buildStyle(includeTerrain = true) {
         const hasOsm = !!(currentData && (currentData.pistes || []).length > 0);
         const activePisteFilterId = (activeGpsKind === 'piste' && activeGpsId) ? activeGpsId : '__none__';
@@ -451,12 +559,14 @@
           ? tileProxyBase + '/tiles/opensnow/{z}/{x}/{y}'
           : 'https://tiles.opensnowmap.org/pistes/{z}/{x}/{y}.png';
 
+        // Nunca ponemos minzoom alto ni bounds restrictivos al DEM para que getSourceTile
+        // jamás devuelva null en el horizonte o al hacer zoom (lo que aplanaba el mapa a 2D).
         const demSrc = {
           type: 'raster-dem',
           tiles: [demUrl],
           tileSize: 256,
           encoding: 'terrarium',
-          minzoom: offline && isFinite(offline.demMinZ) ? offline.demMinZ : 8,
+          minzoom: 0,
           maxzoom: offline && isFinite(offline.demMaxZ) ? offline.demMaxZ : 15
         };
         const satSrc = {
@@ -467,7 +577,6 @@
           maxzoom: offline && isFinite(offline.satMaxZ) ? offline.satMaxZ : 17
         };
         if (offlineBounds) {
-          demSrc.bounds = offlineBounds;
           satSrc.bounds = offlineBounds;
         }
 
@@ -477,7 +586,9 @@
           'satellite': satSrc,
           'resort-mask': { type: 'geojson', data: buildOutsideMaskGeoJson(resortBounds) },
           'pistes': { type: 'geojson', data: buildPistesGeoJson() },
-          'lifts': { type: 'geojson', data: buildLiftsGeoJson() }
+          'lifts': { type: 'geojson', data: buildLiftsGeoJson() },
+          'friends-ground': { type: 'geojson', data: buildFriendsGroundGeoJson() },
+          'user-gps': { type: 'geojson', data: buildUserGpsGeoJson() }
         };
 
         // Solo pedimos tiles externos de opensnowmap cuando NO hay pistas vectoriales OSM
@@ -745,6 +856,55 @@
             type: 'line',
             source: 'lifts',
             paint: { 'line-color': 'rgba(0,0,0,0)', 'line-width': 18 }
+          },
+          // Anclas de amigos pegadas directamente al relieve 3D (draped WebGL, cero flotación)
+          {
+            id: 'friends-ground-shadow',
+            type: 'circle',
+            source: 'friends-ground',
+            paint: {
+              'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 7.5, 15, 10.5],
+              'circle-color': 'rgba(9,9,11,0.45)',
+              'circle-blur': 0.5,
+              'circle-pitch-alignment': 'map'
+            }
+          },
+          {
+            id: 'friends-ground-dot',
+            type: 'circle',
+            source: 'friends-ground',
+            paint: {
+              'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 4.2, 15, 6.2],
+              'circle-color': ['get', 'color'],
+              'circle-stroke-width': 1.8,
+              'circle-stroke-color': '#ffffff',
+              'circle-pitch-alignment': 'map'
+            }
+          },
+          // Ubicación propia pegada directamente al relieve 3D en WebGL (nunca flota sobre la nieve)
+          {
+            id: 'user-gps-halo',
+            type: 'circle',
+            source: 'user-gps',
+            paint: {
+              'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 13, 15, 20],
+              'circle-color': 'rgba(59,130,246,0.28)',
+              'circle-stroke-width': 1.2,
+              'circle-stroke-color': 'rgba(96,165,250,0.65)',
+              'circle-pitch-alignment': 'map'
+            }
+          },
+          {
+            id: 'user-gps-dot',
+            type: 'circle',
+            source: 'user-gps',
+            paint: {
+              'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 5.5, 15, 7.8],
+              'circle-color': '#3b82f6',
+              'circle-stroke-width': 2.4,
+              'circle-stroke-color': '#ffffff',
+              'circle-pitch-alignment': 'map'
+            }
           }
         ];
 
@@ -834,7 +994,12 @@
             rebuildPoiMarkers();
             notifyFlutter({ type: 'poi', poi });
           });
-          const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
+          const marker = new maplibregl.Marker({
+            element: el,
+            anchor: 'center',
+            subpixelPositioning: true,
+            opacityWhenCovered: '0.28'
+          })
             .setLngLat([poi.x, poi.y])
             .addTo(map);
           poiMarkers.push(marker);
@@ -916,29 +1081,23 @@
       }
 
       function renderUserMarker() {
-        if (!map || !lastUserGps) return;
-        const { lat, lon } = lastUserGps;
-        if (!userMarker) {
-          const wrap = document.createElement('div');
-          wrap.className = 'gps-dot-wrap';
-          const pulse = document.createElement('div');
-          pulse.className = 'gps-pulse';
-          const core = document.createElement('div');
-          core.className = 'gps-core';
-          wrap.appendChild(pulse);
-          wrap.appendChild(core);
-          userMarker = new maplibregl.Marker({ element: wrap, anchor: 'center' })
-            .setLngLat([lon, lat])
-            .addTo(map);
-        } else {
-          userMarker.setLngLat([lon, lat]);
+        if (!map) return;
+        const src = map.getSource('user-gps');
+        if (src) {
+          src.setData(buildUserGpsGeoJson());
         }
+        emitDemAltitudesIfReady();
       }
 
       function renderFriendMarkers() {
         for (const mk of friendMarkers) mk.remove();
         friendMarkers = [];
-        if (!map || !Array.isArray(lastFriendsList) || !lastFriendsList.length) return;
+        if (!map) return;
+        const gSrc = map.getSource('friends-ground');
+        if (gSrc) {
+          gSrc.setData(buildFriendsGroundGeoJson());
+        }
+        if (!Array.isArray(lastFriendsList) || !lastFriendsList.length) return;
 
         for (const f of lastFriendsList) {
           if (!isFinite(f.lat) || !isFinite(f.lon)) continue;
@@ -948,6 +1107,18 @@
           root.className = 'friend-marker' +
             (isLive ? '' : ' stale') +
             (selectedFriendId === f.id ? ' selected' : '');
+
+          const lbl = document.createElement('div');
+          lbl.className = 'friend-label';
+          const dot = document.createElement('span');
+          dot.className = 'friend-dot ' + (isLive ? 'live' : 'stale');
+          const txt = document.createElement('span');
+          txt.textContent = f.name || 'Amigo';
+          lbl.appendChild(dot);
+          lbl.appendChild(txt);
+
+          const pin = document.createElement('div');
+          pin.className = 'friend-pin';
 
           const avWrap = document.createElement('div');
           avWrap.className = 'friend-avatar-wrap';
@@ -963,17 +1134,14 @@
           av.textContent = (f.initials || '?').slice(0, 2);
           avWrap.appendChild(av);
 
-          const lbl = document.createElement('div');
-          lbl.className = 'friend-label';
-          const dot = document.createElement('span');
-          dot.className = 'friend-dot ' + (isLive ? 'live' : 'stale');
-          const txt = document.createElement('span');
-          txt.textContent = f.name || 'Amigo';
-          lbl.appendChild(dot);
-          lbl.appendChild(txt);
+          const tip = document.createElement('div');
+          tip.className = 'friend-pin-tip';
 
-          root.appendChild(avWrap);
+          pin.appendChild(avWrap);
+          pin.appendChild(tip);
+
           root.appendChild(lbl);
+          root.appendChild(pin);
 
           root.addEventListener('click', (ev) => {
             ev.stopPropagation();
@@ -992,11 +1160,17 @@
             notifyFlutter({ type: 'friend', memberId: f.id });
           });
 
-          const mk = new maplibregl.Marker({ element: root, anchor: 'bottom' })
+          const mk = new maplibregl.Marker({
+            element: root,
+            anchor: 'bottom',
+            subpixelPositioning: true,
+            opacityWhenCovered: '0.25'
+          })
             .setLngLat([f.lon, f.lat])
             .addTo(map);
           friendMarkers.push(mk);
         }
+        emitDemAltitudesIfReady();
       }
 
       function wireInteractions() {
@@ -1117,12 +1291,23 @@
             minZoom: 9.5,
             maxZoom: 17.5,
             renderWorldCopies: false,
+            maxTileCacheSize: 256,
             maxBounds: [
               [b.minX - initPadLon, b.minY - initPadLat],
               [b.maxX + initPadLon, b.maxY + initPadLat]
             ],
             antialias: true,
             attributionControl: false
+          });
+
+          map.on('sourcedata', (ev) => {
+            if (ev && ev.sourceId === 'terrarium-dem' && ev.isSourceLoaded) {
+              scheduleMarkerTerrainSync();
+            }
+          });
+
+          map.on('idle', () => {
+            syncMarkersToTerrain();
           });
 
           map.on('webglcontextlost', (ev) => {
@@ -1134,7 +1319,7 @@
 
           map.on('webglcontextrestored', () => {
             contextLost = false;
-            reloadStylePreservingOverlays();
+            reloadStylePreservingOverlays(true);
           });
 
           const finishInitialLoad = () => {
@@ -1328,13 +1513,17 @@
         } else {
           applyActiveGpsFilters();
         }
+        if (map) {
+          const src = map.getSource('user-gps');
+          if (src) src.setData({ type: 'FeatureCollection', features: [] });
+        }
         if (userMarker) {
           userMarker.remove();
           userMarker = null;
         }
       };
 
-      function reloadStylePreservingOverlays() {
+      function reloadStylePreservingOverlays(forceResetTerrain = false) {
         if (!map || isReloadingStyle) return;
         isReloadingStyle = true;
         const center = map.getCenter();
@@ -1342,14 +1531,17 @@
         const pitch = map.getPitch();
         const bearing = map.getBearing();
 
-        // Desmonta el terreno 3D antes de recargar el estilo para evitar pantallas negras en WebView
-        try {
-          if (map.getTerrain()) map.setTerrain(null);
-        } catch (_) { }
+        // Solo desmontamos terreno si venimos de una pérdida de contexto WebGL;
+        // en recargas normales lo mantenemos dentro del estilo para evitar aplanados 2D temporales.
+        if (forceResetTerrain) {
+          try {
+            if (map.getTerrain()) map.setTerrain(null);
+          } catch (_) { }
+        }
 
         const unlockTimer = setTimeout(() => { isReloadingStyle = false; }, 4000);
 
-        map.setStyle(buildStyle(false), { diff: false });
+        map.setStyle(buildStyle(!forceResetTerrain), { diff: false });
         map.once('style.load', () => {
           clearTimeout(unlockTimer);
           isReloadingStyle = false;
@@ -1357,15 +1549,19 @@
           applyGeoJsonData();
           renderUserMarker();
           renderFriendMarkers();
-          requestAnimationFrame(() => {
-            if (!map) return;
-            try {
-              if (!map.getTerrain()) {
-                map.setTerrain({ source: 'terrarium-dem', exaggeration: 1.42 });
-              }
-              map.triggerRepaint();
-            } catch (_) { }
-          });
+          if (forceResetTerrain && is3DMode) {
+            requestAnimationFrame(() => {
+              if (!map) return;
+              try {
+                if (!map.getTerrain()) {
+                  map.setTerrain({ source: 'terrarium-dem', exaggeration: 1.42 });
+                }
+                map.triggerRepaint();
+              } catch (_) { }
+            });
+          } else {
+            scheduleMarkerTerrainSync();
+          }
         });
       }
 
@@ -1373,15 +1569,16 @@
         if (document.hidden || !map) return;
         if (contextLost) {
           contextLost = false;
-          reloadStylePreservingOverlays();
+          reloadStylePreservingOverlays(true);
         } else {
           map.resize();
           map.triggerRepaint();
+          scheduleMarkerTerrainSync();
         }
       });
 
       window.reloadTiles = function () {
-        reloadStylePreservingOverlays();
+        reloadStylePreservingOverlays(false);
       };
 
       window.set3DMode = function (enabled) {

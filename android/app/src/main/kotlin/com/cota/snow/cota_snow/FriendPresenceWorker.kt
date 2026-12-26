@@ -55,7 +55,7 @@ class FriendPresenceWorker(
                 cfg = cfg,
                 lat = loc.latitude,
                 lon = loc.longitude,
-                altitudeM = if (loc.hasAltitude()) loc.altitude else null,
+                altitudeM = FriendLocationHelper.extractSeaLevelAltitudeM(loc),
                 accuracyM = if (loc.hasAccuracy()) loc.accuracy.toDouble() else 50.0,
                 resortId = inside.id,
                 resortName = inside.name

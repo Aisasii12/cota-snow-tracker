@@ -196,6 +196,10 @@ class FriendLocationService : Service() {
         }
 
         val nowMs = System.currentTimeMillis()
+        // Descarta lecturas GPS muy ruidosas (>40 m) si ya tenemos una fijación precisa reciente (<30 s)
+        if (loc.hasAccuracy() && loc.accuracy > 40f && lastUploadMs > 0L && (nowMs - lastUploadMs) < 30_000L) {
+            return
+        }
         val eval = FriendLocationHelper.evaluatePosition(
             lat = loc.latitude,
             lon = loc.longitude,
@@ -264,7 +268,7 @@ class FriendLocationService : Service() {
 
         val lat = loc.latitude
         val lon = loc.longitude
-        val alt = if (loc.hasAltitude()) loc.altitude else null
+        val alt = FriendLocationHelper.extractSeaLevelAltitudeM(loc)
         val acc = if (loc.hasAccuracy()) loc.accuracy.toDouble() else 25.0
         val resortId = inside.id
         val resortName = inside.name

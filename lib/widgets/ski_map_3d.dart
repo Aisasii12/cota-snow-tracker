@@ -83,6 +83,7 @@ class SkiMap3DState extends State<SkiMap3D> {
   double? _altitudeDeltaM;
   String? _lastSentGpsFeatureKey;
   StreamSubscription<GpsPosition>? _gpsSub;
+  final Map<String, int> _demFriendAltitudesM = {};
 
   // Offline tile cache state
   ResortOfflineCacheInfo? _offlineInfo;
@@ -652,6 +653,22 @@ class SkiMap3DState extends State<SkiMap3D> {
             _selectedLift = null;
             _selectedPoi = null;
           });
+        }
+      } else if (type == 'demAltitudes') {
+        final friendsRaw = msg['friends'];
+        if (friendsRaw is Map) {
+          bool changed = false;
+          friendsRaw.forEach((k, v) {
+            final id = k.toString();
+            final alt = (v as num?)?.round();
+            if (alt != null && alt > 0 && _demFriendAltitudesM[id] != alt) {
+              _demFriendAltitudesM[id] = alt;
+              changed = true;
+            }
+          });
+          if (changed && _selectedFriend != null) {
+            setState(() {});
+          }
         }
       } else if (type == 'clear') {
         setState(() {
@@ -2434,10 +2451,13 @@ class SkiMap3DState extends State<SkiMap3D> {
       distLabel = km < 1.0 ? 'a ${(km * 1000).round()} m' : 'a ${km.toStringAsFixed(1)} km';
     }
 
+    // Prioriza la cota real del terreno DEM del mapa 3D (±3 m) sobre la altitud GPS ruidosa
+    final exactAltM = _demFriendAltitudesM[friend.memberId] ?? friend.altitudeM?.round();
+
     final details = <String>[
       friend.freshnessLabel(),
       if (friend.pisteOrLift != null && friend.pisteOrLift!.isNotEmpty) friend.pisteOrLift!,
-      if (friend.altitudeM != null) '${friend.altitudeM!.round()} m',
+      if (exactAltM != null) 'Cota $exactAltM m',
       ?distLabel,
     ];
 

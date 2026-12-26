@@ -3,6 +3,7 @@ package com.cota.snow.cota_snow
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.location.Location
 import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.work.Constraints
@@ -159,6 +160,28 @@ object FriendLocationHelper {
         } else {
             true
         }
+    }
+
+    /**
+     * Convierte la altitud GPS a altitud real sobre el nivel del mar (MSL):
+     * - En Android 14+ usa `mslAltitudeMeters` si el proveedor la aporta.
+     * - En versiones anteriores resta la ondulación del geoide en España/Andorra (~49 m)
+     *   a la altura elipsoidal WGS84 que devuelve `Location.getAltitude()`.
+     */
+    fun extractSeaLevelAltitudeM(loc: Location): Double? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            try {
+                if (loc.hasMslAltitude()) {
+                    val msl = loc.mslAltitudeMeters
+                    if (msl.isFinite()) return msl
+                }
+            } catch (_: Exception) {
+            }
+        }
+        if (!loc.hasAltitude()) return null
+        val raw = loc.altitude
+        if (!raw.isFinite()) return null
+        return raw - 49.0
     }
 
     fun haversineKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
