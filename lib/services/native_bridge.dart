@@ -133,6 +133,64 @@ class NativeBridge {
     return false;
   }
 
+  static Future<bool> hasBackgroundLocationPermission() async {
+    if (Platform.isAndroid || Platform.isIOS) {
+      try {
+        final ok = await _channel.invokeMethod<bool>('hasBackgroundLocationPermission');
+        return ok == true;
+      } catch (_) {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  static Future<bool> requestBackgroundLocationPermission() async {
+    if (Platform.isAndroid || Platform.isIOS) {
+      try {
+        final ok = await _channel.invokeMethod<bool>('requestBackgroundLocationPermission');
+        return ok == true;
+      } catch (_) {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  /// Sincroniza la configuración del rastreo nativo en segundo plano (Android Foreground
+  /// Service + WorkManager con retardo ETA por distancia; iOS CoreLocation en segundo plano).
+  static Future<void> configureFriendBackgroundTracking({
+    required bool enabled,
+    required String dbUrl,
+    required String groupCode,
+    required String memberId,
+    required String memberName,
+    required String colorHex,
+    required bool inResort,
+    String? currentResortId,
+    String? currentResortName,
+    required int nextCheckDelaySeconds,
+    String? resortBoundsJson,
+  }) async {
+    if (Platform.isAndroid || Platform.isIOS) {
+      try {
+        await _channel.invokeMethod('configureFriendBackgroundTracking', {
+          'enabled': enabled,
+          'dbUrl': dbUrl,
+          'groupCode': groupCode,
+          'memberId': memberId,
+          'memberName': memberName,
+          'colorHex': colorHex,
+          'inResort': inResort,
+          'currentResortId': currentResortId ?? '',
+          'currentResortName': currentResortName ?? '',
+          'nextCheckDelaySeconds': nextCheckDelaySeconds,
+          if (resortBoundsJson != null) 'resortBoundsJson': resortBoundsJson,
+        });
+      } catch (_) {}
+    }
+  }
+
   /// Obtiene una única lectura de ubicación de bajo consumo (red / última conocida)
   /// sin dejar el chip GPS encendido, ideal para comprobar si estás en una estación.
   static Future<GpsPosition?> getSingleCoarseLocation({

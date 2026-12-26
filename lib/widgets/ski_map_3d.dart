@@ -8,6 +8,7 @@ import '../models/friend_group.dart';
 import '../models/resort.dart';
 import '../screens/friend_groups_screen.dart';
 import '../services/app_controller.dart';
+import '../services/friend_group_service.dart';
 import '../services/gps_track_matcher.dart';
 import '../services/native_bridge.dart';
 import '../services/offline_map_cache_service.dart';
@@ -18,7 +19,7 @@ class SkiMap3D extends StatefulWidget {
   final Resort resort;
   final AppController? controller;
   final bool fullscreen;
-  final bool initialEnableGps;
+  final bool initialFocusFriends;
   final VoidCallback? onTapHaptic;
 
   const SkiMap3D({
@@ -26,7 +27,7 @@ class SkiMap3D extends StatefulWidget {
     required this.resort,
     this.controller,
     this.fullscreen = false,
-    this.initialEnableGps = false,
+    this.initialFocusFriends = false,
     this.onTapHaptic,
   });
 
@@ -35,9 +36,19 @@ class SkiMap3D extends StatefulWidget {
 }
 
 class SkiMap3DState extends State<SkiMap3D> {
+  static const List<String> _allPoiTypes = [
+    'wc',
+    'cafe',
+    'rental',
+    'school',
+    'parking',
+    'medical',
+  ];
+
   WebViewController? _webCtrl;
   bool _webReady = false;
   OsmResortMapData? _osmData;
+  ResortMapBounds? _resortBounds;
   String? _tileProxyBase;
 
   // Snapshot of the last resort state applied to _osmData (Resort is mutated in-place).
@@ -53,24 +64,25 @@ class SkiMap3DState extends State<SkiMap3D> {
   String _openFilter = 'all'; // 'all' | 'open' | 'closed'
   bool _showLifts = true;
   String _liftFilter = 'all'; // 'all' | 'open' | 'closed'
-  final Set<String> _visiblePois = {'wc', 'cafe', 'rental', 'school', 'parking', 'medical'};
+  final Set<String> _visiblePois = Set<String>.from(_allPoiTypes);
+
+  // Compact single-row drawer tab below map: null | 'pistes' | 'lifts' | 'friends'
+  String? _activeBrowseTab;
 
   OsmPiste? _selectedPiste;
   OsmLift? _selectedLift;
   OsmPoi? _selectedPoi;
   FriendMemberLocation? _selectedFriend;
 
-  // Live GPS state
-  bool _gpsEnabled = false;
+  // Automatic in-resort GPS marker (shown continuously ONLY when physically inside this resort's 3D map)
+  bool _mapOwnGpsActive = false;
+  bool _hasCenteredOnUserOnce = false;
   GpsPosition? _userPos;
   GpsTrackMatch? _gpsMatch;
   double? _smoothedAltitudeM;
   double? _altitudeDeltaM;
   String? _lastSentGpsFeatureKey;
-  String? _gpsError;
-  bool _recenterNextFix = false;
   StreamSubscription<GpsPosition>? _gpsSub;
-  StreamSubscription<String>? _gpsErrSub;
 
   // Offline tile cache state
   ResortOfflineCacheInfo? _offlineInfo;
@@ -79,65 +91,180 @@ class SkiMap3DState extends State<SkiMap3D> {
   bool _cancelOfflineDownload = false;
   int _offlineDone = 0;
   int _offlineTotal = 0;
+  StateSetter? _layersSheetSetState;
 
   bool get _webViewSupported => WebViewPlatform.instance != null;
+
+  bool get _hasCustomLayerFilters =>
+      !_showPistes ||
+      _openFilter != 'all' ||
+      !_showLifts ||
+      _liftFilter != 'all' ||
+      _visiblePois.length != _allPoiTypes.length;
 
   @override
   void initState() {
     super.initState();
+    if (widget.initialFocusFriends &&
+        widget.controller?.friendGroupService.activeGroup != null) {
+      _activeBrowseTab = 'friends';
+    }
     widget.controller?.friendGroupService.addListener(_onFriendsChanged);
     _initMapData();
-    if (widget.initialEnableGps) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && !_gpsEnabled) {
-          _centerOnUserLocation();
-        }
-      });
-    }
   }
 
   @override
   void dispose() {
     widget.controller?.friendGroupService.removeListener(_onFriendsChanged);
+    _layersSheetSetState = null;
     _cancelOfflineDownload = true;
     _gpsSub?.cancel();
-    _gpsErrSub?.cancel();
-    if (_gpsEnabled) {
-      NativeBridge.stopLocationUpdates();
+    if (_mapOwnGpsActive) {
+      _mapOwnGpsActive = false;
+      NativeBridge.releaseLocationUpdates('map3d');
     }
     super.dispose();
   }
 
-  void _syncSimulatedUserPosIfNeeded({bool recenter = false}) {
+  void _applyUserPositionInResort(GpsPosition? pos, {bool allowInitialRecenter = false}) {
+    if (pos == null) {
+      if (_userPos != null) {
+        _userPos = null;
+        _gpsMatch = null;
+        _lastSentGpsFeatureKey = null;
+        _webCtrl?.runJavaScript('window.clearUserLocation && window.clearUserLocation();');
+      }
+      return;
+    }
+
+    if (pos.altitudeM != null) {
+      if (_smoothedAltitudeM == null) {
+        _smoothedAltitudeM = pos.altitudeM;
+        _altitudeDeltaM = 0.0;
+      } else {
+        final rawDelta = pos.altitudeM! - _smoothedAltitudeM!;
+        _altitudeDeltaM = ((_altitudeDeltaM ?? 0.0) * 0.45) + (rawDelta * 0.55);
+        _smoothedAltitudeM = (_smoothedAltitudeM! * 0.65) + (pos.altitudeM! * 0.35);
+      }
+    }
+
+    final match = GpsTrackMatcher.match(
+      lat: pos.lat,
+      lon: pos.lon,
+      resort: widget.resort,
+      osmData: _osmData,
+      previousMatch: _gpsMatch,
+      altitudeDeltaM: _altitudeDeltaM,
+    );
+
+    final shouldRecenter = allowInitialRecenter && !_hasCenteredOnUserOnce;
+    if (shouldRecenter) _hasCenteredOnUserOnce = true;
+
+    _userPos = pos;
+    _gpsMatch = match;
+    _pushGpsToWebView(pos, recenter: shouldRecenter);
+    _pushActiveGpsFeatureToWebView(match);
+  }
+
+  void _syncAutoUserPositionFromService({bool allowInitialRecenter = false}) {
     final fg = widget.controller?.friendGroupService;
     if (fg == null) return;
-    if (fg.isSimulating &&
-        fg.simulatedResortId == widget.resort.id &&
-        fg.simulatedUserPosition != null) {
-      final pos = fg.simulatedUserPosition!;
-      final match = GpsTrackMatcher.match(
-        lat: pos.lat,
-        lon: pos.lon,
-        resort: widget.resort,
-        osmData: _osmData,
-      );
-      _gpsEnabled = true;
-      _gpsError = null;
-      _userPos = pos;
-      _gpsMatch = match;
-      _pushGpsToWebView(pos, recenter: recenter);
-      _pushActiveGpsFeatureToWebView(match, force: true);
+    final pos = fg.userPositionInResortMap(widget.resort);
+    if (pos != null) {
+      _applyUserPositionInResort(pos, allowInitialRecenter: allowInitialRecenter);
+    } else if (!_mapOwnGpsActive) {
+      _applyUserPositionInResort(null);
+    }
+  }
+
+  /// Comprueba de forma respetuosa con la batería si estás dentro del mapa 3D de esta
+  /// estación (incluso sin grupo de amigos). Solo si estás dentro activa el marcador
+  /// azul en directo todo el rato.
+  Future<void> _initAutoInResortMarker() async {
+    final fg = widget.controller?.friendGroupService;
+    if (fg != null) {
+      final existing = fg.userPositionInResortMap(widget.resort);
+      if (existing != null) {
+        if (mounted) {
+          setState(() => _applyUserPositionInResort(
+                existing,
+                allowInitialRecenter: widget.initialFocusFriends,
+              ));
+        }
+        return;
+      }
+      // Si el servicio de grupo ya está activo en pistas en esta estación, ya nos llegará su stream
+      if (fg.trackingMode == FriendTrackingMode.activeInResort &&
+          fg.currentResortId == widget.resort.id) {
+        return;
+      }
+      final inside = await fg.checkIfInsideResortForMap(widget.resort);
+      if (!mounted || !inside) return;
+      final pos = fg.userPositionInResortMap(widget.resort);
+      if (pos != null) {
+        setState(() => _applyUserPositionInResort(
+              pos,
+              allowInitialRecenter: widget.initialFocusFriends,
+            ));
+      }
+      await _startMapOwnGps();
+      return;
+    }
+
+    // Fallback sin AppController (p. ej. vista embebida aislada)
+    final hasPerm = await NativeBridge.hasLocationPermission();
+    if (!hasPerm || !mounted) return;
+    final coarse = await NativeBridge.getSingleCoarseLocation(requestPermissionIfNeeded: false);
+    if (coarse == null || !mounted) return;
+    final bounds = _resortBounds ?? await OsmMapService.boundsForResort(widget.resort);
+    if (bounds.contains(coarse.lat, coarse.lon, extraMarginKm: FriendGroupService.exitMapMarginKm)) {
+      setState(() => _applyUserPositionInResort(coarse, allowInitialRecenter: false));
+      await _startMapOwnGps();
+    }
+  }
+
+  Future<void> _startMapOwnGps() async {
+    if (_mapOwnGpsActive) return;
+    _mapOwnGpsActive = true;
+    await _gpsSub?.cancel();
+    _gpsSub = NativeBridge.locationStream.listen((pos) {
+      if (!mounted) return;
+      final bounds = _resortBounds;
+      final inside = bounds == null ||
+          bounds.contains(pos.lat, pos.lon, extraMarginKm: FriendGroupService.exitMapMarginKm);
+      if (!inside) {
+        setState(() => _applyUserPositionInResort(null));
+        unawaited(_stopMapOwnGps());
+        return;
+      }
+      setState(() => _applyUserPositionInResort(pos));
+    });
+
+    final ok = await NativeBridge.acquireLocationUpdates('map3d');
+    if (!ok) {
+      await _stopMapOwnGps();
+    }
+  }
+
+  Future<void> _stopMapOwnGps() async {
+    await _gpsSub?.cancel();
+    _gpsSub = null;
+    if (_mapOwnGpsActive) {
+      _mapOwnGpsActive = false;
+      await NativeBridge.releaseLocationUpdates('map3d');
     }
   }
 
   void _onFriendsChanged() {
     if (!mounted) return;
+    final fg = widget.controller?.friendGroupService;
     if (_selectedFriend != null) {
-      final fg = widget.controller?.friendGroupService;
-      final refreshed = fg?.activeGroup?.members[_selectedFriend!.memberId];
-      _selectedFriend = refreshed;
+      _selectedFriend = fg?.activeGroup?.members[_selectedFriend!.memberId];
     }
-    _syncSimulatedUserPosIfNeeded(recenter: false);
+    if (fg?.activeGroup == null && _activeBrowseTab == 'friends') {
+      _activeBrowseTab = null;
+    }
+    _syncAutoUserPositionFromService(allowInitialRecenter: false);
     setState(() {});
     _pushFriendsToWebView();
   }
@@ -179,7 +306,9 @@ class SkiMap3DState extends State<SkiMap3D> {
 
   Future<void> _initMapData() async {
     await _loadOsmForResort();
-    if (!_webViewSupported || !mounted) return;
+    if (!mounted) return;
+    unawaited(_initAutoInResortMarker());
+    if (!_webViewSupported) return;
 
     _tileProxyBase = await OfflineMapCacheService.instance.ensureProxyUrl();
     if (!mounted) return;
@@ -198,9 +327,11 @@ class SkiMap3DState extends State<SkiMap3D> {
             _pushResortToWebView();
             _pushFriendsToWebView();
             if (mounted) {
-              setState(() => _syncSimulatedUserPosIfNeeded(recenter: false));
+              setState(() => _syncAutoUserPositionFromService(
+                    allowInitialRecenter: widget.initialFocusFriends,
+                  ));
             }
-            if (_gpsEnabled && _userPos != null) {
+            if (_userPos != null) {
               _pushGpsToWebView(_userPos!, recenter: false);
               _pushActiveGpsFeatureToWebView(_gpsMatch, force: true);
             }
@@ -223,11 +354,12 @@ class SkiMap3DState extends State<SkiMap3D> {
     _loadedLiveStatusVersion = r.livePisteStatusVersion;
 
     final data = await OsmMapService.loadForResort(r);
+    final bounds = await OsmMapService.boundsForResort(r);
     final plan = OfflineMapCacheService.planTilesForResort(widget.resort, data);
     final info = await OfflineMapCacheService.instance.getCacheInfo(widget.resort.id);
     if (!mounted) return;
     GpsTrackMatch? recomputedMatch;
-    if (_gpsEnabled && _userPos != null) {
+    if (_userPos != null) {
       recomputedMatch = GpsTrackMatcher.match(
         lat: _userPos!.lat,
         lon: _userPos!.lon,
@@ -238,6 +370,7 @@ class SkiMap3DState extends State<SkiMap3D> {
     }
     setState(() {
       _osmData = data;
+      _resortBounds = bounds;
       _offlinePlan = plan;
       _offlineInfo = info;
       _selectedPiste = null;
@@ -249,107 +382,10 @@ class SkiMap3DState extends State<SkiMap3D> {
     if (_webReady) {
       _pushResortToWebView();
       _pushFriendsToWebView();
-      _syncSimulatedUserPosIfNeeded(recenter: false);
-      if (_gpsEnabled) {
+      _syncAutoUserPositionFromService(allowInitialRecenter: false);
+      if (_userPos != null) {
         _pushActiveGpsFeatureToWebView(recomputedMatch, force: true);
       }
-    }
-  }
-
-  Future<void> _disableGps() async {
-    widget.onTapHaptic?.call();
-    await _gpsSub?.cancel();
-    await _gpsErrSub?.cancel();
-    _gpsSub = null;
-    _gpsErrSub = null;
-    await NativeBridge.stopLocationUpdates();
-    _webCtrl?.runJavaScript('window.clearUserLocation && window.clearUserLocation();');
-    if (mounted) {
-      setState(() {
-        _gpsEnabled = false;
-        _userPos = null;
-        _gpsMatch = null;
-        _smoothedAltitudeM = null;
-        _altitudeDeltaM = null;
-        _lastSentGpsFeatureKey = null;
-        _gpsError = null;
-      });
-    }
-  }
-
-  Future<void> _centerOnUserLocation() async {
-    if (_gpsEnabled || _gpsError != null) {
-      await _disableGps();
-      return;
-    }
-    widget.onTapHaptic?.call();
-
-    setState(() {
-      _gpsEnabled = true;
-      _gpsError = null;
-      _gpsMatch = null;
-      _smoothedAltitudeM = null;
-      _altitudeDeltaM = null;
-      _lastSentGpsFeatureKey = null;
-      _recenterNextFix = true;
-    });
-
-    await _gpsSub?.cancel();
-    await _gpsErrSub?.cancel();
-    _gpsSub = NativeBridge.locationStream.listen((pos) {
-      if (!mounted) return;
-      final recenter = _recenterNextFix;
-      _recenterNextFix = false;
-
-      if (pos.altitudeM != null) {
-        if (_smoothedAltitudeM == null) {
-          _smoothedAltitudeM = pos.altitudeM;
-          _altitudeDeltaM = 0.0;
-        } else {
-          final rawDelta = pos.altitudeM! - _smoothedAltitudeM!;
-          _altitudeDeltaM = ((_altitudeDeltaM ?? 0.0) * 0.45) + (rawDelta * 0.55);
-          _smoothedAltitudeM = (_smoothedAltitudeM! * 0.65) + (pos.altitudeM! * 0.35);
-        }
-      }
-
-      final match = GpsTrackMatcher.match(
-        lat: pos.lat,
-        lon: pos.lon,
-        resort: widget.resort,
-        osmData: _osmData,
-        previousMatch: _gpsMatch,
-        altitudeDeltaM: _altitudeDeltaM,
-      );
-
-      setState(() {
-        _userPos = pos;
-        _gpsMatch = match;
-        _gpsError = null;
-      });
-      _pushGpsToWebView(pos, recenter: recenter);
-      _pushActiveGpsFeatureToWebView(match);
-    });
-    _gpsErrSub = NativeBridge.locationErrorStream.listen((code) {
-      if (!mounted) return;
-      setState(() {
-        if (code == 'PERMISSION_DENIED') {
-          _gpsError = 'Permiso GPS denegado';
-          _gpsEnabled = false;
-        } else if (code == 'GPS_DISABLED') {
-          _gpsError = 'Activa el GPS del móvil';
-          _gpsEnabled = false;
-        } else {
-          _gpsError = 'Sin señal GPS ahora';
-        }
-      });
-    });
-
-    final ok = await NativeBridge.startLocationUpdates();
-    if (!ok && mounted && _gpsError == null) {
-      setState(() {
-        _gpsError = 'GPS no disponible en este dispositivo';
-        _gpsEnabled = false;
-      });
     }
   }
 
@@ -384,62 +420,11 @@ class SkiMap3DState extends State<SkiMap3D> {
     );
   }
 
-  String _formatAltitudeM(double? altM) {
-    if (altM == null) return '';
-    return '${altM.round()} m';
-  }
-
-  (String primary, String? secondary) _gpsBannerLines() {
-    if (_gpsError != null) return (_gpsError!, null);
-    final pos = _userPos;
-    if (pos == null) return ('Buscando señal GPS…', null);
-
-    final match = _gpsMatch ??
-        GpsTrackMatcher.match(
-          lat: pos.lat,
-          lon: pos.lon,
-          resort: widget.resort,
-          osmData: _osmData,
-          altitudeDeltaM: _altitudeDeltaM,
-        );
-    final altText = pos.altitudeM != null ? 'Cota ${_formatAltitudeM(pos.altitudeM)}' : null;
-
-    switch (match.kind) {
-      case GpsMatchKind.piste:
-        final piste = match.piste!;
-        final closedSuffix = piste.open ? '' : ' (cerrada)';
-        final title = '${piste.name}$closedSuffix';
-        return (
-          altText != null ? '$title · $altText' : 'En pista · $title',
-          null,
-        );
-      case GpsMatchKind.lift:
-        final liftName = GpsTrackMatcher.formatLiftName(match.lift!);
-        return (
-          altText != null ? '$liftName · $altText' : 'En remonte · $liftName',
-          null,
-        );
-      case GpsMatchKind.resortArea:
-        if (!match.hasVectorTracks) {
-          final rangeLabel =
-              'Base ${widget.resort.elevationMin}–Cima ${widget.resort.elevationMax} m';
-          final topLine = altText != null
-              ? 'En estación · $altText ($rangeLabel)'
-              : 'En estación · $rangeLabel';
-          return (topLine, 'Sin pistas vectoriales OSM para este dominio');
-        }
-        return (
-          altText != null ? 'En la estación · $altText' : 'GPS activo en estación',
-          null,
-        );
-      case GpsMatchKind.outside:
-        final distKm = match.distanceToResortKm;
-        final distLabel =
-            distKm >= 100 ? '${distKm.round()} km' : '${distKm.toStringAsFixed(1)} km';
-        return (
-          altText != null ? 'A $distLabel · $altText' : 'A $distLabel de la estación',
-          null,
-        );
+  void _refreshLayersSheet() {
+    try {
+      _layersSheetSetState?.call(() {});
+    } catch (_) {
+      _layersSheetSetState = null;
     }
   }
 
@@ -453,6 +438,7 @@ class SkiMap3DState extends State<SkiMap3D> {
       _offlineDone = 0;
       _offlineTotal = total;
     });
+    _refreshLayersSheet();
 
     final info = await OfflineMapCacheService.instance.downloadResort(
       widget.resort,
@@ -463,6 +449,7 @@ class SkiMap3DState extends State<SkiMap3D> {
           _offlineDone = done;
           _offlineTotal = tot;
         });
+        _refreshLayersSheet();
       },
       isCancelled: () => _cancelOfflineDownload,
     );
@@ -472,6 +459,7 @@ class SkiMap3DState extends State<SkiMap3D> {
       _isDownloadingOffline = false;
       if (info != null) _offlineInfo = info;
     });
+    _refreshLayersSheet();
 
     if (info != null && _webReady) {
       _webCtrl?.runJavaScript('window.reloadTiles && window.reloadTiles();');
@@ -483,6 +471,7 @@ class SkiMap3DState extends State<SkiMap3D> {
     await OfflineMapCacheService.instance.deleteResortCache(widget.resort.id);
     if (!mounted) return;
     setState(() => _offlineInfo = null);
+    _refreshLayersSheet();
   }
 
   void _pushResortToWebView() {
@@ -699,6 +688,7 @@ class SkiMap3DState extends State<SkiMap3D> {
                       resort: r,
                       controller: ctrl,
                       fullscreen: true,
+                      initialFocusFriends: _activeBrowseTab == 'friends',
                       onTapHaptic: widget.onTapHaptic,
                     ),
                   ),
@@ -713,6 +703,418 @@ class SkiMap3DState extends State<SkiMap3D> {
           }
           return Builder(builder: (ctx) => buildPage(ctx, widget.resort));
         },
+      ),
+    );
+  }
+
+  void _openLayersSheet({
+    required int totalPistes,
+    required int openCount,
+    required int closedCount,
+    required int totalLifts,
+    required int openLiftsCount,
+    required int closedLiftsCount,
+    required List<OsmPoi> allPois,
+  }) {
+    widget.onTapHaptic?.call();
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            _layersSheetSetState = setSheetState;
+            final p = ctx.cota;
+            final allPoisVisible = _visiblePois.length == _allPoiTypes.length;
+            final anyPoisVisible = _visiblePois.isNotEmpty;
+
+            void applyUpdate(VoidCallback fn) {
+              setState(fn);
+              setSheetState(() {});
+              _pushFiltersToWebView();
+            }
+
+            return Container(
+              decoration: BoxDecoration(
+                color: p.surface,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+                border: Border(
+                  top: BorderSide(color: p.borderStrong),
+                  left: BorderSide(color: p.border),
+                  right: BorderSide(color: p.border),
+                ),
+              ),
+              padding: EdgeInsets.fromLTRB(
+                16,
+                10,
+                16,
+                MediaQuery.of(ctx).padding.bottom + 18,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 36,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: p.borderStrong,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Icon(Icons.layers_rounded, size: 18, color: p.textPrimary),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Capas y filtros del mapa',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: p.textPrimary,
+                            ),
+                          ),
+                        ),
+                        if (_hasCustomLayerFilters)
+                          TextButton(
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            onPressed: () {
+                              widget.onTapHaptic?.call();
+                              applyUpdate(() {
+                                _showPistes = true;
+                                _openFilter = 'all';
+                                _showLifts = true;
+                                _liftFilter = 'all';
+                                _visiblePois
+                                  ..clear()
+                                  ..addAll(_allPoiTypes);
+                              });
+                            },
+                            child: Text(
+                              'Restablecer',
+                              style: monoStyle(
+                                ctx,
+                                size: 10.5,
+                                weight: FontWeight.w700,
+                                color: p.textSecondary,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+
+                    // 1. PISTAS
+                    _sheetLayerCard(
+                      p,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(Icons.downhill_skiing_rounded, size: 16, color: p.textPrimary),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'Pistas ($openCount/$totalPistes abiertas)',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: p.textPrimary,
+                                  ),
+                                ),
+                              ),
+                              Switch.adaptive(
+                                value: _showPistes,
+                                activeTrackColor: p.accent,
+                                activeThumbColor: p.accentInk,
+                                onChanged: (v) {
+                                  widget.onTapHaptic?.call();
+                                  applyUpdate(() {
+                                    _showPistes = v;
+                                    if (!v) _selectedPiste = null;
+                                  });
+                                },
+                              ),
+                            ],
+                          ),
+                          if (_showPistes) ...[
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                _sheetSegmentBtn(
+                                  ctx,
+                                  label: 'Todas ($totalPistes)',
+                                  active: _openFilter == 'all',
+                                  onTap: () => applyUpdate(() => _openFilter = 'all'),
+                                ),
+                                const SizedBox(width: 6),
+                                _sheetSegmentBtn(
+                                  ctx,
+                                  label: 'Abiertas ($openCount)',
+                                  active: _openFilter == 'open',
+                                  onTap: () => applyUpdate(() {
+                                    _openFilter = 'open';
+                                    if (_selectedPiste != null && !_selectedPiste!.open) {
+                                      _selectedPiste = null;
+                                    }
+                                  }),
+                                ),
+                                const SizedBox(width: 6),
+                                _sheetSegmentBtn(
+                                  ctx,
+                                  label: 'Cerradas ($closedCount)',
+                                  active: _openFilter == 'closed',
+                                  onTap: () => applyUpdate(() {
+                                    _openFilter = 'closed';
+                                    if (_selectedPiste != null && _selectedPiste!.open) {
+                                      _selectedPiste = null;
+                                    }
+                                  }),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+
+                    // 2. REMONTES
+                    if (totalLifts > 0) ...[
+                      const SizedBox(height: 10),
+                      _sheetLayerCard(
+                        p,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(Icons.cable_rounded, size: 16, color: p.textPrimary),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Remontes ($openLiftsCount/$totalLifts abiertos)',
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: p.textPrimary,
+                                    ),
+                                  ),
+                                ),
+                                Switch.adaptive(
+                                  value: _showLifts,
+                                  activeTrackColor: p.accent,
+                                  activeThumbColor: p.accentInk,
+                                  onChanged: (v) {
+                                    widget.onTapHaptic?.call();
+                                    applyUpdate(() {
+                                      _showLifts = v;
+                                      if (!v) _selectedLift = null;
+                                    });
+                                  },
+                                ),
+                              ],
+                            ),
+                            if (_showLifts) ...[
+                              const SizedBox(height: 8),
+                              Row(
+                                children: [
+                                  _sheetSegmentBtn(
+                                    ctx,
+                                    label: 'Todos ($totalLifts)',
+                                    active: _liftFilter == 'all',
+                                    onTap: () => applyUpdate(() => _liftFilter = 'all'),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  _sheetSegmentBtn(
+                                    ctx,
+                                    label: 'Abiertos ($openLiftsCount)',
+                                    active: _liftFilter == 'open',
+                                    onTap: () => applyUpdate(() {
+                                      _liftFilter = 'open';
+                                      if (_selectedLift != null && !_selectedLift!.open) {
+                                        _selectedLift = null;
+                                      }
+                                    }),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  _sheetSegmentBtn(
+                                    ctx,
+                                    label: 'Cerrados ($closedLiftsCount)',
+                                    active: _liftFilter == 'closed',
+                                    onTap: () => applyUpdate(() {
+                                      _liftFilter = 'closed';
+                                      if (_selectedLift != null && _selectedLift!.open) {
+                                        _selectedLift = null;
+                                      }
+                                    }),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+
+                    // 3. SERVICIOS (POIs) CON BOTÓN MAESTRO TODOS / NINGUNO
+                    const SizedBox(height: 10),
+                    _sheetLayerCard(
+                      p,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(Icons.place_outlined, size: 16, color: p.textPrimary),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'Servicios (${_visiblePois.length}/${_allPoiTypes.length})',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: p.textPrimary,
+                                  ),
+                                ),
+                              ),
+                              TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  foregroundColor: p.textPrimary,
+                                  backgroundColor: p.surface2,
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(999),
+                                    side: BorderSide(color: p.borderStrong),
+                                  ),
+                                ),
+                                onPressed: () {
+                                  widget.onTapHaptic?.call();
+                                  applyUpdate(() {
+                                    if (anyPoisVisible) {
+                                      _visiblePois.clear();
+                                      _selectedPoi = null;
+                                    } else {
+                                      _visiblePois.addAll(_allPoiTypes);
+                                    }
+                                  });
+                                },
+                                icon: Icon(
+                                  anyPoisVisible
+                                      ? Icons.visibility_off_outlined
+                                      : Icons.visibility_outlined,
+                                  size: 13,
+                                ),
+                                label: Text(
+                                  anyPoisVisible
+                                      ? (allPoisVisible ? 'Ocultar todos' : 'Quitar todos')
+                                      : 'Mostrar todos',
+                                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: _allPoiTypes.map((type) {
+                              final active = _visiblePois.contains(type);
+                              final count = allPois.where((e) => e.type == type).length;
+                              return _toggleLayerChip(
+                                count > 0
+                                    ? '${poiShortLabel(type)} ($count)'
+                                    : poiShortLabel(type),
+                                poiIcon(type),
+                                active,
+                                () {
+                                  widget.onTapHaptic?.call();
+                                  applyUpdate(() {
+                                    if (active) {
+                                      _visiblePois.remove(type);
+                                      if (_selectedPoi?.type == type) _selectedPoi = null;
+                                    } else {
+                                      _visiblePois.add(type);
+                                    }
+                                  });
+                                },
+                              );
+                            }).toList(),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    // 4. MAPA OFFLINE
+                    const SizedBox(height: 10),
+                    _buildOfflineBar(p),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    ).whenComplete(() => _layersSheetSetState = null);
+  }
+
+  Widget _sheetLayerCard(CotaPalette p, {required Widget child}) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+      decoration: BoxDecoration(
+        color: p.bg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: p.border),
+      ),
+      child: child,
+    );
+  }
+
+  Widget _sheetSegmentBtn(
+    BuildContext context, {
+    required String label,
+    required bool active,
+    required VoidCallback onTap,
+  }) {
+    final p = context.cota;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () {
+          widget.onTapHaptic?.call();
+          onTap();
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 6),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active ? p.accent : p.surface,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: active ? p.accent : p.border),
+          ),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+              color: active ? p.accentInk : p.textSecondary,
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -853,18 +1255,21 @@ class SkiMap3DState extends State<SkiMap3D> {
         : osmOpenLifts;
     final closedLiftsCount = (totalLifts - openLiftsCount).clamp(0, totalLifts);
 
+    final fg = widget.controller?.friendGroupService;
+    final hasActiveGroup = fg?.activeGroup != null;
+    final friendsHere = hasActiveGroup
+        ? fg!.membersForResort(widget.resort, includeSelf: false)
+        : const <FriendMemberLocation>[];
+
     final filteredPistes = listedPistes.where((e) {
       if (_openFilter == 'open') return e.open;
       if (_openFilter == 'closed') return !e.open;
       return true;
     }).toList()
       ..sort((a, b) {
-        // 1) Verde -> Azul -> Roja -> Negra
         final diffCmp = _difficultyOrder(a.difficulty).compareTo(_difficultyOrder(b.difficulty));
         if (diffCmp != 0) return diffCmp;
-        // 2) Abiertas primero, cerradas después
         if (a.open != b.open) return a.open ? -1 : 1;
-        // 3) Orden alfabético A -> Z (sin tildes)
         return _alphaKey(a.name).compareTo(_alphaKey(b.name));
       });
 
@@ -874,11 +1279,19 @@ class SkiMap3DState extends State<SkiMap3D> {
       return true;
     }).toList()
       ..sort((a, b) {
-        // 1) Abiertos primero, cerrados después
         if (a.open != b.open) return a.open ? -1 : 1;
-        // 2) Orden alfabético A -> Z (sin tildes)
         return _alphaKey(a.name).compareTo(_alphaKey(b.name));
       });
+
+    void openLayers() => _openLayersSheet(
+          totalPistes: totalPistes,
+          openCount: openCount,
+          closedCount: closedCount,
+          totalLifts: totalLifts,
+          openLiftsCount: openLiftsCount,
+          closedLiftsCount: closedLiftsCount,
+          allPois: allPois,
+        );
 
     final mapViewport = ClipRRect(
       borderRadius: BorderRadius.circular(14),
@@ -889,7 +1302,6 @@ class SkiMap3DState extends State<SkiMap3D> {
             if (_webCtrl != null && _webViewSupported)
               WebViewWidget(
                 controller: _webCtrl!,
-                // Eagerly claim touch inside the 3D viewport so orbiting/panning NEVER fights page scroll
                 gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
                   Factory<OneSequenceGestureRecognizer>(() => EagerGestureRecognizer()),
                 },
@@ -920,7 +1332,7 @@ class SkiMap3DState extends State<SkiMap3D> {
                   ),
                 ),
               ),
-            // Top-right minimal map controls: 2D/3D, center on location, and fullscreen
+            // Controles mínimos arriba a la derecha: 3D/2D, Capas y Pantalla completa
             Positioned(
               top: 10,
               right: 10,
@@ -928,21 +1340,11 @@ class SkiMap3DState extends State<SkiMap3D> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   _mode2d3dBtn(),
-                  if (widget.controller != null) ...[
-                    const SizedBox(width: 6),
-                    _camCtrlBtn(
-                      Icons.groups_rounded,
-                      _openFriendsScreen,
-                      tooltip: 'Grupo de amigos',
-                      highlighted: widget.controller!.friendGroupService.activeGroup != null,
-                    ),
-                  ],
                   const SizedBox(width: 6),
-                  _camCtrlBtn(
-                    _gpsEnabled ? Icons.gps_fixed_rounded : Icons.my_location_rounded,
-                    _centerOnUserLocation,
-                    tooltip: _gpsEnabled ? 'Ocultar mi ubicación' : 'Mostrar mi ubicación',
-                    highlighted: _gpsEnabled,
+                  _layersCtrlBtn(
+                    onTap: openLayers,
+                    hasActiveFilters: _hasCustomLayerFilters,
+                    hasOffline: _offlineInfo != null,
                   ),
                   if (!widget.fullscreen) ...[
                     const SizedBox(width: 6),
@@ -955,47 +1357,36 @@ class SkiMap3DState extends State<SkiMap3D> {
                 ],
               ),
             ),
-            // Live GPS altitude & detected piste/lift pill (placed above legend bar for full width & zero button overlap)
-              // Aviso GPS + leyenda en una misma columna inferior para que jamás se solapen
+            // Leyenda compacta inferior (sin barra GPS superpuesta; el marcador azul sale directo en pistas)
             Positioned(
               bottom: 8,
               left: 10,
               right: 10,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (_gpsEnabled || _gpsError != null) ...[
-                    _buildGpsPill(p),
-                    const SizedBox(height: 6),
-                  ],
-                  IgnorePointer(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: p.bg.withValues(alpha: 0.88),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: p.border),
-                      ),
-                      child: Wrap(
-                        spacing: 2,
-                        runSpacing: 2,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          _legendDot(difficultyColor('green', p.isDark), 'V'),
-                          _legendDot(difficultyColor('blue', p.isDark), 'A'),
-                          _legendDot(difficultyColor('red', p.isDark), 'R'),
-                          _legendDot(difficultyColor('black', p.isDark), 'N', isBlack: true),
-                          const SizedBox(width: 4),
-                          Text(
-                            '— Abierta  -- Cerrada · 2 dedos: rotar/inclinar',
-                            style: monoStyle(context, size: 8.5, color: p.textSecondary),
-                          ),
-                        ],
-                      ),
-                    ),
+              child: IgnorePointer(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: p.bg.withValues(alpha: 0.88),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: p.border),
                   ),
-                ],
+                  child: Wrap(
+                    spacing: 2,
+                    runSpacing: 2,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      _legendDot(difficultyColor('green', p.isDark), 'V'),
+                      _legendDot(difficultyColor('blue', p.isDark), 'A'),
+                      _legendDot(difficultyColor('red', p.isDark), 'R'),
+                      _legendDot(difficultyColor('black', p.isDark), 'N', isBlack: true),
+                      const SizedBox(width: 4),
+                      Text(
+                        '— Abierta  -- Cerrada · 2 dedos: rotar/inclinar',
+                        style: monoStyle(context, size: 8.5, color: p.textSecondary),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ],
@@ -1016,344 +1407,361 @@ class SkiMap3DState extends State<SkiMap3D> {
           if (widget.fullscreen)
             Expanded(child: mapViewport)
           else
-            SizedBox(height: 285, width: double.infinity, child: mapViewport),
-          const SizedBox(height: 9),
-          _buildOfflineBar(p),
-          if (widget.controller != null &&
-              widget.controller!.friendGroupService.activeGroup != null) ...[
+            SizedBox(height: 295, width: double.infinity, child: mapViewport),
+          if (_isDownloadingOffline) ...[
             const SizedBox(height: 8),
-            _buildFriendsBar(p),
+            _buildOfflineBar(p),
           ],
-          const SizedBox(height: 9),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                _toggleLayerChip(
-                  'Pistas ($totalPistes)',
-                  Icons.downhill_skiing_rounded,
-                  _showPistes,
-                  () {
+          const SizedBox(height: 8),
+          // 1 sola fila compacta debajo del mapa para explorar Pistas, Remontes o Amigos
+          Row(
+            children: [
+              Expanded(
+                child: _compactBrowseTabBtn(
+                  p,
+                  icon: Icons.downhill_skiing_rounded,
+                  label: 'Pistas $openCount/$totalPistes',
+                  active: _activeBrowseTab == 'pistes',
+                  onTap: () {
                     widget.onTapHaptic?.call();
                     setState(() {
-                      _showPistes = !_showPistes;
-                      if (!_showPistes) _selectedPiste = null;
+                      _activeBrowseTab = _activeBrowseTab == 'pistes' ? null : 'pistes';
                     });
-                    _pushFiltersToWebView();
                   },
                 ),
-                const SizedBox(width: 6),
-                _statusFilterChip('Todas ($totalPistes)', 'all'),
-                _statusFilterChip('Abiertas ($openCount)', 'open'),
-                _statusFilterChip('Cerradas ($closedCount)', 'closed'),
-              ],
-            ),
-          ),
-          if (totalLifts > 0) ...[
-            const SizedBox(height: 7),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  _toggleLayerChip('Remontes ($totalLifts)', Icons.cable_rounded, _showLifts, () {
-                    widget.onTapHaptic?.call();
-                    setState(() {
-                      _showLifts = !_showLifts;
-                      if (!_showLifts) _selectedLift = null;
-                    });
-                    _pushFiltersToWebView();
-                  }),
-                  const SizedBox(width: 6),
-                  _liftFilterChip('Todos ($totalLifts)', 'all'),
-                  _liftFilterChip('Abiertos ($openLiftsCount)', 'open'),
-                  _liftFilterChip('Cerrados ($closedLiftsCount)', 'closed'),
-                ],
               ),
-            ),
-          ],
-          const SizedBox(height: 7),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: ['wc', 'cafe', 'rental', 'school', 'parking', 'medical'].map((type) {
-                final active = _visiblePois.contains(type);
-                final count = allPois.where((e) => e.type == type).length;
-                return Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: _toggleLayerChip(
-                    count > 0 ? '${poiShortLabel(type)} ($count)' : poiShortLabel(type),
-                    poiIcon(type),
-                    active,
-                    () {
+              if (totalLifts > 0) ...[
+                const SizedBox(width: 6),
+                Expanded(
+                  child: _compactBrowseTabBtn(
+                    p,
+                    icon: Icons.cable_rounded,
+                    label: 'Remontes $openLiftsCount/$totalLifts',
+                    active: _activeBrowseTab == 'lifts',
+                    onTap: () {
                       widget.onTapHaptic?.call();
                       setState(() {
-                        if (active) {
-                          _visiblePois.remove(type);
-                          if (_selectedPoi?.type == type) _selectedPoi = null;
-                        } else {
-                          _visiblePois.add(type);
-                        }
+                        _activeBrowseTab = _activeBrowseTab == 'lifts' ? null : 'lifts';
                       });
-                      _pushFiltersToWebView();
                     },
                   ),
-                );
-              }).toList(),
-            ),
+                ),
+              ],
+              if (widget.controller != null) ...[
+                const SizedBox(width: 6),
+                Expanded(
+                  child: _compactBrowseTabBtn(
+                    p,
+                    icon: Icons.groups_rounded,
+                    label: hasActiveGroup
+                        ? 'Amigos${friendsHere.isNotEmpty ? ' (${friendsHere.length})' : ''}'
+                        : 'Amigos',
+                    active: _activeBrowseTab == 'friends',
+                    dotColor: hasActiveGroup
+                        ? (fg!.isOfflineFallback
+                            ? const Color(0xFFF59E0B)
+                            : const Color(0xFF22C55E))
+                        : null,
+                    onTap: () {
+                      widget.onTapHaptic?.call();
+                      if (!hasActiveGroup) {
+                        _openFriendsScreen();
+                        return;
+                      }
+                      setState(() {
+                        _activeBrowseTab = _activeBrowseTab == 'friends' ? null : 'friends';
+                      });
+                    },
+                  ),
+                ),
+              ],
+            ],
           ),
+          if (_activeBrowseTab == 'friends' && hasActiveGroup) ...[
+            const SizedBox(height: 8),
+            _buildFriendsBar(p),
+          ] else if (_activeBrowseTab == 'pistes') ...[
+            const SizedBox(height: 8),
+            _buildPistesBrowserRow(p, filteredPistes, openLayers),
+          ] else if (_activeBrowseTab == 'lifts' && totalLifts > 0) ...[
+            const SizedBox(height: 8),
+            _buildLiftsBrowserRow(p, filteredLifts, openLayers),
+          ],
           if (_selectedFriend != null) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             _buildFriendInspector(_selectedFriend!, p),
           ] else if (_selectedPiste != null) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             _buildPisteInspector(_selectedPiste!, p),
           ] else if (_selectedLift != null) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             _buildLiftInspector(_selectedLift!, p),
           ] else if (_selectedPoi != null) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             _buildPoiInspector(_selectedPoi!, p),
-          ],
-          if (_showPistes && filteredPistes.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            SizedBox(
-              height: 32,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: filteredPistes.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 6),
-                itemBuilder: (context, idx) {
-                  final piste = filteredPistes[idx];
-                  final selected = _selectedPiste?.id == piste.id;
-                  final isBlack = piste.difficulty == 'black';
-                  final col = difficultyColor(piste.difficulty, p.isDark);
-                  final dotBorder = isBlack
-                      ? (selected
-                          ? (p.isDark ? const Color(0xFF09090B) : Colors.white.withValues(alpha: 0.85))
-                          : (p.isDark ? Colors.white.withValues(alpha: 0.82) : const Color(0xFF09090B)))
-                      : col;
-                  return GestureDetector(
-                    onTap: () {
-                      widget.onTapHaptic?.call();
-                      setState(() {
-                        _selectedPiste = selected ? null : piste;
-                        _selectedLift = null;
-                        _selectedPoi = null;
-                      });
-                      if (!selected) {
-                        _webCtrl?.runJavaScript(
-                          'window.focusPiste && window.focusPiste(${jsonEncode(piste.id)});',
-                        );
-                      } else {
-                        _pushFiltersToWebView();
-                      }
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 9),
-                      decoration: BoxDecoration(
-                        color: selected ? p.accent : p.bg,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: selected ? p.accent : p.border),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 8,
-                            height: 8,
-                            decoration: BoxDecoration(
-                              color: piste.open ? col : Colors.transparent,
-                              border: Border.all(color: dotBorder, width: 1.4),
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            piste.name,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                              color: selected
-                                  ? p.accentInk
-                                  : (piste.open ? p.textPrimary : p.textMuted),
-                              decoration: piste.open ? null : TextDecoration.lineThrough,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ],
-          if (_showLifts && filteredLifts.isNotEmpty) ...[
-            const SizedBox(height: 7),
-            SizedBox(
-              height: 32,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: filteredLifts.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 6),
-                itemBuilder: (context, idx) {
-                  final lift = filteredLifts[idx];
-                  final selected = _selectedLift?.id == lift.id;
-                  final statusCol = lift.open
-                      ? const Color(0xFF22C55E)
-                      : const Color(0xFFEF4444);
-                  return GestureDetector(
-                    onTap: () {
-                      widget.onTapHaptic?.call();
-                      setState(() {
-                        _selectedLift = selected ? null : lift;
-                        _selectedPiste = null;
-                        _selectedPoi = null;
-                      });
-                      if (!selected) {
-                        _webCtrl?.runJavaScript(
-                          'window.focusLift && window.focusLift(${jsonEncode(lift.id)});',
-                        );
-                      } else {
-                        _pushFiltersToWebView();
-                      }
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 9),
-                      decoration: BoxDecoration(
-                        color: selected ? p.accent : p.bg,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: selected ? p.accent : p.border),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.cable_rounded,
-                            size: 12,
-                            color: selected ? p.accentInk : statusCol,
-                          ),
-                          const SizedBox(width: 5),
-                          Text(
-                            GpsTrackMatcher.formatLiftName(lift),
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                              color: selected
-                                  ? p.accentInk
-                                  : (lift.open ? p.textPrimary : p.textMuted),
-                              decoration: lift.open ? null : TextDecoration.lineThrough,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
           ],
         ],
       ),
     );
   }
 
-  Widget _buildGpsPill(CotaPalette p) {
-    final (primary, secondary) = _gpsBannerLines();
-    final match = _gpsMatch;
-    final hasError = _gpsError != null;
-
-    Widget leadingIcon;
-    if (hasError) {
-      leadingIcon = Container(
-        width: 7,
-        height: 7,
-        decoration: BoxDecoration(color: p.textMuted, shape: BoxShape.circle),
-      );
-    } else if (match?.kind == GpsMatchKind.piste && match?.piste != null) {
-      final piste = match!.piste!;
-      final diffCol = difficultyColor(piste.difficulty, p.isDark);
-      leadingIcon = Container(
-        width: 9.5,
-        height: 9.5,
-        decoration: BoxDecoration(
-          color: piste.open ? diffCol : Colors.transparent,
-          shape: BoxShape.circle,
-          border: Border.all(
-            color: piste.open
-                ? Colors.white.withValues(alpha: 0.9)
-                : (piste.difficulty == 'black' && p.isDark
-                    ? Colors.white.withValues(alpha: 0.8)
-                    : diffCol),
-            width: 1.5,
-          ),
-        ),
-      );
-    } else if (match?.kind == GpsMatchKind.lift) {
-      leadingIcon = const Icon(
-        Icons.cable_rounded,
-        size: 13,
-        color: Color(0xFF3B82F6),
-      );
-    } else {
-      leadingIcon = Container(
-        width: 7,
-        height: 7,
-        decoration: const BoxDecoration(
-          color: Color(0xFF3B82F6),
-          shape: BoxShape.circle,
-        ),
-      );
-    }
-
+  Widget _compactBrowseTabBtn(
+    CotaPalette p, {
+    required IconData icon,
+    required String label,
+    required bool active,
+    Color? dotColor,
+    required VoidCallback onTap,
+  }) {
     return GestureDetector(
-      onTap: () {
-        if (_userPos != null) {
-          widget.onTapHaptic?.call();
-          _pushGpsToWebView(_userPos!, recenter: true);
-        } else if (_gpsError != null) {
-          setState(() => _gpsError = null);
-        }
-      },
+      onTap: onTap,
       child: Container(
-        padding: EdgeInsets.symmetric(
-          horizontal: 9,
-          vertical: secondary != null ? 5 : 4.5,
-        ),
+        height: 34,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
         decoration: BoxDecoration(
-          color: p.bg.withValues(alpha: 0.92),
-          borderRadius: BorderRadius.circular(secondary != null ? 10 : 999),
-          border: Border.all(
-            color: hasError ? p.borderStrong : const Color(0xFF3B82F6),
-          ),
+          color: active ? p.accent : p.bg,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: active ? p.accent : p.border),
         ),
         child: Row(
-          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            leadingIcon,
-            const SizedBox(width: 6),
+            Icon(icon, size: 13, color: active ? p.accentInk : p.textSecondary),
+            const SizedBox(width: 4),
             Flexible(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    primary,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: monoStyle(context, size: 9.5, weight: FontWeight.w600),
-                  ),
-                  if (secondary != null)
-                    Text(
-                      secondary,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: monoStyle(context, size: 8.5, color: p.textSecondary),
-                    ),
-                ],
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+                  color: active ? p.accentInk : p.textPrimary,
+                ),
+              ),
+            ),
+            if (dotColor != null) ...[
+              const SizedBox(width: 4),
+              Container(
+                width: 6,
+                height: 6,
+                decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
+              ),
+            ],
+            const SizedBox(width: 2),
+            Icon(
+              active ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+              size: 14,
+              color: active ? p.accentInk : p.textMuted,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPistesBrowserRow(
+    CotaPalette p,
+    List<OsmPiste> filteredPistes,
+    VoidCallback openLayers,
+  ) {
+    if (!_showPistes || filteredPistes.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: p.bg,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: p.border),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                !_showPistes
+                    ? 'Capa de pistas oculta en Capas.'
+                    : 'No hay pistas para el filtro actual.',
+                style: TextStyle(fontSize: 11.5, color: p.textMuted),
+              ),
+            ),
+            GestureDetector(
+              onTap: openLayers,
+              child: Text(
+                'Capas',
+                style: monoStyle(context, size: 10.5, weight: FontWeight.w700, color: p.textPrimary),
               ),
             ),
           ],
         ),
+      );
+    }
+
+    return SizedBox(
+      height: 32,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: filteredPistes.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 6),
+        itemBuilder: (context, idx) {
+          final piste = filteredPistes[idx];
+          final selected = _selectedPiste?.id == piste.id;
+          final isBlack = piste.difficulty == 'black';
+          final col = difficultyColor(piste.difficulty, p.isDark);
+          final dotBorder = isBlack
+              ? (selected
+                  ? (p.isDark ? const Color(0xFF09090B) : Colors.white.withValues(alpha: 0.85))
+                  : (p.isDark ? Colors.white.withValues(alpha: 0.82) : const Color(0xFF09090B)))
+              : col;
+          return GestureDetector(
+            onTap: () {
+              widget.onTapHaptic?.call();
+              setState(() {
+                _selectedPiste = selected ? null : piste;
+                _selectedLift = null;
+                _selectedPoi = null;
+                _selectedFriend = null;
+              });
+              if (!selected) {
+                _webCtrl?.runJavaScript(
+                  'window.focusPiste && window.focusPiste(${jsonEncode(piste.id)});',
+                );
+              } else {
+                _pushFiltersToWebView();
+              }
+            },
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9),
+              decoration: BoxDecoration(
+                color: selected ? p.accent : p.bg,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: selected ? p.accent : p.border),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: piste.open ? col : Colors.transparent,
+                      border: Border.all(color: dotBorder, width: 1.4),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    piste.name,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      color: selected
+                          ? p.accentInk
+                          : (piste.open ? p.textPrimary : p.textMuted),
+                      decoration: piste.open ? null : TextDecoration.lineThrough,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildLiftsBrowserRow(
+    CotaPalette p,
+    List<OsmLift> filteredLifts,
+    VoidCallback openLayers,
+  ) {
+    if (!_showLifts || filteredLifts.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: p.bg,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: p.border),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                !_showLifts
+                    ? 'Capa de remontes oculta en Capas.'
+                    : 'No hay remontes para el filtro actual.',
+                style: TextStyle(fontSize: 11.5, color: p.textMuted),
+              ),
+            ),
+            GestureDetector(
+              onTap: openLayers,
+              child: Text(
+                'Capas',
+                style: monoStyle(context, size: 10.5, weight: FontWeight.w700, color: p.textPrimary),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return SizedBox(
+      height: 32,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: filteredLifts.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 6),
+        itemBuilder: (context, idx) {
+          final lift = filteredLifts[idx];
+          final selected = _selectedLift?.id == lift.id;
+          final statusCol = lift.open ? const Color(0xFF22C55E) : const Color(0xFFEF4444);
+          return GestureDetector(
+            onTap: () {
+              widget.onTapHaptic?.call();
+              setState(() {
+                _selectedLift = selected ? null : lift;
+                _selectedPiste = null;
+                _selectedPoi = null;
+                _selectedFriend = null;
+              });
+              if (!selected) {
+                _webCtrl?.runJavaScript(
+                  'window.focusLift && window.focusLift(${jsonEncode(lift.id)});',
+                );
+              } else {
+                _pushFiltersToWebView();
+              }
+            },
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9),
+              decoration: BoxDecoration(
+                color: selected ? p.accent : p.bg,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: selected ? p.accent : p.border),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.cable_rounded,
+                    size: 12,
+                    color: selected ? p.accentInk : statusCol,
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    GpsTrackMatcher.formatLiftName(lift),
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      color: selected
+                          ? p.accentInk
+                          : (lift.open ? p.textPrimary : p.textMuted),
+                      decoration: lift.open ? null : TextDecoration.lineThrough,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -1408,22 +1816,22 @@ class SkiMap3DState extends State<SkiMap3D> {
 
     if (info != null) {
       return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
         decoration: BoxDecoration(
           color: p.bg,
-          borderRadius: BorderRadius.circular(11),
+          borderRadius: BorderRadius.circular(14),
           border: Border.all(color: p.borderStrong),
         ),
         child: Row(
           children: [
-            Icon(Icons.offline_pin_rounded, size: 15, color: p.textPrimary),
-            const SizedBox(width: 7),
+            Icon(Icons.offline_pin_rounded, size: 16, color: p.textPrimary),
+            const SizedBox(width: 8),
             Expanded(
               child: Text(
                 'Mapa offline listo · ${info.formattedSize} (${info.tileCount} tiles)',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: monoStyle(context, size: 10, weight: FontWeight.w600),
+                style: monoStyle(context, size: 10.5, weight: FontWeight.w600),
               ),
             ),
             const SizedBox(width: 6),
@@ -1433,7 +1841,7 @@ class SkiMap3DState extends State<SkiMap3D> {
                 message: 'Actualizar caché offline',
                 child: Padding(
                   padding: const EdgeInsets.all(4),
-                  child: Icon(Icons.refresh_rounded, size: 15, color: p.textSecondary),
+                  child: Icon(Icons.refresh_rounded, size: 16, color: p.textSecondary),
                 ),
               ),
             ),
@@ -1444,7 +1852,7 @@ class SkiMap3DState extends State<SkiMap3D> {
                 message: 'Eliminar mapa offline',
                 child: Padding(
                   padding: const EdgeInsets.all(4),
-                  child: Icon(Icons.delete_outline_rounded, size: 15, color: p.textMuted),
+                  child: Icon(Icons.delete_outline_rounded, size: 16, color: p.textMuted),
                 ),
               ),
             ),
@@ -1455,32 +1863,32 @@ class SkiMap3DState extends State<SkiMap3D> {
 
     return Material(
       color: p.bg,
-      borderRadius: BorderRadius.circular(11),
+      borderRadius: BorderRadius.circular(14),
       child: InkWell(
         onTap: _downloadOfflineMap,
-        borderRadius: BorderRadius.circular(11),
+        borderRadius: BorderRadius.circular(14),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(11),
+            borderRadius: BorderRadius.circular(14),
             border: Border.all(color: p.border),
           ),
           child: Row(
             children: [
-              Icon(Icons.download_for_offline_outlined, size: 15, color: p.textSecondary),
-              const SizedBox(width: 7),
+              Icon(Icons.download_for_offline_outlined, size: 16, color: p.textSecondary),
+              const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Guardar mapa 3D offline (~$estMb MB · sin cobertura en pista)',
+                  'Guardar mapa 3D offline (~$estMb MB)',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11, color: p.textSecondary, fontWeight: FontWeight.w500),
+                  style: TextStyle(fontSize: 12, color: p.textSecondary, fontWeight: FontWeight.w500),
                 ),
               ),
               const SizedBox(width: 6),
               Text(
                 'Descargar',
-                style: monoStyle(context, size: 10, weight: FontWeight.w700),
+                style: monoStyle(context, size: 10.5, weight: FontWeight.w700),
               ),
             ],
           ),
@@ -1510,6 +1918,66 @@ class SkiMap3DState extends State<SkiMap3D> {
             child: Text(
               _is3D ? '3D' : '2D',
               style: monoStyle(context, size: 11, weight: FontWeight.w700, color: p.textPrimary),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _layersCtrlBtn({
+    required VoidCallback onTap,
+    required bool hasActiveFilters,
+    required bool hasOffline,
+  }) {
+    final p = context.cota;
+    return Tooltip(
+      message: 'Capas, servicios y mapa offline',
+      child: Material(
+        color: hasActiveFilters ? const Color(0xFF3B82F6) : p.bg.withValues(alpha: 0.88),
+        borderRadius: BorderRadius.circular(9),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(9),
+          child: Container(
+            height: 32,
+            padding: const EdgeInsets.symmetric(horizontal: 9),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(9),
+              border: Border.all(
+                color: hasActiveFilters ? const Color(0xFF60A5FA) : p.borderStrong,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.layers_rounded,
+                  size: 15,
+                  color: hasActiveFilters ? Colors.white : p.textPrimary,
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  'Capas',
+                  style: monoStyle(
+                    context,
+                    size: 10.5,
+                    weight: FontWeight.w700,
+                    color: hasActiveFilters ? Colors.white : p.textPrimary,
+                  ),
+                ),
+                if (hasOffline && !hasActiveFilters) ...[
+                  const SizedBox(width: 4),
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: const BoxDecoration(
+                      color: Color(0xFF22C55E),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
         ),
@@ -1578,104 +2046,26 @@ class SkiMap3DState extends State<SkiMap3D> {
     );
   }
 
-  Widget _statusFilterChip(String label, String key) {
-    final p = context.cota;
-    final active = _showPistes && _openFilter == key;
-    return Padding(
-      padding: const EdgeInsets.only(right: 6),
-      child: GestureDetector(
-        onTap: () {
-          widget.onTapHaptic?.call();
-          setState(() {
-            _showPistes = true;
-            _openFilter = key;
-            if (_selectedPiste != null &&
-                ((key == 'open' && !_selectedPiste!.open) ||
-                    (key == 'closed' && _selectedPiste!.open))) {
-              _selectedPiste = null;
-            }
-          });
-          _pushFiltersToWebView();
-        },
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-          decoration: BoxDecoration(
-            color: active ? p.accent : p.bg,
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: active ? p.accent : p.border),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-              color: active ? p.accentInk : p.textSecondary,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _liftFilterChip(String label, String key) {
-    final p = context.cota;
-    final active = _showLifts && _liftFilter == key;
-    return Padding(
-      padding: const EdgeInsets.only(right: 6),
-      child: GestureDetector(
-        onTap: () {
-          widget.onTapHaptic?.call();
-          setState(() {
-            _showLifts = true;
-            _liftFilter = key;
-            if (_selectedLift != null &&
-                ((key == 'open' && !_selectedLift!.open) ||
-                    (key == 'closed' && _selectedLift!.open))) {
-              _selectedLift = null;
-            }
-          });
-          _pushFiltersToWebView();
-        },
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-          decoration: BoxDecoration(
-            color: active ? p.accent : p.bg,
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: active ? p.accent : p.border),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-              color: active ? p.accentInk : p.textSecondary,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _toggleLayerChip(String label, IconData icon, bool active, VoidCallback onTap) {
     final p = context.cota;
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
         decoration: BoxDecoration(
-          color: active ? p.surface2 : p.bg,
+          color: active ? p.surface2 : p.surface,
           borderRadius: BorderRadius.circular(999),
           border: Border.all(color: active ? p.borderStrong : p.border),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 12, color: active ? p.textPrimary : p.textMuted),
+            Icon(icon, size: 12.5, color: active ? p.textPrimary : p.textMuted),
             const SizedBox(width: 4),
             Text(
               label,
               style: TextStyle(
-                fontSize: 10.5,
+                fontSize: 11,
                 fontWeight: active ? FontWeight.w600 : FontWeight.w400,
                 color: active ? p.textPrimary : p.textMuted,
               ),
@@ -1898,9 +2288,11 @@ class SkiMap3DState extends State<SkiMap3D> {
         ? 'Sin conexión · última ubicación'
         : (fg.trackingMode == FriendTrackingMode.activeInResort
             ? 'En directo en pistas'
-            : (fg.trackingMode == FriendTrackingMode.sleepingOutsideResorts
-                ? 'GPS en reposo fuera de pistas'
-                : 'Grupo activo'));
+            : (fg.trackingMode == FriendTrackingMode.sleepingAfterSki
+                ? 'Modo descanso · fin de jornada'
+                : (fg.trackingMode == FriendTrackingMode.sleepingOutsideResorts
+                    ? 'GPS en reposo fuera de pistas'
+                    : 'Grupo activo')));
 
     return Container(
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),

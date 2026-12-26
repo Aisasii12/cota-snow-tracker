@@ -277,7 +277,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
     final resortId = target.id;
     unawaited(c.refreshResortDetail(resortId));
-    final inResortNow = fg.trackingMode == FriendTrackingMode.activeInResort;
 
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -335,7 +334,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     resort: liveResort,
                     controller: c,
                     fullscreen: true,
-                    initialEnableGps: inResortNow,
+                    initialFocusFriends: true,
                     onTapHaptic: c.triggerTapFeedback,
                   ),
                 ),

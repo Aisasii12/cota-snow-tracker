@@ -608,7 +608,9 @@ class Resort {
   bool hasLiveSnowReport;
   bool hasLiveWeather;
   bool hasRealBreakdown;
+  bool hasRealSnowDepthMin;
   bool hasRealHistory30d;
+  DateTime? detailReportSyncedAt;
   LivePisteLiftReport? livePisteStatus;
   int livePisteStatusVersion;
   bool kmOpenAvailable;
@@ -661,7 +663,9 @@ class Resort {
     this.hasLiveSnowReport = false,
     this.hasLiveWeather = false,
     this.hasRealBreakdown = false,
+    this.hasRealSnowDepthMin = false,
     this.hasRealHistory30d = false,
+    this.detailReportSyncedAt,
     this.livePisteStatus,
     this.livePisteStatusVersion = 0,
     this.kmOpenAvailable = true,
@@ -988,6 +992,8 @@ class Resort {
         'kmOpen': kmOpen,
         'kmOpenAvailable': kmOpenAvailable,
         'kmOpenEstimated': kmOpenEstimated,
+        'hasRealBreakdown': hasRealBreakdown,
+        'hasRealSnowDepthMin': hasRealSnowDepthMin,
         'pistesTotal': pistesTotal,
         'pistesOpen': pistesOpen,
         'pistesBreakdown': {
@@ -1055,6 +1061,8 @@ class Resort {
     if (j['kmOpen'] is num) kmOpen = (j['kmOpen'] as num).toDouble();
     if (j['kmOpenAvailable'] is bool) kmOpenAvailable = j['kmOpenAvailable'] as bool;
     if (j['kmOpenEstimated'] is bool) kmOpenEstimated = j['kmOpenEstimated'] as bool;
+    if (j['hasRealBreakdown'] is bool) hasRealBreakdown = j['hasRealBreakdown'] as bool;
+    if (j['hasRealSnowDepthMin'] is bool) hasRealSnowDepthMin = j['hasRealSnowDepthMin'] as bool;
     if (j['pistesTotal'] is num) pistesTotal = (j['pistesTotal'] as num).round();
     if (j['pistesOpen'] is num) pistesOpen = (j['pistesOpen'] as num).round();
     if (j['liftsOpen'] is num) liftsOpen = (j['liftsOpen'] as num).round();

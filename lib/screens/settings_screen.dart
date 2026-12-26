@@ -643,6 +643,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                                     resort: simLocResort,
                                                     controller: c,
                                                     fullscreen: true,
+                                                    initialFocusFriends: true,
                                                     onTapHaptic: c.triggerTapFeedback,
                                                   ),
                                                 ),

@@ -38,6 +38,7 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val LOCATION_PERMISSION_REQUEST_CODE = 4201
         private const val SINGLE_COORDINATE_PERMISSION_REQUEST_CODE = 4202
+        private const val BACKGROUND_LOCATION_PERMISSION_REQUEST_CODE = 4203
     }
 
     private val channelName = "com.cota.snow/native"
@@ -46,6 +47,7 @@ class MainActivity : FlutterActivity() {
     private var locationListener: LocationListener? = null
     private var pendingLocationResult: MethodChannel.Result? = null
     private var pendingSingleLocationResult: MethodChannel.Result? = null
+    private var pendingBackgroundPermResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -76,13 +78,46 @@ class MainActivity : FlutterActivity() {
                 "getAppVersion" -> {
                     try {
                         val pInfo = packageManager.getPackageInfo(packageName, 0)
-                        result.success(pInfo.versionName ?: "1.4.8")
+                        result.success(pInfo.versionName ?: "1.4.9")
                     } catch (_: Exception) {
-                        result.success("1.4.8")
+                        result.success("1.4.9")
                     }
                 }
                 "hasLocationPermission" -> {
                     result.success(hasLocationPermission())
+                }
+                "hasBackgroundLocationPermission" -> {
+                    result.success(FriendLocationHelper.hasBackgroundLocation(applicationContext))
+                }
+                "requestBackgroundLocationPermission" -> {
+                    requestBackgroundLocationPermission(result)
+                }
+                "configureFriendBackgroundTracking" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    val dbUrl = call.argument<String>("dbUrl") ?: ""
+                    val groupCode = call.argument<String>("groupCode") ?: ""
+                    val memberId = call.argument<String>("memberId") ?: ""
+                    val memberName = call.argument<String>("memberName") ?: "Esquiador"
+                    val colorHex = call.argument<String>("colorHex") ?: "#06B6D4"
+                    val inResort = call.argument<Boolean>("inResort") ?: false
+                    val currentResortId = call.argument<String>("currentResortId") ?: ""
+                    val currentResortName = call.argument<String>("currentResortName") ?: ""
+                    val nextDelaySec = (call.argument<Int>("nextCheckDelaySeconds") ?: 300).toLong()
+                    val boundsJson = call.argument<String>("resortBoundsJson")
+                    configureFriendBackgroundTracking(
+                        enabled = enabled,
+                        dbUrl = dbUrl,
+                        groupCode = groupCode,
+                        memberId = memberId,
+                        memberName = memberName,
+                        colorHex = colorHex,
+                        inResort = inResort,
+                        currentResortId = currentResortId,
+                        currentResortName = currentResortName,
+                        nextDelaySec = nextDelaySec,
+                        boundsJson = boundsJson
+                    )
+                    result.success(true)
                 }
                 "getSingleCoarseLocation" -> {
                     val reqPerm = call.argument<Boolean>("requestPermission") ?: false
@@ -174,6 +209,79 @@ class MainActivity : FlutterActivity() {
         val fine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
         val coarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION)
         return fine == PackageManager.PERMISSION_GRANTED || coarse == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun requestBackgroundLocationPermission(result: MethodChannel.Result) {
+        if (!hasLocationPermission()) {
+            pendingBackgroundPermResult = result
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                ),
+                BACKGROUND_LOCATION_PERMISSION_REQUEST_CODE
+            )
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            if (FriendLocationHelper.hasBackgroundLocation(applicationContext)) {
+                result.success(true)
+                return
+            }
+            pendingBackgroundPermResult = result
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION),
+                BACKGROUND_LOCATION_PERMISSION_REQUEST_CODE
+            )
+            return
+        }
+        result.success(true)
+    }
+
+    private fun configureFriendBackgroundTracking(
+        enabled: Boolean,
+        dbUrl: String,
+        groupCode: String,
+        memberId: String,
+        memberName: String,
+        colorHex: String,
+        inResort: Boolean,
+        currentResortId: String,
+        currentResortName: String,
+        nextDelaySec: Long,
+        boundsJson: String?
+    ) {
+        try {
+            FriendLocationHelper.saveConfig(
+                context = applicationContext,
+                enabled = enabled,
+                dbUrl = dbUrl,
+                groupCode = groupCode,
+                memberId = memberId,
+                memberName = memberName,
+                colorHex = colorHex,
+                currentResortId = currentResortId,
+                currentResortName = currentResortName,
+                resortBoundsJson = boundsJson
+            )
+            val svcIntent = Intent(applicationContext, FriendLocationService::class.java)
+            if (!enabled || dbUrl.isBlank() || groupCode.isBlank()) {
+                FriendLocationHelper.cancelPresenceCheck(applicationContext)
+                applicationContext.stopService(svcIntent)
+                return
+            }
+            if (inResort && hasLocationPermission()) {
+                FriendLocationHelper.cancelPresenceCheck(applicationContext)
+                svcIntent.action = FriendLocationService.ACTION_START
+                ContextCompat.startForegroundService(applicationContext, svcIntent)
+            } else {
+                applicationContext.stopService(svcIntent)
+                FriendLocationHelper.scheduleNextPresenceCheck(applicationContext, nextDelaySec)
+            }
+        } catch (_: Exception) {
+        }
     }
 
     private fun startLocationUpdates(result: MethodChannel.Result) {
@@ -324,6 +432,24 @@ class MainActivity : FlutterActivity() {
             } else {
                 pending?.success(null)
             }
+        } else if (requestCode == BACKGROUND_LOCATION_PERMISSION_REQUEST_CODE) {
+            val pending = pendingBackgroundPermResult
+            pendingBackgroundPermResult = null
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                hasLocationPermission() &&
+                !FriendLocationHelper.hasBackgroundLocation(applicationContext) &&
+                permissions.none { it == Manifest.permission.ACCESS_BACKGROUND_LOCATION }
+            ) {
+                // Acabamos de conceder permiso en primer plano: solicitamos ahora el de segundo plano
+                pendingBackgroundPermResult = pending
+                ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION),
+                    BACKGROUND_LOCATION_PERMISSION_REQUEST_CODE
+                )
+            } else {
+                pending?.success(FriendLocationHelper.hasBackgroundLocation(applicationContext))
+            }
         }
     }
 
@@ -357,7 +483,7 @@ class MainActivity : FlutterActivity() {
             for (provider in providers) {
                 try {
                     if (lm.isProviderEnabled(provider)) {
-                        lm.requestLocationUpdates(provider, 3000L, 5f, listener, Looper.getMainLooper())
+                        lm.requestLocationUpdates(provider, 3000L, 4f, listener, Looper.getMainLooper())
                         startedAny = true
                     }
                     val last = lm.getLastKnownLocation(provider)

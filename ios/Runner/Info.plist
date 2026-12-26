@@ -27,7 +27,9 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>COTA usa tu ubicación para mostrar tu posición y cota actual en el mapa 3D de la estación.</string>
+	<string>COTA usa tu ubicación para mostrar tu marcador en el mapa 3D cuando estás en una estación.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>COTA usa tu ubicación en segundo plano solo cuando estás dentro de una estación de esquí para compartir tu posición con tu grupo aunque tengas el móvil bloqueado.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>
@@ -37,6 +39,7 @@
 	<array>
 		<string>fetch</string>
 		<string>processing</string>
+		<string>location</string>
 	</array>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>

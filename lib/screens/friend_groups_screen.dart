@@ -502,6 +502,7 @@ class _FriendGroupsScreenState extends State<FriendGroupsScreen> {
   }
 
   (Color dotColor, String title, String subtitle) _trackingStatusCopy() {
+    final nextCheck = _fg.nextCheckSummary();
     switch (_fg.trackingMode) {
       case FriendTrackingMode.activeInResort:
         final place = _fg.currentPisteOrLift != null
@@ -510,16 +511,24 @@ class _FriendGroupsScreenState extends State<FriendGroupsScreen> {
         return (
           const Color(0xFF22C55E),
           'GPS en directo activo · $place',
-          'Compartiendo tu posición real con el grupo activo.',
+          'Compartiendo cada 5 s al moverte (25 s parado), incluso con el móvil bloqueado.',
+        );
+      case FriendTrackingMode.sleepingAfterSki:
+        final nextStr = nextCheck != null ? ' Próxima comprobación $nextCheck.' : '';
+        return (
+          const Color(0xFF6366F1),
+          'Modo descanso · Fin de jornada',
+          'GPS apagado para ahorrar batería en el apartamento/noche sin borrar tu grupo.$nextStr',
         );
       case FriendTrackingMode.sleepingOutsideResorts:
         final dist = _fg.nearestResortDistKm != null
-            ? ' (estación más cercana a ${_fg.nearestResortDistKm!.round()} km)'
+            ? ' a ${_fg.nearestResortDistKm! < 1 ? '${(_fg.nearestResortDistKm! * 1000).round()} m' : '${_fg.nearestResortDistKm!.round()} km'}'
             : '';
+        final nextStr = nextCheck != null ? ' Próxima comprobación $nextCheck.' : '';
         return (
           const Color(0xFF94A3B8),
           'GPS en reposo · Fuera de pistas',
-          'Sin consumo de batería fuera de estación$dist. Se activará automáticamente al llegar a pistas.',
+          'Estación más cercana$dist.$nextStr Se activará automáticamente al entrar en el mapa 3D.',
         );
       case FriendTrackingMode.checkingResort:
         return (
@@ -531,7 +540,7 @@ class _FriendGroupsScreenState extends State<FriendGroupsScreen> {
         return (
           const Color(0xFFF59E0B),
           'Permiso de ubicación pendiente',
-          'Pulsa "Comprobar ahora" para permitir la detección automática en estación.',
+          'Pulsa "Comprobar estación" para activar la detección automática en pistas.',
         );
       case FriendTrackingMode.pausedByUser:
         return (
@@ -684,7 +693,9 @@ class _FriendGroupsScreenState extends State<FriendGroupsScreen> {
                     ],
                     if (_fg.groups.isNotEmpty && _fg.sharingEnabled && _fg.isBackendConfigured) ...[
                       const SizedBox(height: 10),
-                      Row(
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
                         children: [
                           OutlinedButton.icon(
                             style: OutlinedButton.styleFrom(
@@ -693,12 +704,13 @@ class _FriendGroupsScreenState extends State<FriendGroupsScreen> {
                               padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                             ),
-                            onPressed: () =>
-                                _fg.evaluateResortPresence(requestPermissionIfNeeded: true),
+                            onPressed: () => _fg.evaluateResortPresence(
+                              requestPermissionIfNeeded: true,
+                              forceCheck: true,
+                            ),
                             icon: const Icon(Icons.my_location_rounded, size: 14),
                             label: const Text('Comprobar estación', style: TextStyle(fontSize: 12)),
                           ),
-                          const SizedBox(width: 8),
                           OutlinedButton.icon(
                             style: OutlinedButton.styleFrom(
                               foregroundColor: p.textPrimary,
@@ -720,6 +732,30 @@ class _FriendGroupsScreenState extends State<FriendGroupsScreen> {
                               style: const TextStyle(fontSize: 12),
                             ),
                           ),
+                          if (!_fg.hasBackgroundPermission && !_fg.isSimulating)
+                            OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: const Color(0xFF22C55E),
+                                side: BorderSide(
+                                  color: const Color(0xFF22C55E).withValues(alpha: 0.65),
+                                ),
+                                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                              ),
+                              onPressed: () async {
+                                final granted = await _fg.requestBackgroundLocationAccess();
+                                _showSnack(
+                                  granted
+                                      ? 'Ubicación en segundo plano activada: tus amigos te verán en pistas aunque bloquees el móvil.'
+                                      : 'Selecciona "Permitir todo el tiempo" en Ajustes si quieres compartir sin abrir la app.',
+                                );
+                              },
+                              icon: const Icon(Icons.shield_outlined, size: 14),
+                              label: const Text(
+                                'Permitir con pantalla apagada',
+                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                              ),
+                            ),
                         ],
                       ),
                     ],

@@ -1008,6 +1008,67 @@ void main() {
           testResort.pistesBreakdown.black[0],
       0,
     );
+
+    // Persistencia de caché conserva hasRealBreakdown y hasRealSnowDepthMin (evita saltos tarjeta <-> ficha)
+    testResort.status = 'Abierta';
+    testResort.hasRealBreakdown = true;
+    testResort.hasRealSnowDepthMin = true;
+    testResort.snowDepthMin = 45;
+    testResort.snowDepthMax = 110;
+    final snap = testResort.toCachedSnapshot();
+    final freshCopy = copyList.firstWhere((r) => r.id == 'baqueira-beret');
+    freshCopy.hasRealBreakdown = false;
+    freshCopy.hasRealSnowDepthMin = false;
+    freshCopy.applyCachedSnapshot(snap);
+    expect(freshCopy.hasRealBreakdown, isTrue);
+    expect(freshCopy.hasRealSnowDepthMin, isTrue);
+    expect(freshCopy.snowDepthMin, 45);
+  });
+
+  test('3D resort map bounds and distance-adaptive ETA / overnight sleep scheduler work accurately', () async {
+    final bounds = await OsmMapService.computeAllResortBounds(parsedResorts);
+    expect(bounds.length, parsedResorts.length);
+
+    final portAine = parsedResorts.firstWhere((r) => r.id == 'port-aine');
+    final paBounds = bounds['port-aine']!;
+    // El centro de Port Ainé cae dentro del perímetro del mapa 3D (0 km al borde)
+    expect(paBounds.contains(portAine.lat, portAine.lon), isTrue);
+    expect(paBounds.distanceToPerimeterKm(portAine.lat, portAine.lon), 0.0);
+    // Sort (pueblo a ~10 km en el valle) queda FUERA del mapa 3D (no gasta GPS en el apartamento)
+    expect(paBounds.contains(42.4119, 1.1306), isFalse);
+    expect(paBounds.distanceToPerimeterKm(42.4119, 1.1306), greaterThan(3.0));
+
+    // Comprobación adaptativa por distancia (día: 11:00)
+    final daytime = DateTime(2026, 12, 26, 11, 0);
+    final at100m = FriendGroupService.computeAdaptiveCheckInterval(
+      distanceToMapKm: 0.1,
+      now: daytime,
+    );
+    expect(at100m, const Duration(seconds: 45));
+
+    final at300km = FriendGroupService.computeAdaptiveCheckInterval(
+      distanceToMapKm: 300.0,
+      now: daytime,
+    );
+    expect(at300km.inMinutes, greaterThanOrEqualTo(90));
+    expect(at300km.inMinutes, lessThanOrEqualTo(120));
+
+    // Noche en apartamento junto a pistas (22:30, a 1 km) -> duerme hasta las 07:30 del día siguiente (9 h)
+    final night = DateTime(2026, 12, 26, 22, 30);
+    final overnightSleep = FriendGroupService.computeAdaptiveCheckInterval(
+      distanceToMapKm: 1.0,
+      now: night,
+    );
+    expect(overnightSleep, const Duration(hours: 9));
+
+    // Parado en hotel a pie de pistas tras cierre de remontes (18:30) -> reposo 30 min
+    final apresSki = DateTime(2026, 12, 26, 18, 30);
+    final restDur = FriendGroupService.computeAdaptiveCheckInterval(
+      distanceToMapKm: 0.0,
+      now: apresSki,
+      isStationaryAfterSki: true,
+    );
+    expect(restDur, const Duration(minutes: 30));
   });
 
   testWidgets('HomeScreen, DetailScreen, ElevationWeatherCard, Settings, SkiMap3D and ShareReportSheet render with zero overflows on 360dp phone',
@@ -1256,20 +1317,42 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('3D'), findsOneWidget);
-    expect(find.byIcon(Icons.my_location_rounded), findsOneWidget);
+    expect(find.text('Capas'), findsOneWidget);
+    expect(find.byIcon(Icons.my_location_rounded), findsNothing);
     expect(find.byIcon(Icons.add_rounded), findsNothing);
     expect(find.byIcon(Icons.remove_rounded), findsNothing);
     expect(find.byIcon(Icons.rotate_right_rounded), findsNothing);
     expect(find.byIcon(Icons.center_focus_strong_rounded), findsNothing);
     expect(find.byIcon(Icons.fullscreen_rounded), findsOneWidget);
     expect(find.text('RELIEVE'), findsNothing);
+    expect(find.text('Pistas ${baqueira.pistesOpen}/${baqueira.pistesTotal}'), findsOneWidget);
+    expect(find.text('Remontes ${baqueira.liftsOpen}/${baqueira.liftsTotal}'), findsOneWidget);
+
+    // Abrir hoja "Capas" y comprobar filtros unificados + botón maestro "Ocultar/Mostrar todos" servicios
+    await tester.tap(find.text('Capas'));
+    await tester.pumpAndSettle();
+    expect(find.text('Capas y filtros del mapa'), findsOneWidget);
+    expect(find.text('Todas (${baqueira.pistesTotal})'), findsOneWidget);
+    expect(find.text('Abiertas (${baqueira.pistesOpen})'), findsOneWidget);
+    expect(find.text('Cerradas (${baqueira.pistesTotal - baqueira.pistesOpen})'), findsOneWidget);
     expect(find.textContaining('Baños'), findsOneWidget);
     expect(find.textContaining('Cafeterías'), findsOneWidget);
     expect(find.textContaining('Alquiler'), findsOneWidget);
     expect(find.textContaining('offline'), findsOneWidget);
-    expect(find.text('Todas (${baqueira.pistesTotal})'), findsOneWidget);
-    expect(find.text('Abiertas (${baqueira.pistesOpen})'), findsOneWidget);
-    expect(find.text('Cerradas (${baqueira.pistesTotal - baqueira.pistesOpen})'), findsOneWidget);
+    expect(find.text('Servicios (6/6)'), findsOneWidget);
+    await tester.ensureVisible(find.text('Ocultar todos'));
+    await tester.pump();
+    await tester.tap(find.text('Ocultar todos'));
+    await tester.pump();
+    expect(find.text('Servicios (0/6)'), findsOneWidget);
+    expect(find.text('Mostrar todos'), findsOneWidget);
+    await tester.ensureVisible(find.text('Mostrar todos'));
+    await tester.pump();
+    await tester.tap(find.text('Mostrar todos'));
+    await tester.pump();
+    expect(find.text('Servicios (6/6)'), findsOneWidget);
+    Navigator.of(tester.element(find.text('Capas y filtros del mapa'))).pop();
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
 
     // ShareReportSheet (Postal 4:5 and Story 9:16)

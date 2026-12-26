@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -49,19 +50,26 @@ class FriendGroupService extends ChangeNotifier {
   static const String _codeAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   static const double enterResortRadiusKm = 12.0;
   static const double exitResortRadiusKm = 14.5;
-  static const int _minUploadIntervalMs = 10000;
-  static const double _minUploadMoveM = 12.0;
+  static const double exitMapMarginKm = 0.35;
+  static const int _minMovingUploadIntervalMs = 5000;
+  static const int _stationaryHeartbeatMs = 25000;
+  static const double _minUploadMoveM = 8.0;
+  static const double _stationaryRadiusM = 25.0;
+  static const int _afterSkiStationaryMinutes = 20;
 
   final http.Client _http;
   final bool _enableRealtimeSse;
   SharedPreferences? _prefs;
   List<Resort> _resorts = const [];
+  Map<String, ResortMapBounds> _resortBounds = const {};
+  String? _resortBoundsJson;
 
   String deviceId = '';
   String displayName = '';
   String avatarColorHex = paletteHex.first;
   String customDbUrl = '';
   bool sharingEnabled = true;
+  bool hasBackgroundPermission = false;
 
   List<FriendGroup> groups = [];
   String? activeGroupCode;
@@ -75,6 +83,8 @@ class FriendGroupService extends ChangeNotifier {
   String? nearestResortId;
   String? nearestResortName;
   double? nearestResortDistKm;
+  DateTime? nextPresenceCheckAt;
+  GpsPosition? lastKnownUserPosition;
   String? lastNotice;
 
   // Modo simulación local (Ajustes -> Probar ubicación y grupo en pistas).
@@ -108,6 +118,11 @@ class FriendGroupService extends ChangeNotifier {
   double? _lastUploadedLat;
   double? _lastUploadedLon;
   int _lastUploadedMs = 0;
+  double? _stationaryAnchorLat;
+  double? _stationaryAnchorLon;
+  DateTime? _stationarySince;
+  DateTime? _lastCoarseCheckAt;
+  double? _lastCoarseDistKm;
   int _outsideResortStreak = 0;
   double? _smoothedAltitudeM;
   double? _altitudeDeltaM;
@@ -213,6 +228,218 @@ class FriendGroupService extends ChangeNotifier {
     return (resort: null, distanceKm: closest.distanceKm);
   }
 
+  /// Comprueba contra los perímetros reales del mapa 3D de todas las estaciones cuál
+  /// contiene `(lat, lon)` (o la más cercana y su distancia exacta al borde del mapa 3D).
+  static ({Resort? insideResort, Resort? nearestResort, double distanceToMapKm})
+      evaluatePositionAgainstMapBounds({
+    required double lat,
+    required double lon,
+    required List<Resort> resorts,
+    required Map<String, ResortMapBounds> boundsMap,
+    double extraMarginKm = 0.0,
+  }) {
+    Resort? inside;
+    Resort? nearest;
+    double bestDist = double.infinity;
+
+    for (final r in resorts) {
+      final b = boundsMap[r.id];
+      final distKm = b != null
+          ? b.distanceToPerimeterKm(lat, lon)
+          : math.max(0.0, GpsTrackMatcher.haversineKm(lat, lon, r.lat, r.lon) - 1.5);
+      if (distKm < bestDist) {
+        bestDist = distKm;
+        nearest = r;
+      }
+      if (distKm <= extraMarginKm && inside == null) {
+        inside = r;
+      }
+    }
+    return (
+      insideResort: inside,
+      nearestResort: nearest,
+      distanceToMapKm: bestDist.isFinite ? bestDist : double.infinity,
+    );
+  }
+
+  /// Calcula el intervalo óptimo de espera antes de volver a comprobar la ubicación
+  /// según la distancia real al borde del mapa 3D y la hora del día (ahorro de batería):
+  /// - Muy cerca (<= 300 m, ej. 100 m del remonte): 45 s
+  /// - Pueblo/base (<= 1.5 km): 2 min
+  /// - Entorno cercano (<= 5 km): 5 min
+  /// - Valle (<= 15 km): 10 min
+  /// - En carretera (> 15 km): tiempo realista a 120 km/h con margen de seguridad 0.65
+  ///   (p. ej. 300 km -> ~98 min, tope 3 h)
+  /// - Horario nocturno / apartamento (20:00–07:00) o parado tras cierre de pistas:
+  ///   duerme hasta las 07:30 del día siguiente (sin gastar batería ni borrar grupos).
+  static Duration computeAdaptiveCheckInterval({
+    required double distanceToMapKm,
+    DateTime? now,
+    bool isStationaryAfterSki = false,
+  }) {
+    final t = now ?? DateTime.now();
+    final isOvernight = t.hour >= 20 || t.hour < 7;
+
+    Duration daytimeInterval(double dKm) {
+      if (!dKm.isFinite) return const Duration(minutes: 60);
+      if (dKm <= 0.3) return const Duration(seconds: 45);
+      if (dKm <= 1.5) return const Duration(minutes: 2);
+      if (dKm <= 5.0) return const Duration(minutes: 5);
+      if (dKm <= 15.0) return const Duration(minutes: 10);
+      // 120 km/h = 2 km/min -> ETA realista * 0.65 de seguridad, entre 10 min y 180 min
+      final mins = ((dKm / 2.0) * 0.65).round().clamp(10, 180);
+      return Duration(minutes: mins);
+    }
+
+    Duration timeUntilMorning0730(DateTime ref) {
+      var target = DateTime(ref.year, ref.month, ref.day, 7, 30);
+      if (!target.isAfter(ref)) {
+        target = target.add(const Duration(days: 1));
+      }
+      final diff = target.difference(ref);
+      // Mínimo 30 min, máximo 11 h
+      if (diff.inMinutes < 30) return const Duration(minutes: 30);
+      if (diff.inHours > 11) return const Duration(hours: 11);
+      return diff;
+    }
+
+    if (isStationaryAfterSki) {
+      if (isOvernight) {
+        return timeUntilMorning0730(t);
+      }
+      // Parado en apartamento a pie de pistas entre 17:30 y 20:00 -> reposo de 30 min
+      return const Duration(minutes: 30);
+    }
+
+    final dayDur = daytimeInterval(distanceToMapKm);
+    if (isOvernight) {
+      final untilMorning = timeUntilMorning0730(t);
+      // Si estás en el apartamento cerca de pistas (<= 25 km), duerme hasta las 07:30
+      if (distanceToMapKm <= 25.0) {
+        return untilMorning;
+      }
+      // Si estás lejos de noche, no despiertes antes de tu ETA realista ni antes de 2 h
+      final minNight = const Duration(hours: 2);
+      final longer = dayDur > minNight ? dayDur : minNight;
+      return longer < untilMorning ? longer : untilMorning;
+    }
+
+    return dayDur;
+  }
+
+  /// Formatea en español legible el tiempo restante hasta la próxima comprobación.
+  String? nextCheckSummary([DateTime? now]) {
+    final target = nextPresenceCheckAt;
+    if (target == null) return null;
+    final ref = now ?? DateTime.now();
+    final diff = target.difference(ref);
+    if (diff.inSeconds <= 0) return 'en breve';
+    if (diff.inSeconds < 90) return 'en ${diff.inSeconds} s';
+    if (diff.inMinutes < 60) return 'en ${diff.inMinutes} min';
+    final h = diff.inHours;
+    final m = diff.inMinutes % 60;
+    if (m == 0) return 'en $h h';
+    return 'en ${h} h ${m} min';
+  }
+
+  /// True si `(lat, lon)` está dentro del perímetro 3D de [resort].
+  Future<bool> isPositionInsideResortMap(Resort resort, double lat, double lon) async {
+    final bounds = _resortBounds[resort.id] ?? await OsmMapService.boundsForResort(resort);
+    return bounds.contains(lat, lon);
+  }
+
+  /// Posición actual del usuario que debe pintarse en el mapa 3D de [resort] (solo si
+  /// está dentro del perímetro 3D de esa estación, real o simulada).
+  GpsPosition? userPositionInResortMap(Resort resort) {
+    if (isSimulating && simulatedResortId == resort.id && simulatedUserPosition != null) {
+      return simulatedUserPosition;
+    }
+    final pos = lastKnownUserPosition;
+    if (pos == null) return null;
+    final bounds = _resortBounds[resort.id];
+    if (bounds != null) {
+      return bounds.contains(pos.lat, pos.lon, extraMarginKm: exitMapMarginKm) ? pos : null;
+    }
+    if (currentResortId == resort.id) return pos;
+    return null;
+  }
+
+  /// Comprobación puntual y respetuosa con la batería para usuarios que abren el mapa 3D
+  /// (incluso sin grupo): respeta la ventana ETA si ya sabemos que estás lejos.
+  Future<bool> checkIfInsideResortForMap(Resort resort) async {
+    if (isSimulating) {
+      return simulatedResortId == resort.id && simulatedUserPosition != null;
+    }
+    if (currentResortId == resort.id && lastKnownUserPosition != null) {
+      return true;
+    }
+
+    // Si ya comprobamos hace poco y estábamos lejos (dentro de la ventana ETA), no molestamos al GPS
+    final now = DateTime.now();
+    if (_lastCoarseCheckAt != null &&
+        _lastCoarseDistKm != null &&
+        _lastCoarseDistKm! > 2.0 &&
+        nextPresenceCheckAt != null &&
+        now.isBefore(nextPresenceCheckAt!)) {
+      return false;
+    }
+
+    final hasPerm = await NativeBridge.hasLocationPermission();
+    if (!hasPerm) return false;
+
+    final coarse = await NativeBridge.getSingleCoarseLocation(
+      requestPermissionIfNeeded: false,
+    );
+    if (coarse == null) return false;
+
+    await _ensureBoundsLoaded();
+    lastKnownUserPosition = coarse;
+    final eval = evaluatePositionAgainstMapBounds(
+      lat: coarse.lat,
+      lon: coarse.lon,
+      resorts: _resorts,
+      boundsMap: _resortBounds,
+    );
+    nearestResortId = eval.nearestResort?.id;
+    nearestResortName = eval.nearestResort?.name;
+    nearestResortDistKm = eval.distanceToMapKm.isFinite ? eval.distanceToMapKm : null;
+    _lastCoarseCheckAt = now;
+    _lastCoarseDistKm = eval.distanceToMapKm;
+
+    final bounds = _resortBounds[resort.id] ?? await OsmMapService.boundsForResort(resort);
+    final insideTarget = bounds.contains(coarse.lat, coarse.lon, extraMarginKm: exitMapMarginKm);
+    if (!insideTarget) {
+      final delay = computeAdaptiveCheckInterval(
+        distanceToMapKm: eval.distanceToMapKm,
+        now: now,
+      );
+      nextPresenceCheckAt = now.add(delay);
+    }
+    notifyListeners();
+    return insideTarget;
+  }
+
+  Future<void> _ensureBoundsLoaded() async {
+    if (_resortBounds.isNotEmpty || _resorts.isEmpty) return;
+    _resortBounds = await OsmMapService.computeAllResortBounds(_resorts);
+    _resortBoundsJson = jsonEncode(_resortBounds.values.map((b) => b.toJson()).toList());
+  }
+
+  Future<void> refreshBackgroundPermissionStatus() async {
+    hasBackgroundPermission = await NativeBridge.hasBackgroundLocationPermission();
+    notifyListeners();
+  }
+
+  Future<bool> requestBackgroundLocationAccess() async {
+    final ok = await NativeBridge.requestBackgroundLocationPermission();
+    hasBackgroundPermission = ok || await NativeBridge.hasBackgroundLocationPermission();
+    notifyListeners();
+    if (groups.isNotEmpty && sharingEnabled && isBackendConfigured) {
+      await evaluateResortPresence(requestPermissionIfNeeded: false, forceCheck: true);
+    }
+    return hasBackgroundPermission;
+  }
+
   /// Devuelve la mejor estación ya conocida para el botón rápido de mapa 3D en portada:
   /// 1) Estación actual en pistas, 2) Estación más cercana detectada por ubicación,
   /// 3) Estación donde esté algún amigo del grupo activo, 4) Primera favorita.
@@ -267,20 +494,27 @@ class FriendGroupService extends ChangeNotifier {
       requestPermissionIfNeeded: requestPermissionIfNeeded,
     );
     if (coarse != null) {
-      final closest = findClosestResortAnyDistance(coarse.lat, coarse.lon, allResorts);
-      if (closest.resort != null) {
-        nearestResortId = closest.resort!.id;
-        nearestResortName = closest.resort!.name;
-        nearestResortDistKm = closest.distanceKm.isFinite ? closest.distanceKm : null;
-        if (closest.distanceKm <= enterResortRadiusKm &&
+      await _ensureBoundsLoaded();
+      lastKnownUserPosition = coarse;
+      final eval = evaluatePositionAgainstMapBounds(
+        lat: coarse.lat,
+        lon: coarse.lon,
+        resorts: allResorts,
+        boundsMap: _resortBounds,
+      );
+      if (eval.nearestResort != null) {
+        nearestResortId = eval.nearestResort!.id;
+        nearestResortName = eval.nearestResort!.name;
+        nearestResortDistKm = eval.distanceToMapKm.isFinite ? eval.distanceToMapKm : null;
+        if (eval.insideResort != null &&
             sharingEnabled &&
             isBackendConfigured &&
             trackingMode != FriendTrackingMode.activeInResort) {
-          unawaited(_startActiveResortGps(closest.resort!, initialPos: coarse));
+          unawaited(_startActiveResortGps(eval.insideResort!, initialPos: coarse));
         } else {
           notifyListeners();
         }
-        return closest.resort;
+        return eval.insideResort ?? eval.nearestResort;
       }
     }
 
@@ -328,14 +562,18 @@ class FriendGroupService extends ChangeNotifier {
       activeGroupCode = groups.first.code;
     }
 
+    unawaited(_ensureBoundsLoaded());
+    hasBackgroundPermission = await NativeBridge.hasBackgroundLocationPermission();
+
     _recomputeIdleMode();
     notifyListeners();
 
     if (groups.isNotEmpty && isBackendConfigured) {
       unawaited(refreshActiveGroupOnce());
       _startRealtimeListener();
-      _startPresenceScheduler();
-      unawaited(evaluateResortPresence(requestPermissionIfNeeded: false));
+      unawaited(evaluateResortPresence(requestPermissionIfNeeded: false, forceCheck: true));
+    } else {
+      unawaited(_syncNativeBackgroundTracking());
     }
   }
 
@@ -387,6 +625,7 @@ class FriendGroupService extends ChangeNotifier {
           'colorHex': avatarColorHex,
         }));
       }
+      unawaited(_syncNativeBackgroundTracking());
     }
   }
 
@@ -398,8 +637,9 @@ class FriendGroupService extends ChangeNotifier {
     if (groups.isNotEmpty && isBackendConfigured) {
       await refreshActiveGroupOnce();
       _startRealtimeListener();
-      _startPresenceScheduler();
-      unawaited(evaluateResortPresence(requestPermissionIfNeeded: false));
+      unawaited(evaluateResortPresence(requestPermissionIfNeeded: false, forceCheck: true));
+    } else {
+      unawaited(_syncNativeBackgroundTracking());
     }
   }
 
@@ -409,18 +649,19 @@ class FriendGroupService extends ChangeNotifier {
     if (!enabled) {
       await _stopActiveResortGps();
       _presenceTimer?.cancel();
+      nextPresenceCheckAt = null;
       trackingMode = groups.isEmpty
           ? FriendTrackingMode.idleNoGroups
           : FriendTrackingMode.pausedByUser;
       notifyListeners();
+      await _syncNativeBackgroundTracking();
       return;
     }
 
     _recomputeIdleMode();
     notifyListeners();
     if (groups.isNotEmpty && isBackendConfigured) {
-      _startPresenceScheduler();
-      await evaluateResortPresence(requestPermissionIfNeeded: true);
+      await evaluateResortPresence(requestPermissionIfNeeded: true, forceCheck: true);
     }
   }
 
@@ -435,6 +676,7 @@ class FriendGroupService extends ChangeNotifier {
     if (isBackendConfigured) {
       _startRealtimeListener();
       unawaited(refreshActiveGroupOnce());
+      unawaited(_syncNativeBackgroundTracking());
     }
   }
 
@@ -535,8 +777,7 @@ class FriendGroupService extends ChangeNotifier {
       isOfflineFallback = false;
       await _persist();
       _startRealtimeListener();
-      _startPresenceScheduler();
-      unawaited(evaluateResortPresence(requestPermissionIfNeeded: true));
+      unawaited(evaluateResortPresence(requestPermissionIfNeeded: true, forceCheck: true));
       return FriendGroupActionResult(
         ok: true,
         message: 'Grupo creado · Código $chosenCode',
@@ -646,8 +887,7 @@ class FriendGroupService extends ChangeNotifier {
       isOfflineFallback = false;
       await _persist();
       _startRealtimeListener();
-      _startPresenceScheduler();
-      unawaited(evaluateResortPresence(requestPermissionIfNeeded: true));
+      unawaited(evaluateResortPresence(requestPermissionIfNeeded: true, forceCheck: true));
       return FriendGroupActionResult(
         ok: true,
         message: 'Te has unido a "${joined.name}"',
@@ -766,10 +1006,13 @@ class FriendGroupService extends ChangeNotifier {
       await _stopRealtimeListener();
       await _stopActiveResortGps();
       _presenceTimer?.cancel();
+      nextPresenceCheckAt = null;
       trackingMode = FriendTrackingMode.idleNoGroups;
+      await _syncNativeBackgroundTracking();
     } else if (isBackendConfigured) {
       _startRealtimeListener();
       unawaited(refreshActiveGroupOnce());
+      unawaited(_syncNativeBackgroundTracking());
     }
   }
 
@@ -1041,15 +1284,15 @@ class FriendGroupService extends ChangeNotifier {
     _sseClient = null;
     _sseSub = null;
 
-    // Mientras SSE reconecta, lanza un fallback REST periódico para cubrir redes 3G/montaña
-    _pollFallbackTimer ??= Timer.periodic(const Duration(seconds: 12), (_) {
+    // Mientras SSE reconecta, lanza un fallback REST cada 6 s para redes 3G/montaña
+    _pollFallbackTimer ??= Timer.periodic(const Duration(seconds: 6), (_) {
       if (!_sseConnected && _isForeground && activeGroup != null) {
         unawaited(refreshActiveGroupOnce());
       }
     });
 
     _sseReconnectTimer?.cancel();
-    _sseReconnectTimer = Timer(const Duration(seconds: 10), () {
+    _sseReconnectTimer = Timer(const Duration(seconds: 8), () {
       if (_isForeground && activeGroup?.code == code) {
         unawaited(_connectSseForActiveGroup());
       }
@@ -1081,41 +1324,99 @@ class FriendGroupService extends ChangeNotifier {
     }
   }
 
-  void _startPresenceScheduler() {
+  void _scheduleAdaptivePresenceCheck(Duration delay) {
     _presenceTimer?.cancel();
+    final safeDelay = delay.inSeconds < 30 ? const Duration(seconds: 30) : delay;
+    nextPresenceCheckAt = DateTime.now().add(safeDelay);
     if (!_isForeground || groups.isEmpty || !sharingEnabled || !isBackendConfigured) return;
-    // Comprobación periódica de bajo consumo (cada 4 min) solo mientras el GPS esté en reposo
-    _presenceTimer = Timer.periodic(const Duration(minutes: 4), (_) {
+    _presenceTimer = Timer(safeDelay, () {
       if (_isForeground && trackingMode != FriendTrackingMode.activeInResort) {
-        unawaited(evaluateResortPresence(requestPermissionIfNeeded: false));
+        unawaited(evaluateResortPresence(requestPermissionIfNeeded: false, forceCheck: true));
       }
     });
   }
 
-  /// Comprueba con consumo mínimo si estás en una estación de esquí.
-  /// - Dentro de una estación (<= 12 km): activa el GPS en tiempo real para el grupo.
-  /// - Fuera de estaciones: apaga/mantiene apagado el GPS para no gastar batería.
-  Future<void> evaluateResortPresence({bool requestPermissionIfNeeded = false}) async {
+  Future<void> _syncNativeBackgroundTracking({Duration? overrideNextDelay}) async {
+    if (isSimulating) return;
+    await _ensureBoundsLoaded();
+    final enabled = groups.isNotEmpty && sharingEnabled && isBackendConfigured;
+    final inResort = enabled && trackingMode == FriendTrackingMode.activeInResort;
+    int delaySec = 300;
+    if (overrideNextDelay != null) {
+      delaySec = overrideNextDelay.inSeconds.clamp(45, 39600);
+    } else if (nextPresenceCheckAt != null) {
+      final diff = nextPresenceCheckAt!.difference(DateTime.now()).inSeconds;
+      delaySec = diff.clamp(45, 39600);
+    } else if (nearestResortDistKm != null) {
+      delaySec = computeAdaptiveCheckInterval(distanceToMapKm: nearestResortDistKm!)
+          .inSeconds
+          .clamp(45, 39600);
+    }
+
+    await NativeBridge.configureFriendBackgroundTracking(
+      enabled: enabled,
+      dbUrl: effectiveDbUrl,
+      groupCode: activeGroup?.code ?? '',
+      memberId: deviceId,
+      memberName: displayName.isEmpty ? 'Esquiador' : displayName,
+      colorHex: avatarColorHex,
+      inResort: inResort,
+      currentResortId: currentResortId,
+      currentResortName: currentResortName,
+      nextCheckDelaySeconds: delaySec,
+      resortBoundsJson: _resortBoundsJson,
+    );
+  }
+
+  /// Comprueba con consumo mínimo si estás dentro del perímetro del mapa 3D de una estación.
+  /// - Dentro del mapa 3D (en horario de esquí): activa el GPS en tiempo real (5 s al moverte)
+  ///   y el servicio nativo en segundo plano para compartir aunque bloquees el móvil.
+  /// - Fuera de estaciones o de noche en el apartamento: apaga el GPS y programa la próxima
+  ///   comprobación según un tiempo realista de llegada (ETA) para ahorrar batería.
+  Future<void> evaluateResortPresence({
+    bool requestPermissionIfNeeded = false,
+    bool forceCheck = false,
+  }) async {
     if (isSimulating) return;
     if (groups.isEmpty) {
       await _stopActiveResortGps();
+      _presenceTimer?.cancel();
+      nextPresenceCheckAt = null;
       trackingMode = FriendTrackingMode.idleNoGroups;
+      await _syncNativeBackgroundTracking();
       notifyListeners();
       return;
     }
     if (!sharingEnabled) {
       await _stopActiveResortGps();
+      _presenceTimer?.cancel();
+      nextPresenceCheckAt = null;
       trackingMode = FriendTrackingMode.pausedByUser;
+      await _syncNativeBackgroundTracking();
       notifyListeners();
       return;
     }
     if (!isBackendConfigured) {
       await _stopActiveResortGps();
+      _presenceTimer?.cancel();
+      nextPresenceCheckAt = null;
       trackingMode = FriendTrackingMode.noBackendConfigured;
+      await _syncNativeBackgroundTracking();
       notifyListeners();
       return;
     }
     if (trackingMode == FriendTrackingMode.activeInResort) return;
+
+    final now = DateTime.now();
+    // Si todavía estamos dentro de la ventana ETA (p. ej. a 300 km) y no es comprobación forzada, no molestar al GPS
+    if (!forceCheck &&
+        nextPresenceCheckAt != null &&
+        now.isBefore(nextPresenceCheckAt!) &&
+        (_lastCoarseDistKm == null || _lastCoarseDistKm! > 2.0)) {
+      _scheduleAdaptivePresenceCheck(nextPresenceCheckAt!.difference(now));
+      await _syncNativeBackgroundTracking();
+      return;
+    }
 
     if (!requestPermissionIfNeeded) {
       final hasPerm = await NativeBridge.hasLocationPermission();
@@ -1137,30 +1438,73 @@ class FriendGroupService extends ChangeNotifier {
       trackingMode = hasPerm
           ? FriendTrackingMode.sleepingOutsideResorts
           : FriendTrackingMode.permissionNeeded;
+      if (hasPerm) {
+        _scheduleAdaptivePresenceCheck(const Duration(minutes: 10));
+        await _syncNativeBackgroundTracking();
+      }
       notifyListeners();
       return;
     }
 
-    final closest = findClosestResortAnyDistance(coarse.lat, coarse.lon, _resorts);
-    nearestResortId = closest.resort?.id;
-    nearestResortName = closest.resort?.name;
-    nearestResortDistKm = closest.distanceKm.isFinite ? closest.distanceKm : null;
-    final inResort = closest.resort != null && closest.distanceKm <= enterResortRadiusKm
-        ? closest.resort
-        : null;
+    await _ensureBoundsLoaded();
+    lastKnownUserPosition = coarse;
+    _lastCoarseCheckAt = now;
+
+    final eval = evaluatePositionAgainstMapBounds(
+      lat: coarse.lat,
+      lon: coarse.lon,
+      resorts: _resorts,
+      boundsMap: _resortBounds,
+    );
+    nearestResortId = eval.nearestResort?.id;
+    nearestResortName = eval.nearestResort?.name;
+    nearestResortDistKm = eval.distanceToMapKm.isFinite ? eval.distanceToMapKm : null;
+    _lastCoarseDistKm = eval.distanceToMapKm;
+
+    final inResort = eval.insideResort;
+    final isOvernight = now.hour >= 20 || now.hour < 7;
 
     if (inResort == null) {
-      // Fuera de cualquier estación: GPS permanece completamente apagado
+      // Fuera de cualquier mapa 3D: GPS completamente apagado + espera adaptativa según distancia
       currentResortId = null;
       currentResortName = null;
       currentPisteOrLift = null;
-      trackingMode = FriendTrackingMode.sleepingOutsideResorts;
+      trackingMode = isOvernight && eval.distanceToMapKm <= 25.0
+          ? FriendTrackingMode.sleepingAfterSki
+          : FriendTrackingMode.sleepingOutsideResorts;
       await _stopActiveResortGps();
+      final delay = computeAdaptiveCheckInterval(
+        distanceToMapKm: eval.distanceToMapKm,
+        now: now,
+      );
+      _scheduleAdaptivePresenceCheck(delay);
+      await _syncNativeBackgroundTracking(overrideNextDelay: delay);
       notifyListeners();
       return;
     }
 
-    // Dentro de una estación de esquí -> activar ubicación en tiempo real
+    // Dentro del perímetro 3D en horario nocturno (hotel/apartamento a pie de pistas):
+    // reposa hasta las 07:30 salvo si el usuario pulsa explícitamente "Comprobar estación"
+    if (isOvernight && !forceCheck) {
+      currentResortId = null;
+      currentResortName = null;
+      currentPisteOrLift = null;
+      trackingMode = FriendTrackingMode.sleepingAfterSki;
+      await _stopActiveResortGps();
+      final delay = computeAdaptiveCheckInterval(
+        distanceToMapKm: 0.0,
+        now: now,
+        isStationaryAfterSki: true,
+      );
+      _scheduleAdaptivePresenceCheck(delay);
+      await _syncNativeBackgroundTracking(overrideNextDelay: delay);
+      notifyListeners();
+      return;
+    }
+
+    // Dentro del mapa 3D de una estación de esquí -> activar ubicación en tiempo real
+    nextPresenceCheckAt = null;
+    _presenceTimer?.cancel();
     await _startActiveResortGps(inResort, initialPos: coarse);
   }
 
@@ -1168,7 +1512,12 @@ class FriendGroupService extends ChangeNotifier {
     currentResortId = resort.id;
     currentResortName = resort.name;
     _outsideResortStreak = 0;
+    _stationaryAnchorLat = initialPos?.lat;
+    _stationaryAnchorLon = initialPos?.lon;
+    _stationarySince = DateTime.now();
     trackingMode = FriendTrackingMode.activeInResort;
+    nextPresenceCheckAt = null;
+    _presenceTimer?.cancel();
     notifyListeners();
 
     await _gpsSub?.cancel();
@@ -1188,9 +1537,13 @@ class FriendGroupService extends ChangeNotifier {
     if (!ok) {
       await _stopActiveResortGps();
       trackingMode = FriendTrackingMode.sleepingOutsideResorts;
+      await _syncNativeBackgroundTracking();
       notifyListeners();
       return;
     }
+
+    // Activa el servicio nativo en segundo plano para seguir compartiendo con la pantalla apagada
+    unawaited(_syncNativeBackgroundTracking());
 
     if (initialPos != null) {
       unawaited(_handleActiveGpsFix(initialPos));
@@ -1205,38 +1558,99 @@ class FriendGroupService extends ChangeNotifier {
     _smoothedAltitudeM = null;
     _altitudeDeltaM = null;
     _lastTrackMatch = null;
+    _stationaryAnchorLat = null;
+    _stationaryAnchorLon = null;
+    _stationarySince = null;
     await NativeBridge.releaseLocationUpdates('friend_group');
   }
 
   Future<void> _handleActiveGpsFix(GpsPosition pos) async {
     if (!sharingEnabled || groups.isEmpty) {
       await _stopActiveResortGps();
+      await _syncNativeBackgroundTracking();
       return;
     }
 
-    final closest = findClosestResortAnyDistance(pos.lat, pos.lon, _resorts);
-    nearestResortId = closest.resort?.id;
-    nearestResortName = closest.resort?.name;
-    nearestResortDistKm = closest.distanceKm.isFinite ? closest.distanceKm : null;
-    final activeResort = closest.resort != null && closest.distanceKm <= exitResortRadiusKm
-        ? closest.resort
-        : null;
+    await _ensureBoundsLoaded();
+    lastKnownUserPosition = pos;
+    final now = DateTime.now();
+
+    final eval = evaluatePositionAgainstMapBounds(
+      lat: pos.lat,
+      lon: pos.lon,
+      resorts: _resorts,
+      boundsMap: _resortBounds,
+      extraMarginKm: exitMapMarginKm,
+    );
+    nearestResortId = eval.nearestResort?.id;
+    nearestResortName = eval.nearestResort?.name;
+    nearestResortDistKm = eval.distanceToMapKm.isFinite ? eval.distanceToMapKm : null;
+    final activeResort = eval.insideResort;
 
     if (activeResort == null) {
       _outsideResortStreak++;
-      // Si el usuario sale de la estación (3 lecturas seguidas fuera), apaga el GPS automáticamente
+      // Si sales del perímetro del mapa 3D (3 lecturas seguidas fuera), apaga el GPS y pasa a espera ETA
       if (_outsideResortStreak >= 3) {
         currentResortId = null;
         currentResortName = null;
         currentPisteOrLift = null;
-        trackingMode = FriendTrackingMode.sleepingOutsideResorts;
+        final isNight = now.hour >= 20 || now.hour < 7;
+        trackingMode = isNight && eval.distanceToMapKm <= 25.0
+            ? FriendTrackingMode.sleepingAfterSki
+            : FriendTrackingMode.sleepingOutsideResorts;
         await _stopActiveResortGps();
+        final delay = computeAdaptiveCheckInterval(
+          distanceToMapKm: eval.distanceToMapKm,
+          now: now,
+        );
+        _scheduleAdaptivePresenceCheck(delay);
+        await _syncNativeBackgroundTracking(overrideNextDelay: delay);
         notifyListeners();
       }
       return;
     }
 
     _outsideResortStreak = 0;
+
+    // Detección de fin de jornada (parado en apartamento/hotel a pie de pistas tras cierre de remontes)
+    if (_stationaryAnchorLat == null || _stationaryAnchorLon == null) {
+      _stationaryAnchorLat = pos.lat;
+      _stationaryAnchorLon = pos.lon;
+      _stationarySince = now;
+    } else {
+      final driftM = GpsTrackMatcher.haversineKm(
+            _stationaryAnchorLat!,
+            _stationaryAnchorLon!,
+            pos.lat,
+            pos.lon,
+          ) *
+          1000.0;
+      if (driftM >= _stationaryRadiusM) {
+        _stationaryAnchorLat = pos.lat;
+        _stationaryAnchorLon = pos.lon;
+        _stationarySince = now;
+      } else {
+        final stillMins = _stationarySince != null ? now.difference(_stationarySince!).inMinutes : 0;
+        final isAfterLiftsClose = (now.hour == 17 && now.minute >= 30) || now.hour >= 18 || now.hour < 7;
+        if (isAfterLiftsClose && stillMins >= _afterSkiStationaryMinutes) {
+          currentResortId = null;
+          currentResortName = null;
+          currentPisteOrLift = null;
+          trackingMode = FriendTrackingMode.sleepingAfterSki;
+          await _stopActiveResortGps();
+          final delay = computeAdaptiveCheckInterval(
+            distanceToMapKm: 0.0,
+            now: now,
+            isStationaryAfterSki: true,
+          );
+          _scheduleAdaptivePresenceCheck(delay);
+          await _syncNativeBackgroundTracking(overrideNextDelay: delay);
+          notifyListeners();
+          return;
+        }
+      }
+    }
+
     final resort = activeResort;
     currentResortId = resort.id;
     currentResortName = resort.name;
@@ -1273,14 +1687,19 @@ class FriendGroupService extends ChangeNotifier {
     } catch (_) {}
     currentPisteOrLift = pisteOrLift;
 
-    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final nowMs = now.millisecondsSinceEpoch;
     final elapsedMs = nowMs - _lastUploadedMs;
     final movedM = (_lastUploadedLat != null && _lastUploadedLon != null)
         ? GpsTrackMatcher.haversineKm(_lastUploadedLat!, _lastUploadedLon!, pos.lat, pos.lon) *
             1000.0
         : double.infinity;
 
-    if (elapsedMs < _minUploadIntervalMs && movedM < _minUploadMoveM) {
+    // En movimiento (>= 8 m): sube cada 5 s para seguimiento fluido; parado: latido cada 25 s para ahorrar batería
+    final isFirstUpload = _lastUploadedMs == 0;
+    final shouldUploadMoving = movedM >= _minUploadMoveM && elapsedMs >= _minMovingUploadIntervalMs;
+    final shouldUploadHeartbeat = elapsedMs >= _stationaryHeartbeatMs;
+    if (!isFirstUpload && !shouldUploadMoving && !shouldUploadHeartbeat) {
+      notifyListeners(); // Actualiza igualmente tu punto azul local en el mapa 3D al instante
       return;
     }
 
@@ -1581,9 +2000,10 @@ class FriendGroupService extends ChangeNotifier {
     if (groups.isNotEmpty && isBackendConfigured && _isForeground) {
       unawaited(refreshActiveGroupOnce());
       _startRealtimeListener();
-      _startPresenceScheduler();
       if (sharingEnabled) {
-        unawaited(evaluateResortPresence(requestPermissionIfNeeded: false));
+        unawaited(evaluateResortPresence(requestPermissionIfNeeded: false, forceCheck: true));
+      } else {
+        unawaited(_syncNativeBackgroundTracking());
       }
     }
   }
@@ -1591,12 +2011,37 @@ class FriendGroupService extends ChangeNotifier {
   void onAppResumed() {
     _isForeground = true;
     if (isSimulating) return;
+    unawaited(_handleAppResumedAsync());
+  }
+
+  Future<void> _handleAppResumedAsync() async {
+    // Recarga preferencias por si el usuario pulsó "Pausar" en la notificación nativa de Android
+    try {
+      await _prefs?.reload();
+      final diskSharing = _prefs?.getBool('cota_friend_sharing_enabled');
+      if (diskSharing != null && diskSharing != sharingEnabled) {
+        sharingEnabled = diskSharing;
+        _recomputeIdleMode();
+        notifyListeners();
+      }
+    } catch (_) {}
+
+    hasBackgroundPermission = await NativeBridge.hasBackgroundLocationPermission();
+
     if (groups.isNotEmpty && isBackendConfigured) {
       unawaited(refreshActiveGroupOnce());
       _startRealtimeListener();
-      _startPresenceScheduler();
       if (sharingEnabled) {
-        unawaited(evaluateResortPresence(requestPermissionIfNeeded: false));
+        if (trackingMode == FriendTrackingMode.activeInResort && currentResortId != null) {
+          final r = _resorts.where((x) => x.id == currentResortId).firstOrNull;
+          if (r != null && _gpsSub == null) {
+            await _startActiveResortGps(r);
+            return;
+          }
+        }
+        unawaited(evaluateResortPresence(requestPermissionIfNeeded: false, forceCheck: false));
+      } else {
+        unawaited(_syncNativeBackgroundTracking());
       }
     }
   }
@@ -1606,9 +2051,17 @@ class FriendGroupService extends ChangeNotifier {
     if (isSimulating) return;
     _presenceTimer?.cancel();
     unawaited(_stopRealtimeListener());
-    unawaited(_stopActiveResortGps());
-    if (trackingMode == FriendTrackingMode.activeInResort) {
-      trackingMode = FriendTrackingMode.sleepingOutsideResorts;
+
+    // Mantén activa la compartición en segundo plano si estás en pistas (Android Foreground
+    // Service / iOS CoreLocation en segundo plano) para que tus amigos te vean con el móvil bloqueado.
+    if (groups.isNotEmpty && sharingEnabled && isBackendConfigured) {
+      unawaited(_syncNativeBackgroundTracking());
+      if (Platform.isAndroid) {
+        // En Android FriendLocationService asume el GPS nativo en segundo plano (evita doble listener)
+        unawaited(_stopActiveResortGps());
+      }
+    } else {
+      unawaited(_stopActiveResortGps());
     }
   }
 

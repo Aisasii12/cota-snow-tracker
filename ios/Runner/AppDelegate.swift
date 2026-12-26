@@ -4,12 +4,43 @@ import UIKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, CLLocationManagerDelegate {
+  private struct IosResortBound {
+    let id: String
+    let name: String
+    let minLat: Double
+    let maxLat: Double
+    let minLon: Double
+    let maxLon: Double
+
+    func contains(lat: Double, lon: Double, extraMarginDeg: Double = 0.0) -> Bool {
+      return lat >= (minLat - extraMarginDeg) &&
+        lat <= (maxLat + extraMarginDeg) &&
+        lon >= (minLon - extraMarginDeg) &&
+        lon <= (maxLon + extraMarginDeg)
+    }
+  }
+
   private var nativeChannel: FlutterMethodChannel?
   private var locationManager: CLLocationManager?
   private var coarseLocationManager: CLLocationManager?
+  private var significantLocationManager: CLLocationManager?
   private var pendingLocationResult: FlutterResult?
   private var pendingSingleLocationResult: FlutterResult?
+  private var pendingBackgroundPermResult: FlutterResult?
   private var pendingSingleTimeout: DispatchWorkItem?
+
+  // Background friend-group config (only active while inside a resort 3D map)
+  private var bgEnabled: Bool = false
+  private var bgDbUrl: String = ""
+  private var bgGroupCode: String = ""
+  private var bgMemberId: String = ""
+  private var bgMemberName: String = "Esquiador"
+  private var bgColorHex: String = "#06B6D4"
+  private var bgInResort: Bool = false
+  private var bgResortBounds: [IosResortBound] = []
+  private var bgLastUploadAt: Date?
+  private var bgLastUploadLoc: CLLocation?
+  private var bgOutsideStreak: Int = 0
 
   override func application(
     _ application: UIApplication,
@@ -34,12 +65,21 @@ import UIKit
       }
       switch call.method {
       case "getAppVersion":
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.8"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.9"
         result(version)
       case "hasLocationPermission":
         let mgr = self.locationManager ?? CLLocationManager()
         let status = mgr.authorizationStatus
         result(status == .authorizedWhenInUse || status == .authorizedAlways)
+      case "hasBackgroundLocationPermission":
+        let mgr = self.locationManager ?? CLLocationManager()
+        result(mgr.authorizationStatus == .authorizedAlways)
+      case "requestBackgroundLocationPermission":
+        self.requestBackgroundLocationPermission(result: result)
+      case "configureFriendBackgroundTracking":
+        let args = call.arguments as? [String: Any] ?? [:]
+        self.configureFriendBackgroundTracking(args: args)
+        result(true)
       case "getSingleCoarseLocation":
         let args = call.arguments as? [String: Any]
         let reqPerm = (args?["requestPermission"] as? Bool) ?? false
@@ -127,16 +167,116 @@ import UIKit
     return top
   }
 
+  private func ensureLocationManager() -> CLLocationManager {
+    if let existing = locationManager {
+      return existing
+    }
+    let mgr = CLLocationManager()
+    mgr.delegate = self
+    mgr.desiredAccuracy = kCLLocationAccuracyBest
+    mgr.distanceFilter = 4
+    mgr.activityType = .otherNavigation
+    mgr.pausesLocationUpdatesAutomatically = true
+    locationManager = mgr
+    return mgr
+  }
+
+  private func requestBackgroundLocationPermission(result: @escaping FlutterResult) {
+    let manager = ensureLocationManager()
+    let status = manager.authorizationStatus
+    switch status {
+    case .authorizedAlways:
+      result(true)
+    case .notDetermined, .authorizedWhenInUse:
+      pendingBackgroundPermResult = result
+      manager.requestAlwaysAuthorization()
+    case .denied, .restricted:
+      result(false)
+    @unknown default:
+      result(false)
+    }
+  }
+
+  private func parseBoundsJson(_ raw: String) -> [IosResortBound] {
+    guard let data = raw.data(using: .utf8),
+          let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+      return []
+    }
+    var parsed: [IosResortBound] = []
+    for item in arr {
+      guard let id = item["id"] as? String, !id.isEmpty,
+            let minLat = item["minLat"] as? Double,
+            let maxLat = item["maxLat"] as? Double,
+            let minLon = item["minLon"] as? Double,
+            let maxLon = item["maxLon"] as? Double else {
+        continue
+      }
+      let name = (item["name"] as? String) ?? id
+      parsed.append(
+        IosResortBound(id: id, name: name, minLat: minLat, maxLat: maxLat, minLon: minLon, maxLon: maxLon)
+      )
+    }
+    return parsed
+  }
+
+  private func configureFriendBackgroundTracking(args: [String: Any]) {
+    bgEnabled = (args["enabled"] as? Bool) ?? false
+    bgDbUrl = ((args["dbUrl"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    bgGroupCode = ((args["groupCode"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    bgMemberId = ((args["memberId"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let rawName = ((args["memberName"] as? String) ?? "Esquiador").trimmingCharacters(in: .whitespacesAndNewlines)
+    bgMemberName = rawName.isEmpty ? "Esquiador" : rawName
+    let rawColor = ((args["colorHex"] as? String) ?? "#06B6D4").trimmingCharacters(in: .whitespacesAndNewlines)
+    bgColorHex = rawColor.isEmpty ? "#06B6D4" : rawColor
+    bgInResort = (args["inResort"] as? Bool) ?? false
+    if let boundsJson = args["resortBoundsJson"] as? String, !boundsJson.isEmpty {
+      bgResortBounds = parseBoundsJson(boundsJson)
+    }
+
+    let mgr = ensureLocationManager()
+    let status = mgr.authorizationStatus
+    let canTrack = status == .authorizedWhenInUse || status == .authorizedAlways
+    let canAlways = status == .authorizedAlways
+
+    if !bgEnabled || bgDbUrl.isEmpty || bgGroupCode.isEmpty || !canTrack {
+      mgr.allowsBackgroundLocationUpdates = false
+      mgr.showsBackgroundLocationIndicator = false
+      significantLocationManager?.stopMonitoringSignificantLocationChanges()
+      return
+    }
+
+    if bgInResort {
+      bgOutsideStreak = 0
+      significantLocationManager?.stopMonitoringSignificantLocationChanges()
+      mgr.allowsBackgroundLocationUpdates = true
+      mgr.showsBackgroundLocationIndicator = true
+      mgr.pausesLocationUpdatesAutomatically = true
+      mgr.distanceFilter = 4
+      mgr.startUpdatingLocation()
+    } else {
+      mgr.allowsBackgroundLocationUpdates = false
+      mgr.showsBackgroundLocationIndicator = false
+      if canAlways {
+        let sigMgr = significantLocationManager ?? CLLocationManager()
+        sigMgr.delegate = self
+        significantLocationManager = sigMgr
+        sigMgr.startMonitoringSignificantLocationChanges()
+      }
+    }
+  }
+
   private func startLocationUpdates(result: @escaping FlutterResult) {
-    let manager = locationManager ?? CLLocationManager()
-    manager.delegate = self
+    let manager = ensureLocationManager()
     manager.desiredAccuracy = kCLLocationAccuracyBest
-    manager.distanceFilter = 5
-    locationManager = manager
+    manager.distanceFilter = 4
 
     let status = manager.authorizationStatus
     switch status {
     case .authorizedWhenInUse, .authorizedAlways:
+      if bgEnabled && bgInResort {
+        manager.allowsBackgroundLocationUpdates = true
+        manager.showsBackgroundLocationIndicator = true
+      }
       manager.startUpdatingLocation()
       if let loc = manager.location {
         emitLocation(loc)
@@ -154,7 +294,11 @@ import UIKit
   }
 
   private func stopLocationUpdates() {
-    locationManager?.stopUpdatingLocation()
+    if let mgr = locationManager {
+      mgr.stopUpdatingLocation()
+      mgr.allowsBackgroundLocationUpdates = false
+      mgr.showsBackgroundLocationIndicator = false
+    }
     pendingLocationResult = nil
   }
 
@@ -201,6 +345,12 @@ import UIKit
 
   func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
     let status = manager.authorizationStatus
+    if let pendingBg = pendingBackgroundPermResult {
+      if status != .notDetermined {
+        pendingBackgroundPermResult = nil
+        pendingBg(status == .authorizedAlways)
+      }
+    }
     if let pending = pendingLocationResult {
       switch status {
       case .authorizedWhenInUse, .authorizedAlways:
@@ -242,7 +392,97 @@ import UIKit
       }
       return
     }
+
+    if manager === significantLocationManager {
+      handleSignificantLocationWake(loc)
+      return
+    }
+
     emitLocation(loc)
+
+    // Si el móvil está bloqueado o la app en segundo plano, subimos directamente a Firebase
+    if bgEnabled && UIApplication.shared.applicationState != .active {
+      handleBackgroundLocationUpload(loc)
+    }
+  }
+
+  private func handleSignificantLocationWake(_ loc: CLLocation) {
+    guard bgEnabled, !bgDbUrl.isEmpty, !bgGroupCode.isEmpty else { return }
+    let hour = Calendar.current.component(.hour, from: Date())
+    if hour >= 20 || hour < 7 { return }
+    let lat = loc.coordinate.latitude
+    let lon = loc.coordinate.longitude
+    if let matched = bgResortBounds.first(where: { $0.contains(lat: lat, lon: lon) }) {
+      bgInResort = true
+      bgOutsideStreak = 0
+      let mgr = ensureLocationManager()
+      mgr.allowsBackgroundLocationUpdates = true
+      mgr.showsBackgroundLocationIndicator = true
+      mgr.startUpdatingLocation()
+      uploadLocationToFirebase(loc: loc, resortId: matched.id, resortName: matched.name)
+    }
+  }
+
+  private func handleBackgroundLocationUpload(_ loc: CLLocation) {
+    guard bgEnabled, !bgDbUrl.isEmpty, !bgGroupCode.isEmpty else { return }
+    let hour = Calendar.current.component(.hour, from: Date())
+    let lat = loc.coordinate.latitude
+    let lon = loc.coordinate.longitude
+
+    let matched = bgResortBounds.first(where: { $0.contains(lat: lat, lon: lon, extraMarginDeg: 0.0032) })
+    if matched == nil || hour >= 20 || hour < 7 {
+      bgOutsideStreak += 1
+      if bgOutsideStreak >= 3 || hour >= 20 || hour < 7 {
+        bgInResort = false
+        stopLocationUpdates()
+        if (locationManager?.authorizationStatus == .authorizedAlways) {
+          let sigMgr = significantLocationManager ?? CLLocationManager()
+          sigMgr.delegate = self
+          significantLocationManager = sigMgr
+          sigMgr.startMonitoringSignificantLocationChanges()
+        }
+      }
+      return
+    }
+
+    bgOutsideStreak = 0
+    let now = Date()
+    let elapsed = bgLastUploadAt != nil ? now.timeIntervalSince(bgLastUploadAt!) : 999.0
+    let movedM = bgLastUploadLoc != nil ? loc.distance(from: bgLastUploadLoc!) : 999.0
+    let shouldUpload = bgLastUploadAt == nil || (movedM >= 8.0 && elapsed >= 5.0) || elapsed >= 25.0
+    guard shouldUpload, let resort = matched else { return }
+
+    bgLastUploadAt = now
+    bgLastUploadLoc = loc
+    uploadLocationToFirebase(loc: loc, resortId: resort.id, resortName: resort.name)
+  }
+
+  private func uploadLocationToFirebase(loc: CLLocation, resortId: String, resortName: String) {
+    let cleanBase = bgDbUrl.hasSuffix("/") ? String(bgDbUrl.dropLast()) : bgDbUrl
+    guard let url = URL(string: "\(cleanBase)/groups/\(bgGroupCode)/members/\(bgMemberId).json") else {
+      return
+    }
+    var body: [String: Any] = [
+      "name": bgMemberName,
+      "colorHex": bgColorHex,
+      "lat": loc.coordinate.latitude,
+      "lon": loc.coordinate.longitude,
+      "accuracyM": max(loc.horizontalAccuracy, 0),
+      "resortId": resortId,
+      "resortName": resortName,
+      "updatedAtMs": Int64(Date().timeIntervalSince1970 * 1000.0)
+    ]
+    if loc.verticalAccuracy >= 0 {
+      body["altitudeM"] = loc.altitude
+    }
+    guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
+    var req = URLRequest(url: url)
+    req.httpMethod = "POST"
+    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    req.setValue("PATCH", forHTTPHeaderField: "X-HTTP-Method-Override")
+    req.httpBody = data
+    req.timeoutInterval = 8
+    URLSession.shared.dataTask(with: req).resume()
   }
 
   func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {

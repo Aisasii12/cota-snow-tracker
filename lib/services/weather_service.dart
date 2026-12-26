@@ -32,6 +32,7 @@ class WeatherService {
   DateTime? _lastPast30dSyncAt;
   DateTime? _lastWeatherBatchSyncAt;
   DateTime? _openMeteoCooldownUntil;
+  bool _isEnrichingCards = false;
   final Map<String, DateTime> _lastResortOm30dSyncAt = {};
 
   WeatherService({
@@ -167,7 +168,8 @@ class WeatherService {
     }
   }
 
-  void _applyOfficialReport(Resort resort, OfficialSnowReport rep) {
+  /// Devuelve `true` si el parte general no trae km oficiales y requiere cálculo desde OSM.
+  bool _applyOfficialReport(Resort resort, OfficialSnowReport rep) {
     resort.hasLiveSnowReport = true;
     resort.status = rep.status;
     resort.reportDateLabel = rep.reportDate;
@@ -182,37 +184,64 @@ class WeatherService {
     if (rep.kmTotal != null && rep.kmTotal! > 0) {
       resort.kmTotal = rep.kmTotal!;
     }
+
+    // Si tenemos un parte en vivo oficial reciente (p. ej. FGC Open Data), no dejar
+    // que la tabla resumen (más lenta) lo pise con cifras antiguas.
+    final livePiste = resort.livePisteStatus;
+    if (resort.isOpenStatus &&
+        livePiste != null &&
+        DateTime.now().difference(livePiste.fetchedAt) < const Duration(minutes: 10)) {
+      if (livePiste.officialPistesTotal != null &&
+          livePiste.officialPistesOpen != null &&
+          livePiste.officialPistesTotal == resort.pistesTotal) {
+        resort.pistesOpen = livePiste.officialPistesOpen!;
+      }
+      if (livePiste.officialLiftsTotal != null &&
+          livePiste.officialLiftsOpen != null &&
+          livePiste.officialLiftsTotal == resort.liftsTotal) {
+        resort.liftsOpen = livePiste.officialLiftsOpen!;
+      }
+    }
+
+    bool needsOsmKm = false;
     if (rep.kmOpen != null) {
       resort.kmOpen = rep.kmOpen!;
       resort.kmOpenAvailable = true;
       resort.kmOpenEstimated = false;
-    } else if (rep.status == 'Cerrada' || rep.pistesOpen <= 0) {
+    } else if (rep.status == 'Cerrada' || resort.pistesOpen <= 0) {
       resort.kmOpen = 0.0;
       resort.kmOpenAvailable = true;
       resort.kmOpenEstimated = false;
     } else {
-      // Open resort with missing official km: flag for OSM open-piste estimation or "—"
-      resort.kmOpen = 0.0;
-      resort.kmOpenAvailable = false;
-      resort.kmOpenEstimated = false;
+      // Estación abierta sin km oficiales en tabla: recalcular desde OSM sin poner a 0 temporalmente
+      needsOsmKm = true;
+      if (!resort.kmOpenAvailable || resort.kmOpen <= 0) {
+        resort.kmOpen = 0.0;
+        resort.kmOpenAvailable = false;
+        resort.kmOpenEstimated = false;
+      }
     }
 
     if (rep.snowDepthMax != null) {
       final newMax = rep.snowDepthMax!;
       final keepExistingMin = rep.snowDepthMin == null &&
-          resort.snowDepthMax == newMax &&
           resort.snowDepthMin > 0 &&
-          resort.snowDepthMin <= newMax;
+          (resort.hasRealSnowDepthMin || resort.snowDepthMax == newMax);
       resort.snowDepthMax = newMax;
       if (rep.snowDepthMin != null) {
         resort.snowDepthMin = rep.snowDepthMin!;
-      } else if (!keepExistingMin) {
+        resort.hasRealSnowDepthMin = true;
+      } else if (keepExistingMin) {
+        resort.snowDepthMin = math.min(resort.snowDepthMin, newMax);
+      } else {
         resort.snowDepthMin =
             newMax > 0 ? math.max(5, (newMax * 0.55).round()) : 0;
+        resort.hasRealSnowDepthMin = false;
       }
     } else if (rep.status == 'Cerrada') {
       resort.snowDepthMin = 0;
       resort.snowDepthMax = 0;
+      resort.hasRealSnowDepthMin = true;
     }
     if (rep.snowQuality != null && rep.snowQuality!.isNotEmpty) {
       resort.snowQuality = rep.snowQuality!;
@@ -221,6 +250,153 @@ class WeatherService {
     }
     _syncBreakdownWithOpenTotal(resort);
     resort.normalizeConsistency();
+    return needsOsmKm;
+  }
+
+  /// Enriquecimiento ligero en segundo plano justo tras cargar la portada para evitar
+  /// saltos de cifras (km estimados, espesor mínimo real o pistas abiertas FGC) al entrar
+  /// en la ficha de una estación.
+  Future<int> enrichCardsWithRealDetails(
+    List<Resort> resorts, {
+    Set<String> priorityIds = const {},
+    bool force = false,
+    void Function()? onResortUpdated,
+  }) async {
+    if (_isEnrichingCards) return 0;
+    _isEnrichingCards = true;
+    try {
+    await OsmMapService.preload();
+    final now = DateTime.now();
+    final candidates = resorts.where((r) {
+      if (!r.isOpenStatus) return false;
+      final freshDetail = !force &&
+          r.detailReportSyncedAt != null &&
+          now.difference(r.detailReportSyncedAt!) < const Duration(minutes: 8);
+      if (freshDetail) return false;
+      return !r.kmOpenAvailable ||
+          r.kmOpenEstimated ||
+          !r.hasRealBreakdown ||
+          !r.hasRealSnowDepthMin ||
+          LivePisteStatusService.isFgcResort(r.id) ||
+          priorityIds.contains(r.id);
+    }).toList();
+
+    if (candidates.isEmpty) return 0;
+
+    // Prioriza favoritas y estaciones con km estimados/faltantes
+    candidates.sort((a, b) {
+      final aFav = priorityIds.contains(a.id) ? 0 : 1;
+      final bFav = priorityIds.contains(b.id) ? 0 : 1;
+      if (aFav != bFav) return aFav.compareTo(bFav);
+      final aEst = (!a.kmOpenAvailable || a.kmOpenEstimated) ? 0 : 1;
+      final bEst = (!b.kmOpenAvailable || b.kmOpenEstimated) ? 0 : 1;
+      return aEst.compareTo(bEst);
+    });
+
+    int updated = 0;
+    const batchSize = 4;
+    for (int i = 0; i < candidates.length; i += batchSize) {
+      final chunk = candidates.sublist(i, math.min(i + batchSize, candidates.length));
+      await Future.wait(chunk.map((resort) async {
+        final needsLivePistes = !resort.kmOpenAvailable ||
+            resort.kmOpenEstimated ||
+            LivePisteStatusService.isFgcResort(resort.id) ||
+            priorityIds.contains(resort.id);
+
+        final detailFut = infonieveService.fetchResortDetailReport(
+          resort,
+          forceRefresh: force,
+        );
+        final liveFut = needsLivePistes
+            ? livePisteStatusService.fetchForResort(resort.id, forceRefresh: force)
+            : Future<LivePisteLiftReport?>.value(null);
+
+        final detail = await detailFut;
+        final livePiste = await liveFut;
+        bool changed = false;
+
+        if (detail != null) {
+          if (detail.snowDepthMin != null) {
+            resort.snowDepthMin = detail.snowDepthMin!;
+            resort.hasRealSnowDepthMin = true;
+          }
+          if (detail.snowDepthMax != null) {
+            resort.snowDepthMax = detail.snowDepthMax!;
+            resort.hasLiveSnowReport = true;
+          }
+          if (detail.snowQuality != null) resort.snowQuality = detail.snowQuality!;
+          if (detail.avalancheLevel != null) resort.avalancheLevel = detail.avalancheLevel;
+          if (detail.avalancheText != null) resort.avalancheText = detail.avalancheText;
+          if (detail.liftsOpen != null) resort.liftsOpen = detail.liftsOpen!;
+          if (detail.liftsTotal != null) resort.liftsTotal = detail.liftsTotal!;
+          if (detail.pistesOpen != null) {
+            resort.pistesOpen = detail.pistesOpen!;
+            resort.hasLiveSnowReport = true;
+          }
+          if (detail.pistesTotal != null) resort.pistesTotal = detail.pistesTotal!;
+          if (detail.kmTotal != null) resort.kmTotal = detail.kmTotal!;
+
+          if (detail.green != null ||
+              detail.blue != null ||
+              detail.red != null ||
+              detail.black != null) {
+            resort.pistesBreakdown = PistesBreakdown(
+              green: detail.green ?? resort.pistesBreakdown.green,
+              blue: detail.blue ?? resort.pistesBreakdown.blue,
+              red: detail.red ?? resort.pistesBreakdown.red,
+              black: detail.black ?? resort.pistesBreakdown.black,
+            );
+            resort.hasRealBreakdown = true;
+          } else {
+            _syncBreakdownWithOpenTotal(resort);
+          }
+
+          if (detail.kmOpen != null) {
+            resort.kmOpen = detail.kmOpen!;
+            resort.kmOpenAvailable = true;
+            resort.kmOpenEstimated = false;
+          } else if (detail.kmOpenMissing) {
+            resort.kmOpenAvailable = false;
+          }
+          changed = true;
+        }
+
+        if (livePiste != null) {
+          resort.livePisteStatus = livePiste;
+          resort.livePisteStatusVersion++;
+          if (resort.isOpenStatus) {
+            if (livePiste.officialPistesTotal != null &&
+                livePiste.officialPistesOpen != null &&
+                livePiste.officialPistesTotal == resort.pistesTotal) {
+              resort.pistesOpen = livePiste.officialPistesOpen!;
+            }
+            if (livePiste.officialLiftsTotal != null &&
+                livePiste.officialLiftsOpen != null &&
+                livePiste.officialLiftsTotal == resort.liftsTotal) {
+              resort.liftsOpen = livePiste.officialLiftsOpen!;
+            }
+          }
+          changed = true;
+        }
+
+        if (changed) {
+          resort.normalizeConsistency();
+          if ((!resort.kmOpenAvailable || resort.kmOpenEstimated) && resort.pistesOpen > 0) {
+            await _resolveMissingKmFromOsm(resort);
+            resort.normalizeConsistency();
+          }
+          resort.detailReportSyncedAt = DateTime.now();
+          updated++;
+        }
+      }));
+      if (updated > 0) {
+        onResortUpdated?.call();
+      }
+    }
+    return updated;
+    } finally {
+      _isEnrichingCards = false;
+    }
   }
 
   void rebuildConsistentHistory30d(
@@ -897,7 +1073,7 @@ class WeatherService {
       final resp = await http.get(
         uri,
         headers: const {
-          'User-Agent': 'COTA-Snow-App/1.4.8 (https://github.com/Aisasii12/cota-snow-tracker)',
+          'User-Agent': 'COTA-Snow-App/1.4.9 (https://github.com/Aisasii12/cota-snow-tracker)',
         },
       ).timeout(const Duration(seconds: 12));
       if (resp.statusCode != 200) return const {};
@@ -1107,7 +1283,10 @@ class WeatherService {
 
     final detail = await detailFuture;
     if (detail != null) {
-      if (detail.snowDepthMin != null) resort.snowDepthMin = detail.snowDepthMin!;
+      if (detail.snowDepthMin != null) {
+        resort.snowDepthMin = detail.snowDepthMin!;
+        resort.hasRealSnowDepthMin = true;
+      }
       if (detail.snowDepthMax != null) {
         resort.snowDepthMax = detail.snowDepthMax!;
         resort.hasLiveSnowReport = true;
@@ -1146,6 +1325,7 @@ class WeatherService {
       } else if (detail.kmOpenMissing) {
         await _resolveMissingKmFromOsm(resort);
       }
+      resort.detailReportSyncedAt = DateTime.now();
       resort.normalizeConsistency();
       onPartialUpdate?.call();
     }
@@ -1382,9 +1562,10 @@ class WeatherService {
     for (final resort in resorts) {
       final rep = reports[resort.infonieveSlug];
       if (rep != null) {
-        _applyOfficialReport(resort, rep);
-        if (!resort.kmOpenAvailable && resort.pistesOpen > 0) {
+        final needsOsmKm = _applyOfficialReport(resort, rep);
+        if (needsOsmKm && resort.pistesOpen > 0) {
           await _resolveMissingKmFromOsm(resort);
+          resort.normalizeConsistency();
         }
         updatedReports++;
       }

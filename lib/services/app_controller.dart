@@ -602,6 +602,32 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
 
     await _persist();
     notifyListeners();
+
+    // Enriquecimiento en segundo plano para tarjetas (km estimados con pistas reales,
+    // espesor mínimo real y feed oficial FGC) para que no salten cifras al abrir detalles.
+    if (res.snowReportsLive) {
+      unawaited(
+        weatherService
+            .enrichCardsWithRealDetails(
+              resorts,
+              priorityIds: favorites,
+              force: !silent,
+              onResortUpdated: () {
+                _recordTodaySnapshots();
+                _captureCachedResortsState();
+                notifyListeners();
+              },
+            )
+            .then((n) async {
+          if (n > 0) {
+            _recordTodaySnapshots();
+            _captureCachedResortsState();
+            await _persist();
+            notifyListeners();
+          }
+        }),
+      );
+    }
     return res.live;
   }
 

@@ -73,6 +73,9 @@ class LivePisteStatusService {
     'boi-taull',
   };
 
+  /// True si la estación tiene feed oficial FGC Open Data con listado real de pistas/remontes.
+  static bool isFgcResort(String resortId) => _fgcResortIds.contains(resortId);
+
   static const Map<String, String> _grandvaliraUrls = {
     'grandvalira': 'https://www.grandvalira.com/es/estacion/estado-pistas',
     'ordino-arcalis': 'https://www.ordinoarcalis.com/es/estacion/estado-pistas',

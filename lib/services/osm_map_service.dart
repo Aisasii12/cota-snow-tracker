@@ -105,10 +105,70 @@ class OsmResortMapData {
   });
 }
 
+/// Perímetro geográfico real del mapa 3D de una estación (calculado a partir de
+/// sus pistas, remontes y servicios OSM con un margen ajustado para el pie de pistas).
+class ResortMapBounds {
+  final String resortId;
+  final String resortName;
+  final double minLat;
+  final double maxLat;
+  final double minLon;
+  final double maxLon;
+  final double centerLat;
+  final double centerLon;
+
+  const ResortMapBounds({
+    required this.resortId,
+    required this.resortName,
+    required this.minLat,
+    required this.maxLat,
+    required this.minLon,
+    required this.maxLon,
+    required this.centerLat,
+    required this.centerLon,
+  });
+
+  /// True si `(lat, lon)` cae dentro del perímetro del mapa 3D (más [extraMarginKm] opcional).
+  bool contains(double lat, double lon, {double extraMarginKm = 0.0}) {
+    if (extraMarginKm <= 0.0) {
+      return lat >= minLat && lat <= maxLat && lon >= minLon && lon <= maxLon;
+    }
+    return distanceToPerimeterKm(lat, lon) <= extraMarginKm;
+  }
+
+  /// Distancia en km desde `(lat, lon)` al borde más cercano del mapa 3D (`0.0` si está dentro).
+  double distanceToPerimeterKm(double lat, double lon) {
+    final cLat = lat.clamp(minLat, maxLat).toDouble();
+    final cLon = lon.clamp(minLon, maxLon).toDouble();
+    if (cLat == lat && cLon == lon) return 0.0;
+    const r = 6371.0;
+    final dLat = (cLat - lat) * math.pi / 180.0;
+    final dLon = (cLon - lon) * math.pi / 180.0;
+    final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+        math.cos(lat * math.pi / 180.0) *
+            math.cos(cLat * math.pi / 180.0) *
+            math.sin(dLon / 2) *
+            math.sin(dLon / 2);
+    return r * 2.0 * math.atan2(math.sqrt(a), math.sqrt(math.max(0.0, 1.0 - a)));
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': resortId,
+        'name': resortName,
+        'minLat': minLat,
+        'maxLat': maxLat,
+        'minLon': minLon,
+        'maxLon': maxLon,
+        'cLat': centerLat,
+        'cLon': centerLon,
+      };
+}
+
 /// Loads real OpenStreetMap pistes, lifts, and mountain services (WC, cafeterías,
 /// alquiler, escuela, parking, enfermería) bundled in assets/data/osm_resorts.json.gz.
 class OsmMapService {
   static Map<String, dynamic>? _rawIndex;
+  static Map<String, ResortMapBounds>? _boundsCache;
 
   /// Correcciones oficiales por (resortId -> { osmId: _PisteOverride })
   /// para pistas sin etiquetar, variantes, colores o enlaces en OpenStreetMap.
@@ -360,6 +420,129 @@ class OsmMapService {
   }
 
   static Future<void> preload() => _ensureLoaded();
+
+  /// Calcula (y cachea en memoria) el perímetro exacto del mapa 3D de cada estación
+  /// usando sus pistas, remontes y POIs reales (coherente con `computeResortBounds` en `map3d.html`).
+  static Future<Map<String, ResortMapBounds>> computeAllResortBounds(
+    List<Resort> resorts,
+  ) async {
+    await _ensureLoaded();
+    if (_boundsCache != null && _boundsCache!.length >= resorts.length) {
+      return _boundsCache!;
+    }
+    final out = <String, ResortMapBounds>{};
+    for (final resort in resorts) {
+      out[resort.id] = _boundsForResortSync(resort);
+    }
+    _boundsCache = out;
+    return out;
+  }
+
+  /// Devuelve el perímetro 3D de una sola estación (carga el índice OSM si aún no está listo).
+  static Future<ResortMapBounds> boundsForResort(Resort resort) async {
+    await _ensureLoaded();
+    final cached = _boundsCache?[resort.id];
+    if (cached != null) return cached;
+    final b = _boundsForResortSync(resort);
+    (_boundsCache ??= {})[resort.id] = b;
+    return b;
+  }
+
+  static ResortMapBounds _boundsForResortSync(Resort resort) {
+    final entry = _rawIndex?[resort.id] as Map<String, dynamic>?;
+    final geoClip = _resortGeoClip[resort.id];
+    final ignoredPistes = _ignoredPisteIds[resort.id];
+    final ignoredLifts = _ignoredLiftIds[resort.id];
+
+    double minLat = 90.0;
+    double maxLat = -90.0;
+    double minLon = 180.0;
+    double maxLon = -180.0;
+    int pts = 0;
+
+    void addPt(double lon, double lat) {
+      if (lon < minLon) minLon = lon;
+      if (lon > maxLon) maxLon = lon;
+      if (lat < minLat) minLat = lat;
+      if (lat > maxLat) maxLat = lat;
+      pts++;
+    }
+
+    if (entry != null) {
+      final rawPistes = entry['pistes'] as List<dynamic>? ?? const [];
+      for (int i = 0; i < rawPistes.length; i++) {
+        final p = rawPistes[i] as Map<String, dynamic>;
+        final id = (p['id'] ?? 'p$i').toString();
+        if (ignoredPistes != null && ignoredPistes.contains(id)) continue;
+        final coords = (p['c'] as List<dynamic>)
+            .map((pt) => [(pt[0] as num).toDouble(), (pt[1] as num).toDouble()])
+            .toList();
+        if (coords.length < 2 || _isOutsideGeoClip(coords, geoClip)) continue;
+        for (final pt in coords) {
+          addPt(pt[0], pt[1]);
+        }
+      }
+
+      if (resort.liftsTotal > 0) {
+        final rawLifts = entry['lifts'] as List<dynamic>? ?? const [];
+        for (int i = 0; i < rawLifts.length; i++) {
+          final l = rawLifts[i] as Map<String, dynamic>;
+          final id = (l['id'] ?? 'l$i').toString();
+          if (ignoredLifts != null && ignoredLifts.contains(id)) continue;
+          final coords = (l['c'] as List<dynamic>)
+              .map((pt) => [(pt[0] as num).toDouble(), (pt[1] as num).toDouble()])
+              .toList();
+          if (coords.length < 2 || _isOutsideGeoClip(coords, geoClip)) continue;
+          for (final pt in coords) {
+            addPt(pt[0], pt[1]);
+          }
+        }
+      }
+
+      final rawPois = entry['pois'] as List<dynamic>? ?? const [];
+      for (final raw in rawPois) {
+        final po = raw as Map<String, dynamic>;
+        final lon = (po['x'] as num).toDouble();
+        final lat = (po['y'] as num).toDouble();
+        if (_isPointOutsideGeoClip(lon, lat, geoClip)) continue;
+        addPt(lon, lat);
+      }
+    }
+
+    if (pts < 2) {
+      // Mismo fallback compacto (~1.5 km) que map3d.html para dominios nórdicos sin trazas OSM
+      return ResortMapBounds(
+        resortId: resort.id,
+        resortName: resort.name,
+        minLat: resort.lat - 0.011,
+        maxLat: resort.lat + 0.011,
+        minLon: resort.lon - 0.015,
+        maxLon: resort.lon + 0.015,
+        centerLat: resort.lat,
+        centerLon: resort.lon,
+      );
+    }
+
+    // Asegura tamaño mínimo (~1 km) + margen ajustado (~400 m) para cubrir pie de pistas/parkings
+    // sin abarcar pueblos o apartamentos alejados.
+    final cx = (minLon + maxLon) / 2.0;
+    final cy = (minLat + maxLat) / 2.0;
+    final spanLon = math.max(maxLon - minLon, 0.010);
+    final spanLat = math.max(maxLat - minLat, 0.008);
+    final padLon = (spanLon * 0.14).clamp(0.0035, 0.011);
+    final padLat = (spanLat * 0.14).clamp(0.0030, 0.0085);
+
+    return ResortMapBounds(
+      resortId: resort.id,
+      resortName: resort.name,
+      minLat: cy - spanLat / 2.0 - padLat,
+      maxLat: cy + spanLat / 2.0 + padLat,
+      minLon: cx - spanLon / 2.0 - padLon,
+      maxLon: cx + spanLon / 2.0 + padLon,
+      centerLat: cy,
+      centerLon: cx,
+    );
+  }
 
   static String _normalizePisteName(String raw) {
     final trimmed = raw.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
