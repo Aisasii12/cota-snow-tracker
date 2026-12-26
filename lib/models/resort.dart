@@ -615,6 +615,8 @@ class Resort {
   int livePisteStatusVersion;
   bool kmOpenAvailable;
   bool kmOpenEstimated;
+  bool kmOpenFromLivePistes;
+  int kmOpenCalcPistesOpen;
   bool elevationWeatherLoading;
   bool elevationWeatherFailed;
   DateTime? elevationWeatherFetchedAt;
@@ -670,6 +672,8 @@ class Resort {
     this.livePisteStatusVersion = 0,
     this.kmOpenAvailable = true,
     this.kmOpenEstimated = false,
+    this.kmOpenFromLivePistes = false,
+    this.kmOpenCalcPistesOpen = -1,
     this.elevationWeatherLoading = false,
     this.elevationWeatherFailed = false,
     this.elevationWeatherFetchedAt,
@@ -992,6 +996,8 @@ class Resort {
         'kmOpen': kmOpen,
         'kmOpenAvailable': kmOpenAvailable,
         'kmOpenEstimated': kmOpenEstimated,
+        'kmOpenFromLivePistes': kmOpenFromLivePistes,
+        'kmOpenCalcPistesOpen': kmOpenCalcPistesOpen,
         'hasRealBreakdown': hasRealBreakdown,
         'hasRealSnowDepthMin': hasRealSnowDepthMin,
         'pistesTotal': pistesTotal,
@@ -1061,6 +1067,12 @@ class Resort {
     if (j['kmOpen'] is num) kmOpen = (j['kmOpen'] as num).toDouble();
     if (j['kmOpenAvailable'] is bool) kmOpenAvailable = j['kmOpenAvailable'] as bool;
     if (j['kmOpenEstimated'] is bool) kmOpenEstimated = j['kmOpenEstimated'] as bool;
+    if (j['kmOpenFromLivePistes'] is bool) {
+      kmOpenFromLivePistes = j['kmOpenFromLivePistes'] as bool;
+    }
+    if (j['kmOpenCalcPistesOpen'] is num) {
+      kmOpenCalcPistesOpen = (j['kmOpenCalcPistesOpen'] as num).round();
+    }
     if (j['hasRealBreakdown'] is bool) hasRealBreakdown = j['hasRealBreakdown'] as bool;
     if (j['hasRealSnowDepthMin'] is bool) hasRealSnowDepthMin = j['hasRealSnowDepthMin'] as bool;
     if (j['pistesTotal'] is num) pistesTotal = (j['pistesTotal'] as num).round();

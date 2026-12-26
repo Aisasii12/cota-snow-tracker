@@ -154,6 +154,19 @@ class WeatherService {
       resort.kmOpen = 0.0;
       resort.kmOpenAvailable = true;
       resort.kmOpenEstimated = false;
+      resort.kmOpenFromLivePistes = false;
+      resort.kmOpenCalcPistesOpen = -1;
+      return;
+    }
+    final hasLivePistes =
+        resort.livePisteStatus != null && resort.livePisteStatus!.hasPistes;
+    // Si ya tenemos una cifra calculada sobre pistas reales para el mismo nº de pistas abiertas
+    // y ahora mismo aún no ha llegado el parte en vivo por pista, conserva el último cálculo bueno.
+    if (!hasLivePistes &&
+        resort.kmOpenAvailable &&
+        resort.kmOpen > 0 &&
+        resort.kmOpenFromLivePistes &&
+        resort.kmOpenCalcPistesOpen == resort.pistesOpen) {
       return;
     }
     final est = await OsmMapService.estimateOpenKmFromPistes(resort);
@@ -161,10 +174,14 @@ class WeatherService {
       resort.kmOpen = est;
       resort.kmOpenAvailable = true;
       resort.kmOpenEstimated = true;
-    } else {
+      resort.kmOpenFromLivePistes = hasLivePistes;
+      resort.kmOpenCalcPistesOpen = resort.pistesOpen;
+    } else if (!(resort.kmOpenAvailable && resort.kmOpen > 0 && resort.kmOpenFromLivePistes)) {
       resort.kmOpen = 0.0;
       resort.kmOpenAvailable = false;
       resort.kmOpenEstimated = false;
+      resort.kmOpenFromLivePistes = false;
+      resort.kmOpenCalcPistesOpen = -1;
     }
   }
 
@@ -208,12 +225,17 @@ class WeatherService {
       resort.kmOpen = rep.kmOpen!;
       resort.kmOpenAvailable = true;
       resort.kmOpenEstimated = false;
+      resort.kmOpenFromLivePistes = false;
+      resort.kmOpenCalcPistesOpen = -1;
     } else if (rep.status == 'Cerrada' || resort.pistesOpen <= 0) {
       resort.kmOpen = 0.0;
       resort.kmOpenAvailable = true;
       resort.kmOpenEstimated = false;
+      resort.kmOpenFromLivePistes = false;
+      resort.kmOpenCalcPistesOpen = -1;
     } else {
-      // Estación abierta sin km oficiales en tabla: recalcular desde OSM sin poner a 0 temporalmente
+      // Estación abierta sin km oficiales en tabla: conserva el último cálculo guardado
+      // hasta recalcular con pistas reales en vivo (sin parpadear ni degradar la cifra).
       needsOsmKm = true;
       if (!resort.kmOpenAvailable || resort.kmOpen <= 0) {
         resort.kmOpen = 0.0;
@@ -355,8 +377,13 @@ class WeatherService {
             resort.kmOpen = detail.kmOpen!;
             resort.kmOpenAvailable = true;
             resort.kmOpenEstimated = false;
+            resort.kmOpenFromLivePistes = false;
+            resort.kmOpenCalcPistesOpen = -1;
           } else if (detail.kmOpenMissing) {
-            resort.kmOpenAvailable = false;
+            // No marcamos kmOpenAvailable = false si ya teníamos un cálculo previo guardado
+            if (!resort.kmOpenEstimated) {
+              resort.kmOpenAvailable = false;
+            }
           }
           changed = true;
         }
@@ -1073,7 +1100,7 @@ class WeatherService {
       final resp = await http.get(
         uri,
         headers: const {
-          'User-Agent': 'COTA-Snow-App/1.4.12 (https://github.com/Aisasii12/cota-snow-tracker)',
+          'User-Agent': 'COTA-Snow-App/1.4.13 (https://github.com/Aisasii12/cota-snow-tracker)',
         },
       ).timeout(const Duration(seconds: 12));
       if (resp.statusCode != 200) return const {};
@@ -1322,7 +1349,15 @@ class WeatherService {
         resort.kmOpen = detail.kmOpen!;
         resort.kmOpenAvailable = true;
         resort.kmOpenEstimated = false;
+        resort.kmOpenFromLivePistes = false;
+        resort.kmOpenCalcPistesOpen = -1;
       } else if (detail.kmOpenMissing) {
+        // Espera si el parte por pista ya está llegando en paralelo antes de estimar
+        final liveWait = await livePisteFuture;
+        if (liveWait != null) {
+          resort.livePisteStatus = liveWait;
+          resort.livePisteStatusVersion++;
+        }
         await _resolveMissingKmFromOsm(resort);
       }
       resort.detailReportSyncedAt = DateTime.now();
@@ -1558,17 +1593,36 @@ class WeatherService {
 
     final reports = await reportsFuture;
     int updatedReports = 0;
+    final resortsNeedingOsmKm = <Resort>[];
 
     for (final resort in resorts) {
       final rep = reports[resort.infonieveSlug];
       if (rep != null) {
         final needsOsmKm = _applyOfficialReport(resort, rep);
         if (needsOsmKm && resort.pistesOpen > 0) {
-          await _resolveMissingKmFromOsm(resort);
-          resort.normalizeConsistency();
+          resortsNeedingOsmKm.add(resort);
         }
         updatedReports++;
       }
+    }
+
+    // Para las pocas estaciones abiertas sin km oficiales en Infonieve (p. ej. Ordino Arcalís,
+    // Pal Arinsal), descarga en paralelo su parte real por pistas antes de calcular los km
+    // para que la tarjeta muestre el dato exacto a la primera y nunca retroceda al refrescar.
+    if (resortsNeedingOsmKm.isNotEmpty) {
+      await Future.wait(resortsNeedingOsmKm.map((resort) async {
+        try {
+          final livePiste = await livePisteStatusService
+              .fetchForResort(resort.id, forceRefresh: forceWeather)
+              .timeout(const Duration(seconds: 7));
+          if (livePiste != null) {
+            resort.livePisteStatus = livePiste;
+            resort.livePisteStatusVersion++;
+          }
+        } catch (_) {}
+        await _resolveMissingKmFromOsm(resort);
+        resort.normalizeConsistency();
+      }));
     }
 
     bool weatherLive = false;

@@ -283,6 +283,8 @@
       let contextLost = false;
       let markerSyncTimer = null;
       let lastEmittedDemKey = '';
+      let userMovedCamera = false;
+      let didTerrainRecenter = false;
 
       const POI_CODE = { wc: 'WC', cafe: 'CF', rental: 'AL', school: 'ES', parking: 'P', medical: '+' };
 
@@ -295,39 +297,103 @@
       }
 
       function computeResortBounds(data) {
-        const pts = [];
+        const pistePts = [];
+        const allPts = [];
         for (const p of (data.pistes || [])) {
           const segs = Array.isArray(p.s) ? p.s : (Array.isArray(p.c) ? [p.c] : []);
           for (const seg of segs) {
             for (const c of (seg || [])) {
-              if (Array.isArray(c) && isFinite(c[0]) && isFinite(c[1])) pts.push(c);
+              if (Array.isArray(c) && isFinite(c[0]) && isFinite(c[1])) {
+                pistePts.push(c);
+                allPts.push(c);
+              }
             }
           }
         }
         for (const l of (data.lifts || [])) {
           for (const c of (l.c || [])) {
-            if (Array.isArray(c) && isFinite(c[0]) && isFinite(c[1])) pts.push(c);
+            if (Array.isArray(c) && isFinite(c[0]) && isFinite(c[1])) allPts.push(c);
           }
         }
         for (const poi of (data.pois || [])) {
-          if (isFinite(poi.x) && isFinite(poi.y)) pts.push([poi.x, poi.y]);
+          if (isFinite(poi.x) && isFinite(poi.y)) allPts.push([poi.x, poi.y]);
         }
 
-        let minX, maxX, minY, maxY;
-        if (pts.length >= 2) {
-          minX = 180; maxX = -180; minY = 90; maxY = -90;
+        function bboxOf(pts) {
+          let minX = 180, maxX = -180, minY = 90, maxY = -90;
+          let sumX = 0, sumY = 0;
           for (const [x, y] of pts) {
             if (x < minX) minX = x;
             if (x > maxX) maxX = x;
             if (y < minY) minY = y;
             if (y > maxY) maxY = y;
+            sumX += x;
+            sumY += y;
           }
+          return {
+            minX, maxX, minY, maxY,
+            meanX: sumX / pts.length,
+            meanY: sumY / pts.length
+          };
+        }
+
+        let minX, maxX, minY, maxY;
+        if (allPts.length >= 2) {
+          const ab = bboxOf(allPts);
+          minX = ab.minX; maxX = ab.maxX; minY = ab.minY; maxY = ab.maxY;
         } else {
-          // Compact fallback bounding box (~2.2 km) for small Nordic domains without OSM tracks
           minX = data.lon - 0.014;
           maxX = data.lon + 0.014;
           minY = data.lat - 0.010;
           maxY = data.lat + 0.010;
+        }
+
+        // Centro y encuadre de cámara estrictamente sobre las PISTAS (ignora POIs o telecabinas lejanos del valle)
+        let pMinX, pMaxX, pMinY, pMaxY, pCx, pCy;
+        if (pistePts.length >= 2) {
+          const pb = bboxOf(pistePts);
+          pMinX = pb.minX; pMaxX = pb.maxX; pMinY = pb.minY; pMaxY = pb.maxY;
+          const pMidX = (pMinX + pMaxX) / 2;
+          const pMidY = (pMinY + pMaxY) / 2;
+          // Mezcla centroide de pistas + centro del bbox de pistas para máxima densidad visible
+          pCx = pb.meanX * 0.60 + pMidX * 0.40;
+          pCy = pb.meanY * 0.60 + pMidY * 0.40;
+        } else {
+          pMinX = minX; pMaxX = maxX; pMinY = minY; pMaxY = maxY;
+          pCx = (minX + maxX) / 2;
+          pCy = (minY + maxY) / 2;
+        }
+
+        // Calcula automáticamente el azimut ladera arriba (desde la base mirando hacia las pistas/cimas)
+        // En OSM los remontes van base -> cima y las pistas cima -> base (invertidas = base -> cima).
+        const cosLat = Math.max(0.2, Math.cos(pCy * Math.PI / 180));
+        let upDx = 0, upDy = 0;
+        for (const p of (data.pistes || [])) {
+          const segs = Array.isArray(p.s) ? p.s : (Array.isArray(p.c) ? [p.c] : []);
+          for (const seg of segs) {
+            if (Array.isArray(seg) && seg.length >= 2) {
+              const first = seg[0];
+              const last = seg[seg.length - 1];
+              if (isFinite(first[0]) && isFinite(last[0])) {
+                upDx += (first[0] - last[0]) * cosLat;
+                upDy += (first[1] - last[1]);
+              }
+            }
+          }
+        }
+        for (const l of (data.lifts || [])) {
+          const c = l.c || [];
+          if (c.length >= 2 && isFinite(c[0][0]) && isFinite(c[c.length - 1][0])) {
+            upDx += (c[c.length - 1][0] - c[0][0]) * cosLat * 1.4;
+            upDy += (c[c.length - 1][1] - c[0][1]) * 1.4;
+          }
+        }
+        let uphillBearing = 180; // Por defecto mirando al sur (ladera norte típica en Pirineos)
+        if (Math.hypot(upDx, upDy) > 1e-5) {
+          let brg = Math.atan2(upDx, upDy) * 180 / Math.PI;
+          while (brg > 180) brg -= 360;
+          while (brg < -180) brg += 360;
+          uphillBearing = Math.round(brg);
         }
 
         // Ensure a clean minimum core extent (~1 km) so tiny resorts remain well-framed
@@ -345,7 +411,10 @@
         const visPadLon = Math.min(0.012, Math.max(0.0022, spanLon * 0.14));
         const visPadLat = Math.min(0.009, Math.max(0.0018, spanLat * 0.14));
 
-        return { minX, maxX, minY, maxY, cx, cy, spanLon, spanLat, visPadLon, visPadLat };
+        return {
+          minX, maxX, minY, maxY, cx, cy, spanLon, spanLat, visPadLon, visPadLat,
+          pMinX, pMaxX, pMinY, pMaxY, pCx, pCy, uphillBearing
+        };
       }
 
       function buildRoundedRectRing(west, south, east, north, stepsPerCorner) {
@@ -1016,22 +1085,22 @@
           mSrc.setData(buildOutsideMaskGeoJson(b));
         }
 
-        // Temporarily clear constraints to compute the exact overview zoom for this resort & viewport
+        // Temporarily clear constraints to compute the exact overview zoom for this resort's PISTES
         map.setMaxBounds(null);
         map.setMinZoom(8.5);
 
-        const coreBounds = [[b.minX, b.minY], [b.maxX, b.maxY]];
-        const cam = map.cameraForBounds(coreBounds, {
-          padding: { top: 34, bottom: 38, left: 22, right: 22 },
-          bearing: -20,
-          maxZoom: 15.0
+        const pisteBounds = [[b.pMinX, b.pMinY], [b.pMaxX, b.pMaxY]];
+        const cam = map.cameraForBounds(pisteBounds, {
+          padding: { top: 42, bottom: 44, left: 26, right: 26 },
+          bearing: b.uphillBearing,
+          maxZoom: 15.2
         });
 
-        const fitZoom = Math.max(9.6, Math.min(15.0, (cam && isFinite(cam.zoom)) ? cam.zoom : 13.4));
+        const fitZoom = Math.max(9.6, Math.min(15.2, (cam && isFinite(cam.zoom)) ? cam.zoom : 13.4));
         computedFitZoom = fitZoom;
 
         // Prevent zooming far out beyond the ski resort itself
-        const lockedMinZoom = Math.max(9.4, Math.min(14.8, fitZoom - 0.20));
+        const lockedMinZoom = Math.max(9.4, Math.min(14.8, fitZoom - 0.35));
 
         // Compute exact viewport footprint at lockedMinZoom so maxBounds tightly hugs the resort
         // without forcing unintended zoom-in or fighting camera rotation on portrait/landscape screens
@@ -1040,7 +1109,7 @@
         const h = Math.max(180, rect.height || 280);
         const worldSize = 512 * Math.pow(2, lockedMinZoom);
         const degPerPxLon = 360 / worldSize;
-        const cosLat = Math.max(0.2, Math.cos(b.cy * Math.PI / 180));
+        const cosLat = Math.max(0.2, Math.cos(b.pCy * Math.PI / 180));
         const degPerPxLat = degPerPxLon * cosLat;
         const viewSpanLon = w * degPerPxLon;
         const viewSpanLat = h * degPerPxLat;
@@ -1061,10 +1130,10 @@
 
         if (moveCamera) {
           map.easeTo({
-            center: [b.cx, b.cy],
+            center: [b.pCx, b.pCy],
             zoom: fitZoom,
-            pitch: is3DMode ? 58 : 0,
-            bearing: -20,
+            pitch: is3DMode ? 48 : 0,
+            bearing: b.uphillBearing,
             duration: animate ? 550 : 0
           });
         }
@@ -1263,6 +1332,8 @@
         if (!sameResort) {
           activeGpsKind = null;
           activeGpsId = null;
+          userMovedCamera = false;
+          didTerrainRecenter = false;
         }
         isDarkTheme = currentData.isDark !== false;
         is3DMode = currentData.is3D !== false;
@@ -1283,10 +1354,10 @@
           map = new maplibregl.Map({
             container: 'map',
             style: buildStyle(),
-            center: [b.cx, b.cy],
-            zoom: 13.2,
-            pitch: is3DMode ? 58 : 0,
-            bearing: -20,
+            center: [b.pCx, b.pCy],
+            zoom: 13.4,
+            pitch: is3DMode ? 48 : 0,
+            bearing: b.uphillBearing,
             maxPitch: 74,
             minZoom: 9.5,
             maxZoom: 17.5,
@@ -1300,9 +1371,35 @@
             attributionControl: false
           });
 
+          const markUserMoved = (ev) => {
+            if (ev && ev.originalEvent) userMovedCamera = true;
+          };
+          map.on('dragstart', markUserMoved);
+          map.on('rotatestart', markUserMoved);
+          map.on('pitchstart', markUserMoved);
+          map.on('zoomstart', markUserMoved);
+
           map.on('sourcedata', (ev) => {
             if (ev && ev.sourceId === 'terrarium-dem' && ev.isSourceLoaded) {
               scheduleMarkerTerrainSync();
+              // Re-centra una única vez sobre las pistas tras recibir la altura real del DEM
+              // para que el relieve de 2.000 m no desplace las pistas hacia arriba ni al lateral.
+              if (!userMovedCamera && !didTerrainRecenter && resortBounds && map.terrain) {
+                const elev = map.terrain.getElevationForLngLatZoom(
+                  new maplibregl.LngLat(resortBounds.pCx, resortBounds.pCy),
+                  map.transform.tileZoom
+                );
+                if (isFinite(elev) && elev > 20) {
+                  didTerrainRecenter = true;
+                  map.easeTo({
+                    center: [resortBounds.pCx, resortBounds.pCy],
+                    zoom: computedFitZoom,
+                    pitch: is3DMode ? 48 : 0,
+                    bearing: resortBounds.uphillBearing,
+                    duration: 240
+                  });
+                }
+              }
             }
           });
 
@@ -1404,6 +1501,8 @@
           if (y > maxY) maxY = y;
         }
         const center = [(minX + maxX) / 2, (minY + maxY) / 2];
+        userMovedCamera = true;
+        didTerrainRecenter = true;
         map.easeTo({
           center,
           zoom: Math.max(map.getZoom(), Math.max(computedFitZoom + 0.8, 14.3)),
@@ -1427,6 +1526,8 @@
         }
         rebuildPoiMarkers();
         const mid = l.c[Math.floor(l.c.length / 2)];
+        userMovedCamera = true;
+        didTerrainRecenter = true;
         map.easeTo({
           center: mid,
           zoom: Math.max(map.getZoom(), Math.max(computedFitZoom + 0.8, 14.3)),
@@ -1440,6 +1541,8 @@
         lastUserGps = { lat, lon, altitudeM, accuracyM };
         renderUserMarker();
         if (map && recenter && isPointInResortBounds(lon, lat)) {
+          userMovedCamera = true;
+          didTerrainRecenter = true;
           map.easeTo({
             center: [lon, lat],
             zoom: Math.max(map.getZoom(), Math.max(computedFitZoom + 1.0, 14.8)),
@@ -1492,6 +1595,8 @@
         }
         rebuildPoiMarkers();
         renderFriendMarkers();
+        userMovedCamera = true;
+        didTerrainRecenter = true;
         map.easeTo({
           center: [f.lon, f.lat],
           zoom: Math.max(map.getZoom(), Math.max(computedFitZoom + 1.0, 14.8)),

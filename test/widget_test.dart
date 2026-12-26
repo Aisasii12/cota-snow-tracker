@@ -1009,19 +1009,31 @@ void main() {
       0,
     );
 
-    // Persistencia de caché conserva hasRealBreakdown y hasRealSnowDepthMin (evita saltos tarjeta <-> ficha)
+    // Persistencia de caché conserva hasRealBreakdown, hasRealSnowDepthMin y último cálculo real de km
     testResort.status = 'Abierta';
+    testResort.pistesOpen = 24;
+    testResort.pistesTotal = 27;
     testResort.hasRealBreakdown = true;
     testResort.hasRealSnowDepthMin = true;
+    testResort.kmOpen = 26.4;
+    testResort.kmOpenAvailable = true;
+    testResort.kmOpenEstimated = true;
+    testResort.kmOpenFromLivePistes = true;
+    testResort.kmOpenCalcPistesOpen = 24;
     testResort.snowDepthMin = 45;
     testResort.snowDepthMax = 110;
     final snap = testResort.toCachedSnapshot();
-    final freshCopy = copyList.firstWhere((r) => r.id == 'baqueira-beret');
+    final freshCopy = copyList.firstWhere((r) => r.id == 'ordino-arcalis');
     freshCopy.hasRealBreakdown = false;
     freshCopy.hasRealSnowDepthMin = false;
+    freshCopy.kmOpenFromLivePistes = false;
+    freshCopy.kmOpenCalcPistesOpen = -1;
     freshCopy.applyCachedSnapshot(snap);
     expect(freshCopy.hasRealBreakdown, isTrue);
     expect(freshCopy.hasRealSnowDepthMin, isTrue);
+    expect(freshCopy.kmOpen, 26.4);
+    expect(freshCopy.kmOpenFromLivePistes, isTrue);
+    expect(freshCopy.kmOpenCalcPistesOpen, 24);
     expect(freshCopy.snowDepthMin, 45);
   });
 
