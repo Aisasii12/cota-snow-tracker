@@ -739,11 +739,7 @@ class SkiMap3DState extends State<SkiMap3D> {
               decoration: BoxDecoration(
                 color: p.surface,
                 borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
-                border: Border(
-                  top: BorderSide(color: p.borderStrong),
-                  left: BorderSide(color: p.border),
-                  right: BorderSide(color: p.border),
-                ),
+                border: Border.all(color: p.borderStrong),
               ),
               padding: EdgeInsets.fromLTRB(
                 16,
