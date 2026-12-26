@@ -1589,7 +1589,7 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
-        theme: buildCotaTheme(Brightness.dark),
+        theme: AppTheme.build(CotaPalette.dark),
         home: Builder(
           builder: (context) => Scaffold(
             body: Center(
