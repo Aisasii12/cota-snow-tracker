@@ -20,12 +20,22 @@
       "iconURL": "https://raw.githubusercontent.com/Aisasii12/cota-snow-tracker/main/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png",
       "tintColor": "#18181B",
       "category": "weather",
-      "version": "1.4.13",
-      "versionDate": "2026-12-26T12:40:37Z",
-      "versionDescription": "Cámara 3D centrada en las pistas mirando ladera arriba y persistencia en caché de km calculados sobre pistas reales.",
-      "downloadURL": "https://github.com/Aisasii12/cota-snow-tracker/releases/download/v1.4.13/cota-ios-v1.4.13.ipa",
-      "size": 9290778,
+      "version": "1.4.15",
+      "versionDate": "2026-12-26T17:17:15Z",
+      "versionDescription": "Nueva versión de **COTA** (España y Andorra).\n\n- **Android:** instala o actualiza con 1 toque desde la propia app o descarga el `.apk`.\n- **iPhone (iOS):** actualiza con 1 toque desde la app (SideStore / AltStore) o añade la fuente automática una sola vez:\n  - Fuente SideStore / AltStore: `https://raw.githubusercontent.com/Aisasii12/cota-snow-tracker/main/docs/altstore-source.json`\n  - O descarga directamente el archivo `.ipa` adjunto.",
+      "downloadURL": "https://github.com/Aisasii12/cota-snow-tracker/releases/download/v1.4.15/cota-ios-v1.4.15.ipa",
+      "size": 9326377,
       "versions": [
+        {
+          "version": "1.4.15",
+          "buildVersion": "36",
+          "date": "2026-12-26T17:17:15Z",
+          "localizedDescription": "Nueva versión de **COTA** (España y Andorra).\n\n- **Android:** instala o actualiza con 1 toque desde la propia app o descarga el `.apk`.\n- **iPhone (iOS):** actualiza con 1 toque desde la app (SideStore / AltStore) o añade la fuente automática una sola vez:\n  - Fuente SideStore / AltStore: `https://raw.githubusercontent.com/Aisasii12/cota-snow-tracker/main/docs/altstore-source.json`\n  - O descarga directamente el archivo `.ipa` adjunto.",
+          "downloadURL": "https://github.com/Aisasii12/cota-snow-tracker/releases/download/v1.4.15/cota-ios-v1.4.15.ipa",
+          "size": 9326377,
+          "minOSVersion": "15.0",
+          "sha256": "b6e85f6aed4ee54d8e79df37925ee78bb271e9c1c9f8fdfe3b461d5bc6b7ac3e"
+        },
         {
           "version": "1.4.13",
           "buildVersion": "34",
@@ -47,10 +57,10 @@
   ],
   "news": [
     {
-      "title": "COTA v1.4.13 disponible",
-      "identifier": "cota-release-1.4.13",
-      "caption": "Cámara 3D centrada en las pistas mirando ladera arriba y persistencia en caché de km calculados sobre pistas reales.",
-      "date": "2026-12-26T12:40:37Z",
+      "title": "COTA v1.4.15 disponible",
+      "identifier": "cota-release-1.4.15",
+      "caption": "Nueva versión de **COTA** (España y Andorra).",
+      "date": "2026-12-26T17:17:15Z",
       "tintColor": "#18181B",
       "appID": "com.cota.snow.cotaSnow",
       "notify": false
