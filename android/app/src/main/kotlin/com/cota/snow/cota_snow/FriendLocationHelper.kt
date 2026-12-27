@@ -307,7 +307,8 @@ object FriendLocationHelper {
         altitudeM: Double?,
         accuracyM: Double,
         resortId: String,
-        resortName: String
+        resortName: String,
+        clearStalePiste: Boolean = false
     ): Boolean {
         if (cfg.dbUrl.isEmpty() || cfg.groupCode.isEmpty() || cfg.memberId.isEmpty()) return false
         return try {
@@ -320,6 +321,9 @@ object FriendLocationHelper {
                 put("lon", lon)
                 if (altitudeM != null && altitudeM.isFinite()) {
                     put("altitudeM", altitudeM)
+                }
+                if (clearStalePiste) {
+                    put("pisteOrLift", JSONObject.NULL)
                 }
                 put("accuracyM", accuracyM)
                 put("resortId", resortId)

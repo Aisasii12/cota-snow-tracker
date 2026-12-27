@@ -799,6 +799,12 @@ void main() {
     expect(liveFriend.isLiveAt(now), isTrue);
     expect(liveFriend.freshnessLabel(now), contains('En directo'));
 
+    final cafeHeartbeatFriend = liveFriend.copyWith(
+      updatedAtMs: now.millisecondsSinceEpoch - 210 * 1000,
+    );
+    expect(cafeHeartbeatFriend.isLiveAt(now), isTrue);
+    expect(cafeHeartbeatFriend.freshnessLabel(now), contains('En directo'));
+
     final staleFriend = liveFriend.copyWith(
       updatedAtMs: now.millisecondsSinceEpoch - 12 * 60 * 1000,
     );

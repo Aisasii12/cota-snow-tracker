@@ -1,3 +1,4 @@
+import 'dart:io' show Platform;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import '../models/friend_group.dart';
@@ -753,18 +754,31 @@ class _FriendGroupsScreenState extends State<FriendGroupsScreen> {
                                 final granted = await _fg.requestBackgroundLocationAccess();
                                 _showSnack(
                                   granted
-                                      ? 'Ubicación en segundo plano activada: tus amigos te verán en pistas aunque bloquees el móvil.'
-                                      : 'Selecciona "Permitir todo el tiempo" en Ajustes si quieres compartir sin abrir la app.',
+                                      ? 'Ubicación en segundo plano activada: tus amigos te verán en pistas aunque cierres o bloquees el móvil.'
+                                      : (Platform.isIOS
+                                          ? 'En Ajustes → COTA → Ubicación elige "Siempre" para compartir incluso con la app cerrada (0% GPS fuera de pistas).'
+                                          : 'Selecciona "Permitir todo el tiempo" en Ajustes si quieres compartir sin abrir la app.'),
                                 );
                               },
                               icon: const Icon(Icons.shield_outlined, size: 14),
-                              label: const Text(
-                                'Permitir con pantalla apagada',
-                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                              label: Text(
+                                Platform.isIOS
+                                    ? 'Activar Ubicación "Siempre"'
+                                    : 'Permitir con pantalla apagada',
+                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                               ),
                             ),
                         ],
                       ),
+                      if (!_fg.hasBackgroundPermission && !_fg.isSimulating) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          Platform.isIOS
+                              ? 'Consejo iPhone: activa Ubicación "Siempre" para seguir saliendo en directo incluso si bloqueas o cierras la app en pistas (fuera de estaciones el GPS se apaga por completo).'
+                              : 'Consejo: activa "Permitir todo el tiempo" para detectar automáticamente cuando entras en pistas sin abrir la app.',
+                          style: TextStyle(fontSize: 11, color: p.textMuted, height: 1.35),
+                        ),
+                      ],
                     ],
                   ],
                 ),

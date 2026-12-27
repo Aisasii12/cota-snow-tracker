@@ -41,11 +41,12 @@ class FriendMemberLocation {
 
   bool get hasCoordinates => lat != null && lon != null;
 
-  /// Considera la ubicación "en directo" si se actualizó en los últimos 3 minutos.
+  /// Considera la ubicación "en directo" si se actualizó en los últimos 4 minutos
+  /// (margen de 2 latidos completos en modo ahorro de cafetería de 90 s).
   bool isLiveAt([DateTime? now]) {
     if (!hasCoordinates || updatedAtMs == null) return false;
     final refMs = (now ?? DateTime.now()).millisecondsSinceEpoch;
-    return (refMs - updatedAtMs!) <= 3 * 60 * 1000;
+    return (refMs - updatedAtMs!) <= 4 * 60 * 1000;
   }
 
   String freshnessLabel([DateTime? now]) {
@@ -54,7 +55,7 @@ class FriendMemberLocation {
     final refMs = (now ?? DateTime.now()).millisecondsSinceEpoch;
     final diffSec = ((refMs - updatedAtMs!) / 1000).floor();
     if (diffSec < 45) return 'En directo · ahora';
-    if (diffSec < 180) {
+    if (diffSec < 240) {
       final mins = diffSec ~/ 60;
       return mins <= 0 ? 'En directo · hace ${diffSec}s' : 'En directo · hace $mins min';
     }

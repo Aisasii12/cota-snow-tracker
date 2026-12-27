@@ -1,0 +1,184 @@
+name: Update Daily Forfait Prices & Alert Bot
+
+on:
+  schedule:
+    # Horas clave de precios de forfaits (minutos fuera de pico :00/:30):
+    # 07:13 CET (precio de hoy), 11:13 CET (repaso mañana), 16:07 CET (cambio a precio de mañana tras las 16:00)
+    - cron: '13 6 * * *'
+    - cron: '13 10 * * *'
+    - cron: '7 15 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: update-daily-forfaits
+  cancel-in-progress: false
+
+jobs:
+  update_forfaits:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Playwright Python (uses preinstalled Chrome)
+        continue-on-error: true
+        run: |
+          python3 -m pip install --quiet --break-system-packages playwright || pip install --quiet playwright
+          which google-chrome || which chromium-browser || true
+
+      - name: Update daily forfait prices (official websites)
+        id: update_forfaits
+        run: python3 scripts/update_daily_forfaits.py --use-browser --debug
+
+      - name: Commit & push updated daily forfaits
+        run: |
+          if git diff --quiet data/daily_forfaits.json 2>/dev/null && [ -z "$(git status --porcelain data/daily_forfaits.json)" ]; then
+            echo "No changes in data/daily_forfaits.json"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/daily_forfaits.json
+          git commit -m "chore(data): actualiza precios de forfaits diarios [skip ci]"
+          for attempt in 1 2 3; do
+            git pull --rebase origin main
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
+
+      - name: Check forfait health and notify via GitHub Issue
+        if: always()
+        env:
+          FORFAIT_OUTCOME: ${{ steps.update_forfaits.outcome }}
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const reportPath = '/tmp/forfaits_alert.json';
+            const title = '[COTA Bot] Alerta forfaits: posibles cambios en webs';
+            const { owner, repo } = context.repo;
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const stepOutcome = process.env.FORFAIT_OUTCOME || 'unknown';
+
+            const { data: openIssues } = await github.rest.issues.listForRepo({
+              owner,
+              repo,
+              state: 'open',
+              per_page: 50,
+            });
+            const existing = openIssues.find(i => i.title === title);
+
+            let report = null;
+            if (fs.existsSync(reportPath)) {
+              report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+            }
+
+            if (stepOutcome !== 'success' && !report) {
+              const crashBody = [
+                `🚨 **El actualizador automático de forfaits ha fallado antes de terminar** (estado: \`${stepOutcome}\`).`,
+                '',
+                `- **Log completo de Actions:** ${runUrl}`,
+                '',
+                `cc @${owner}`,
+              ].join('\n');
+              if (existing) {
+                await github.rest.issues.update({ owner, repo, issue_number: existing.number, body: crashBody });
+              } else {
+                await github.rest.issues.create({ owner, repo, title, body: crashBody });
+              }
+              return;
+            }
+
+            if (!report) {
+              core.info('No alert report generated.');
+              return;
+            }
+
+            if (!report.alertNeeded && stepOutcome === 'success') {
+              if (existing) {
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: existing.number,
+                  body: `✅ Recuperado automáticamente (${report.madridTime}). Estaciones OK: **${report.liveCount}**, cerradas hoy: **${report.skippedClosedCount || 0}**, en miss: **${report.missedCount}**.`,
+                });
+                await github.rest.issues.update({
+                  owner,
+                  repo,
+                  issue_number: existing.number,
+                  state: 'closed',
+                });
+              }
+              return;
+            }
+
+            const details = Array.isArray(report.missDetails) && report.missDetails.length
+              ? report.missDetails
+              : (report.currentMisses || []).map(id => {
+                  const p = (report.persistentMisses || []).find(x => x.id === id);
+                  return {
+                    id,
+                    consecutiveMisses: p ? p.consecutiveMisses : 1,
+                    lastOkDate: p ? p.lastOkDate : 'sin datos',
+                    category: 'unknown',
+                    reason: 'Sin detalle adicional (ver log de Actions)',
+                  };
+                });
+
+            const parseCount = details.filter(d => d.category === 'parse_change').length;
+            const netBlockedCount = details.filter(d => d.category === 'network' || d.category === 'blocked').length;
+            const noSaleCount = details.filter(d => d.category === 'no_sale').length;
+
+            const diagSummaryParts = [];
+            if (parseCount > 0) diagSummaryParts.push(`🔍 Posible cambio en web: **${parseCount}**`);
+            if (netBlockedCount > 0) diagSummaryParts.push(`🌐 Red / timeout / bloqueo IP: **${netBlockedCount}**`);
+            if (noSaleCount > 0) diagSummaryParts.push(`📅 Sin venta disponible para esa fecha: **${noSaleCount}**`);
+
+            const rows = details.map(d => {
+              const n = Number(d.consecutiveMisses) || 1;
+              const misses = n >= 3 ? `**${n} seguidos**` : (n === 2 ? '2 seguidos' : '1');
+              const lastOk = d.lastOkDate || 'sin datos';
+              const reason = String(d.reason || 'Sin detalle').replace(/\|/g, '/').replace(/\r?\n/g, ' ');
+              return `| \`${d.id}\` | ${misses} | ${lastOk} | ${reason} |`;
+            }).join('\n');
+
+            const body = [
+              `⚠️ **Se han detectado fallos en la obtención automática de forfaits** (${report.madridTime}).`,
+              '',
+              `- **Fecha objetivo:** \`${report.targetDate}\``,
+              `- **Activas OK:** ${report.liveCount} · **Cerradas hoy (sin venta):** ${report.skippedClosedCount || 0} · **En fallo:** ${report.missedCount}`,
+              ...(diagSummaryParts.length ? [`- **Diagnóstico:** ${diagSummaryParts.join(' · ')}`] : []),
+              ...(report.browserFailed ? ['- 🚨 **Navegador Playwright/Chrome falló al arrancar en CI.**'] : []),
+              `- **Log completo de Actions:** ${runUrl}`,
+              '',
+              ...(rows ? ['| Estación | Fallos seguidos | Último OK | Motivo detectado |', '|---|---|---|---|', rows, ''] : []),
+              `cc @${owner}`,
+              '',
+              '_Este aviso salta si Playwright falla, si una estación abierta falla 3 pasadas seguidas (~24h) o si fallan 3+ estaciones a la vez. Se cerrará automáticamente cuando vuelva a funcionar._',
+            ].join('\n');
+
+            if (existing) {
+              await github.rest.issues.update({
+                owner,
+                repo,
+                issue_number: existing.number,
+                body,
+              });
+            } else {
+              await github.rest.issues.create({
+                owner,
+                repo,
+                title,
+                body,
+              });
+            }

@@ -1585,6 +1585,10 @@ class FriendGroupService extends ChangeNotifier {
       }
     });
 
+    // Configura y persiste primero la sesión nativa en segundo plano (evita condición de carrera
+    // en iOS si bloqueas la pantalla nada más abrir la app en pistas).
+    await _syncNativeBackgroundTracking();
+
     final ok = await NativeBridge.acquireLocationUpdates('friend_group');
     if (!ok) {
       await _stopActiveResortGps();
@@ -1593,9 +1597,6 @@ class FriendGroupService extends ChangeNotifier {
       notifyListeners();
       return;
     }
-
-    // Activa el servicio nativo en segundo plano para seguir compartiendo con la pantalla apagada
-    unawaited(_syncNativeBackgroundTracking());
 
     if (initialPos != null) {
       unawaited(_handleActiveGpsFix(initialPos));

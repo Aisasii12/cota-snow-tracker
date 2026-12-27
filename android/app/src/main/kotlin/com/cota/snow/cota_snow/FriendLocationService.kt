@@ -13,6 +13,7 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import androidx.core.app.NotificationCompat
@@ -44,21 +45,32 @@ class FriendLocationService : Service() {
     }
 
     private val uploadExecutor = Executors.newSingleThreadExecutor()
+    private val heartbeatHandler = Handler(Looper.getMainLooper())
     private var locationManager: LocationManager? = null
     private var listener: LocationListener? = null
     private var bounds: List<ResortBound> = emptyList()
 
     private var lastUploadLat: Double? = null
     private var lastUploadLon: Double? = null
+    private var lastUploadAlt: Double? = null
+    private var lastUploadAcc: Double = 25.0
     private var lastUploadMs: Long = 0L
 
     private var stationaryLat: Double? = null
     private var stationaryLon: Double? = null
     private var stationarySinceMs: Long = 0L
     private var outsideStreak: Int = 0
+    private var activeResortId: String = ""
     private var activeResortName: String = ""
     private var isRestingPowerMode: Boolean = false
     private var clearedExternalRestByMotion: Boolean = false
+
+    private val heartbeatRunnable = object : Runnable {
+        override fun run() {
+            onHeartbeatTick()
+            heartbeatHandler.postDelayed(this, CAFE_BREAK_HEARTBEAT_MS)
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -78,6 +90,7 @@ class FriendLocationService : Service() {
         }
 
         bounds = FriendLocationHelper.loadBounds(applicationContext)
+        activeResortId = cfg.currentResortId
         activeResortName = cfg.currentResortName.ifEmpty { "Pistas" }
         val wantsResting = cfg.isRestingInResort
         clearedExternalRestByMotion = false
@@ -90,20 +103,62 @@ class FriendLocationService : Service() {
         }
 
         FriendLocationHelper.cancelPresenceCheck(applicationContext)
+        seedInitialLastKnownIfInsideResort()
         if (listener == null || wantsResting != isRestingPowerMode) {
             isRestingPowerMode = wantsResting
             startLocationListening(resting = isRestingPowerMode)
         }
+        heartbeatHandler.removeCallbacks(heartbeatRunnable)
+        heartbeatHandler.postDelayed(heartbeatRunnable, CAFE_BREAK_HEARTBEAT_MS)
         return START_STICKY
     }
 
+    @Suppress("MissingPermission")
+    private fun seedInitialLastKnownIfInsideResort() {
+        if (lastUploadLat != null) return
+        try {
+            val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
+            val nowMs = System.currentTimeMillis()
+            var best: Location? = null
+            for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+                val cand = try { lm.getLastKnownLocation(p) } catch (_: Exception) { null } ?: continue
+                if (nowMs - cand.time <= 5L * 60_000L && (best == null || cand.time > best.time)) {
+                    best = cand
+                }
+            }
+            val loc = best ?: return
+            val eval = FriendLocationHelper.evaluatePosition(loc.latitude, loc.longitude, bounds, EXIT_MARGIN_KM)
+            val inside = eval.insideResort ?: return
+            lastUploadLat = loc.latitude
+            lastUploadLon = loc.longitude
+            lastUploadAlt = FriendLocationHelper.extractSeaLevelAltitudeM(loc)
+            lastUploadAcc = if (loc.hasAccuracy()) loc.accuracy.toDouble() else 25.0
+            lastUploadMs = nowMs
+            activeResortId = inside.id
+            activeResortName = inside.name
+            if (stationaryLat == null) {
+                stationaryLat = loc.latitude
+                stationaryLon = loc.longitude
+                stationarySinceMs = nowMs
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Mantiene el servicio activo al cerrar la app desde Recientes mientras estás en pistas.
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
+        heartbeatHandler.removeCallbacks(heartbeatRunnable)
         stopLocationListening()
         uploadExecutor.shutdownNow()
         super.onDestroy()
     }
 
     private fun stopTrackingAndSelf() {
+        heartbeatHandler.removeCallbacks(heartbeatRunnable)
         stopLocationListening()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -188,15 +243,91 @@ class FriendLocationService : Service() {
         }
         listener = locListener
 
-        val minTimeMs = if (resting) 20_000L else 2_500L
-        val minDistM = if (resting) 15f else 3f
+        val gpsTimeMs = if (resting) 30_000L else 2_500L
+        val gpsDistM = if (resting) 20f else 3f
+        val netTimeMs = if (resting) 20_000L else 5_000L
+        val netDistM = if (resting) 20f else 5f
 
-        for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
-            try {
-                if (lm.isProviderEnabled(provider)) {
-                    lm.requestLocationUpdates(provider, minTimeMs, minDistM, locListener, Looper.getMainLooper())
-                }
-            } catch (_: Exception) {
+        try {
+            if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                lm.requestLocationUpdates(
+                    LocationManager.GPS_PROVIDER,
+                    gpsTimeMs,
+                    gpsDistM,
+                    locListener,
+                    Looper.getMainLooper()
+                )
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                lm.requestLocationUpdates(
+                    LocationManager.NETWORK_PROVIDER,
+                    netTimeMs,
+                    netDistM,
+                    locListener,
+                    Looper.getMainLooper()
+                )
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * Latido de 90 s sin encender el chip GPS:
+     * 1) Si llega la noche o llevas >= 20 min quieto tras el cierre (17:30), apaga el servicio (0% GPS).
+     * 2) Si llevas >= 4 min quieto en cafetería, baja a modo ahorro automáticamente.
+     * 3) Reenvía la última posición conocida para no pasar a "Última vez" estando en cafetería/cola.
+     */
+    private fun onHeartbeatTick() {
+        val cfg = FriendLocationHelper.loadConfig(applicationContext)
+        if (!cfg.enabled || cfg.dbUrl.isEmpty() || cfg.groupCode.isEmpty()) {
+            stopTrackingAndSelf()
+            return
+        }
+        val nowMs = System.currentTimeMillis()
+        val stillMs = if (stationarySinceMs > 0L) (nowMs - stationarySinceMs) else 0L
+
+        if (FriendLocationHelper.isOvernightNow() ||
+            (FriendLocationHelper.isAfterLiftsCloseNow() && stillMs >= AFTER_SKI_STILL_MS)
+        ) {
+            val delaySec = FriendLocationHelper.computeAdaptiveDelaySeconds(
+                distanceKm = 0.0,
+                isStationaryAfterSki = true
+            )
+            FriendLocationHelper.scheduleNextPresenceCheck(applicationContext, delaySec)
+            stopTrackingAndSelf()
+            return
+        }
+
+        if (!isRestingPowerMode && stillMs >= CAFE_STILL_MS) {
+            isRestingPowerMode = true
+            startLocationListening(resting = true)
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(NOTIFICATION_ID, buildNotification(activeResortName, true))
+        }
+
+        val lat = lastUploadLat ?: return
+        val lon = lastUploadLon ?: return
+        val rId = activeResortId.ifEmpty { cfg.currentResortId }
+        if (rId.isEmpty()) return
+        if (nowMs - lastUploadMs >= 85_000L) {
+            lastUploadMs = nowMs
+            val alt = lastUploadAlt
+            val acc = lastUploadAcc
+            val rName = activeResortName.ifEmpty { cfg.currentResortName }
+            uploadExecutor.execute {
+                FriendLocationHelper.patchLocationToFirebase(
+                    cfg = cfg,
+                    lat = lat,
+                    lon = lon,
+                    altitudeM = alt,
+                    accuracyM = acc,
+                    resortId = rId,
+                    resortName = rName,
+                    clearStalePiste = false
+                )
             }
         }
     }
@@ -280,7 +411,8 @@ class FriendLocationService : Service() {
             startLocationListening(resting = isRestingPowerMode)
             needNotifUpdate = true
         }
-        if (inside.name != activeResortName) {
+        if (inside.name != activeResortName || inside.id != activeResortId) {
+            activeResortId = inside.id
             activeResortName = inside.name
             needNotifUpdate = true
         }
@@ -303,16 +435,19 @@ class FriendLocationService : Service() {
         }
         if (lastUploadMs != 0L && elapsedMs < requiredMs) return
 
-        lastUploadMs = nowMs
-        lastUploadLat = loc.latitude
-        lastUploadLon = loc.longitude
-
         val lat = loc.latitude
         val lon = loc.longitude
         val alt = FriendLocationHelper.extractSeaLevelAltitudeM(loc)
         val acc = if (loc.hasAccuracy()) loc.accuracy.toDouble() else 25.0
         val resortId = inside.id
         val resortName = inside.name
+        val clearStalePiste = movedM >= 80.0
+
+        lastUploadMs = nowMs
+        lastUploadLat = lat
+        lastUploadLon = lon
+        lastUploadAlt = alt
+        lastUploadAcc = acc
 
         uploadExecutor.execute {
             FriendLocationHelper.patchLocationToFirebase(
@@ -322,7 +457,8 @@ class FriendLocationService : Service() {
                 altitudeM = alt,
                 accuracyM = acc,
                 resortId = resortId,
-                resortName = resortName
+                resortName = resortName,
+                clearStalePiste = clearStalePiste
             )
         }
     }
