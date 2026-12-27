@@ -20,12 +20,22 @@
       "iconURL": "https://raw.githubusercontent.com/Aisasii12/cota-snow-tracker/main/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png",
       "tintColor": "#18181B",
       "category": "weather",
-      "version": "1.4.15",
-      "versionDate": "2026-12-26T17:17:15Z",
+      "version": "1.4.16",
+      "versionDate": "2026-12-27T15:13:49Z",
       "versionDescription": "Nueva versión de **COTA** (España y Andorra).\n\n- **Android:** instala o actualiza con 1 toque desde la propia app o descarga el `.apk`.\n- **iPhone (iOS):** actualiza con 1 toque desde la app (SideStore / AltStore) o añade la fuente automática una sola vez:\n  - Fuente SideStore / AltStore: `https://raw.githubusercontent.com/Aisasii12/cota-snow-tracker/main/docs/altstore-source.json`\n  - O descarga directamente el archivo `.ipa` adjunto.",
-      "downloadURL": "https://github.com/Aisasii12/cota-snow-tracker/releases/download/v1.4.15/cota-ios-v1.4.15.ipa",
-      "size": 9326377,
+      "downloadURL": "https://github.com/Aisasii12/cota-snow-tracker/releases/download/v1.4.16/cota-ios-v1.4.16.ipa",
+      "size": 9351885,
       "versions": [
+        {
+          "version": "1.4.16",
+          "buildVersion": "37",
+          "date": "2026-12-27T15:13:49Z",
+          "localizedDescription": "Nueva versión de **COTA** (España y Andorra).\n\n- **Android:** instala o actualiza con 1 toque desde la propia app o descarga el `.apk`.\n- **iPhone (iOS):** actualiza con 1 toque desde la app (SideStore / AltStore) o añade la fuente automática una sola vez:\n  - Fuente SideStore / AltStore: `https://raw.githubusercontent.com/Aisasii12/cota-snow-tracker/main/docs/altstore-source.json`\n  - O descarga directamente el archivo `.ipa` adjunto.",
+          "downloadURL": "https://github.com/Aisasii12/cota-snow-tracker/releases/download/v1.4.16/cota-ios-v1.4.16.ipa",
+          "size": 9351885,
+          "minOSVersion": "15.0",
+          "sha256": "01489db1a4f2cb86cbf3069fb8fc85ae6afa6a35819b8f4173c20e6212cd734b"
+        },
         {
           "version": "1.4.15",
           "buildVersion": "36",
@@ -57,10 +67,10 @@
   ],
   "news": [
     {
-      "title": "COTA v1.4.15 disponible",
-      "identifier": "cota-release-1.4.15",
+      "title": "COTA v1.4.16 disponible",
+      "identifier": "cota-release-1.4.16",
       "caption": "Nueva versión de **COTA** (España y Andorra).",
-      "date": "2026-12-26T17:17:15Z",
+      "date": "2026-12-27T15:13:49Z",
       "tintColor": "#18181B",
       "appID": "com.cota.snow.cotaSnow",
       "notify": false
