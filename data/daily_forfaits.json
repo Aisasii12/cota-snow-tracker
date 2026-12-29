@@ -2,7 +2,7 @@
   "date": "2026-12-29",
   "targetDate": "2026-12-29",
   "targetDay": "today",
-  "updatedAtUtc": "2026-12-29T14:07:05Z",
+  "updatedAtUtc": "2026-12-29T14:59:07Z",
   "season": "2026-2027",
   "seasonMode": "high",
   "resorts": {
@@ -86,14 +86,14 @@
       "mode": "live_official",
       "season": "2026-2027",
       "seasonMode": "high",
-      "source": "baqueira.es",
+      "source": "infonieve.es (baqueira)",
       "tiers": {
-        "adulto": 70.0,
-        "infantil": 46.5
+        "adulto": 74.0,
+        "infantil": 49.0
       },
       "lastSeasonStandard": {
-        "adulto": 70.0,
-        "infantil": 46.5
+        "adulto": 74.0,
+        "infantil": 49.0
       },
       "targetDate": "2026-12-29",
       "updatedDate": "2026-12-29",
@@ -484,10 +484,11 @@
       "mode": "live_official",
       "season": "2026-2027",
       "seasonMode": "high",
-      "source": "infonieve.es (port-del-comte)",
+      "source": "portdelcomte.net",
       "tiers": {
         "adulto": 45.5,
-        "infantil": 38.5
+        "infantil": 38.5,
+        "veterano": 38.5
       },
       "lastSeasonStandard": {
         "adulto": 45.5,
@@ -534,17 +535,18 @@
       },
       "targetDate": "2026-12-29",
       "updatedDate": "2026-12-29",
-      "consecutiveMisses": 1,
+      "consecutiveMisses": 2,
       "stale": true
     },
     "sierra-bejar": {
       "mode": "live_official",
       "season": "2026-2027",
       "seasonMode": "high",
-      "source": "infonieve.es (sierra-bejar)",
+      "source": "sierradebejar-lacovatilla.com",
       "tiers": {
         "adulto": 29.0,
-        "infantil": 20.0
+        "infantil": 20.0,
+        "veterano": 20.0
       },
       "lastSeasonStandard": {
         "adulto": 29.0,
@@ -583,8 +585,7 @@
       },
       "targetDate": "2026-12-29",
       "updatedDate": "2026-12-29",
-      "consecutiveMisses": 1,
-      "stale": true
+      "consecutiveMisses": 0
     },
     "tavascan": {
       "mode": "live_official",
@@ -681,8 +682,7 @@
       },
       "targetDate": "2026-12-29",
       "updatedDate": "2026-12-29",
-      "consecutiveMisses": 1,
-      "stale": true
+      "consecutiveMisses": 0
     },
     "valgrande-pajares": {
       "mode": "live_official",
@@ -701,8 +701,7 @@
       },
       "targetDate": "2026-12-29",
       "updatedDate": "2026-12-29",
-      "consecutiveMisses": 1,
-      "stale": true
+      "consecutiveMisses": 0
     },
     "vall-de-nuria": {
       "mode": "live_official",
@@ -744,7 +743,7 @@
       },
       "targetDate": "2026-12-29",
       "updatedDate": "2026-12-29",
-      "consecutiveMisses": 1,
+      "consecutiveMisses": 2,
       "stale": true
     },
     "vallter-2000": {
