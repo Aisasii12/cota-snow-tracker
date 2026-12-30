@@ -113,19 +113,37 @@ class ElevationBandWeather {
     }
   }
 
+  bool get _isSnowWeatherCode =>
+      weatherCode == 71 ||
+      weatherCode == 73 ||
+      weatherCode == 75 ||
+      weatherCode == 77 ||
+      weatherCode == 85 ||
+      weatherCode == 86;
+
   /// Visibility / cloudiness summary for skiing conditions.
   String get visibilityLabel {
-    if (visibilityKm < 0.8 || weatherCode == 45 || weatherCode == 48) {
+    if (weatherCode == 45 || weatherCode == 48) {
       return 'Niebla densa';
     }
-    if (visibilityKm < 2.5) return 'Visibilidad baja';
+    if (!_isSnowWeatherCode && visibilityKm < 0.8 && cloudCoverPct >= 75) {
+      return 'Niebla densa';
+    }
+    if (!_isSnowWeatherCode && visibilityKm < 1.0 && cloudCoverPct >= 75) {
+      return 'Niebla';
+    }
+    if (visibilityKm < 2.0 && (cloudCoverPct >= 70 || _isSnowWeatherCode)) {
+      return 'Visibilidad baja';
+    }
     if (cloudCoverPct >= 85) return 'Muy nublado';
     if (cloudCoverPct >= 45) return 'Parcial';
     return 'Despejado';
   }
 
   bool get hasFogWarning =>
-    visibilityKm < 2.5 || weatherCode == 45 || weatherCode == 48;
+      weatherCode == 45 ||
+      weatherCode == 48 ||
+      (!_isSnowWeatherCode && visibilityKm < 1.0 && cloudCoverPct >= 75);
 
   String get uvRiskLabel {
     if (uvIndex >= 8.0) return 'Muy alto';

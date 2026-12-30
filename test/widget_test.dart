@@ -1618,4 +1618,106 @@ void main() {
     expect(find.text('+ AltStore'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  test('v1.4.17 regressions: false valley fog filter, WebGL POI terrain reveal, and iOS background tracking', () async {
+    final sierra = parsedResorts.firstWhere((r) => r.id == 'sierra-nevada');
+
+    // 1. Falsa niebla por inversión de valle (cielo despejado / aire seco / sin nubes bajas) -> NO mostrar niebla
+    final clearFalseFog = WeatherService.sanitizeMountainFog(
+      weatherCode: 0,
+      visibilityKm: 0.7,
+      cloudCoverPct: 9,
+      snowfallCm: 0.0,
+      relativeHumidityPct: 80,
+      cloudCoverLowPct: 0,
+    );
+    expect(clearFalseFog.code, 0);
+    expect(clearFalseFog.visibilityKm, greaterThanOrEqualTo(10.0));
+
+    final dryHighCloudFalseFog = WeatherService.sanitizeMountainFog(
+      weatherCode: 45,
+      visibilityKm: 1.3,
+      cloudCoverPct: 100,
+      snowfallCm: 0.0,
+      relativeHumidityPct: 50,
+      cloudCoverLowPct: 0,
+    );
+    expect(dryHighCloudFalseFog.code, 3);
+    expect(dryHighCloudFalseFog.visibilityKm, greaterThanOrEqualTo(10.0));
+
+    // Niebla real de montaña (HR >= 95%, nubes bajas 100%, visibilidad 0.5 km) -> SÍ mostrar niebla
+    final realFog = WeatherService.sanitizeMountainFog(
+      weatherCode: 45,
+      visibilityKm: 0.5,
+      cloudCoverPct: 100,
+      snowfallCm: 0.0,
+      relativeHumidityPct: 98,
+      cloudCoverLowPct: 100,
+    );
+    expect(realFog.code, 45);
+    expect(realFog.visibilityKm, 0.5);
+
+    // En parseElevationWeatherPayload no debe aparecer aviso de niebla en días despejados con baja visibilidad de valle
+    final times = List.generate(
+      24,
+      (i) => '2026-12-30T${i.toString().padLeft(2, '0')}:00',
+    );
+    final clearPayload = {
+      'current': {
+        'time': '2026-12-30T11:00',
+        'temperature_2m': 2.0,
+        'apparent_temperature': -1.0,
+        'wind_speed_10m': 12.0,
+        'wind_gusts_10m': 20.0,
+        'cloud_cover': 15,
+        'cloud_cover_low': 0,
+        'relative_humidity_2m': 52,
+        'weather_code': 1,
+        'snowfall': 0.0,
+      },
+      'hourly': {
+        'time': times,
+        'temperature_2m': List.filled(24, 2.0),
+        'apparent_temperature': List.filled(24, -1.0),
+        'snowfall': List.filled(24, 0.0),
+        'wind_speed_10m': List.filled(24, 12.0),
+        'wind_gusts_10m': List.filled(24, 20.0),
+        'cloud_cover': List.filled(24, 15),
+        'cloud_cover_low': List.filled(24, 0),
+        'relative_humidity_2m': List.filled(24, 52),
+        'visibility': List.filled(24, 700.0), // artefacto típico de valle en Open-Meteo
+        'uv_index': List.filled(24, 4.0),
+        'weather_code': List.filled(24, 45), // código falso de niebla de valle
+        'freezing_level_height': List.filled(24, 2400.0),
+      },
+    };
+    final parsedClear = WeatherService.parseElevationWeatherPayload(clearPayload, sierra);
+    final midClear = parsedClear['mid']!;
+    expect(midClear.hasFogWarning, isFalse);
+    expect(midClear.hourly.every((pt) => pt.weatherCode != 45 && pt.weatherCode != 48), isTrue);
+    expect(midClear.hourly.every((pt) => pt.visibilityKm >= 10.0), isTrue);
+    expect(
+      ElevationWeatherCard.hourlyConditionTitle(midClear.hourly.first),
+      isNot(contains('Niebla')),
+    );
+
+    // 2. Mapa 3D: POIs renderizados en WebGL sobre el relieve + espera al DEM sin saltos
+    final mapHtml = await rootBundle.loadString('assets/map3d/map3d.html');
+    expect(mapHtml, contains('pois-layer'));
+    expect(mapHtml, contains('registerPoiSprites'));
+    expect(mapHtml, contains('revealMapReady'));
+    expect(mapHtml, contains('terrain-pending'));
+    expect(mapHtml, isNot(contains('rebuildPoiMarkers')));
+
+    // 3. iOS AppDelegate: tracking real-time dentro de estación sin abrir la app
+    final swiftSrc = File('ios/Runner/AppDelegate.swift').readAsStringSync();
+    expect(swiftSrc, contains('didDetermineState'));
+    expect(swiftSrc, contains('requestState(for:'));
+    expect(swiftSrc, contains('kCLDistanceFilterNone'));
+    expect(swiftSrc, contains('startApproachZoneWatch'));
+    expect(swiftSrc, contains('didEnterBackgroundNotification'));
+    expect(swiftSrc, contains('startMonitoringVisits'));
+    expect(swiftSrc, contains('keepMotionWake'));
+    expect(swiftSrc, isNot(contains('!= null')));
+  });
 }

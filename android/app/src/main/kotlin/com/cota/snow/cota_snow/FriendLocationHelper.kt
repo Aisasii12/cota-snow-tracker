@@ -222,14 +222,12 @@ object FriendLocationHelper {
 
     fun isOvernightNow(): Boolean {
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        return hour >= 20 || hour < 7
+        return hour >= 22 || hour < 7
     }
 
     fun isAfterLiftsCloseNow(): Boolean {
-        val cal = Calendar.getInstance()
-        val hour = cal.get(Calendar.HOUR_OF_DAY)
-        val minute = cal.get(Calendar.MINUTE)
-        return (hour == 17 && minute >= 30) || hour >= 18 || hour < 7
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        return hour >= 19 || hour < 7
     }
 
     fun computeAdaptiveDelaySeconds(
@@ -238,7 +236,7 @@ object FriendLocationHelper {
     ): Long {
         val cal = Calendar.getInstance()
         val hour = cal.get(Calendar.HOUR_OF_DAY)
-        val isOvernight = hour >= 20 || hour < 7
+        val isOvernight = hour >= 22 || hour < 7
 
         fun secondsUntilMorning0730(): Long {
             val target = Calendar.getInstance().apply {

@@ -929,25 +929,69 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         ),
                         const SizedBox(width: 8),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 6,
-                              height: 6,
-                              decoration: BoxDecoration(
-                                color: c.isLiveConnected ? p.accent : p.textMuted,
-                                shape: BoxShape.circle,
-                              ),
+                        GestureDetector(
+                          onTap: c.isSyncing
+                              ? null
+                              : () {
+                                  c.triggerTapFeedback();
+                                  c.syncNow(silent: false);
+                                },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: !c.isSyncing && !c.isLiveConnected
+                                  ? p.surface
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(99),
+                              border: !c.isSyncing && !c.isLiveConnected
+                                  ? Border.all(color: p.borderStrong)
+                                  : null,
                             ),
-                            const SizedBox(width: 6),
-                            Text(
-                              c.isSyncing
-                                  ? 'SYNC...'
-                                  : (c.isLiveConnected ? 'LIVE · ${c.livePollSeconds}s' : 'LOCAL'),
-                              style: monoStyle(context, size: 10, color: p.textMuted),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (c.isSyncing) ...[
+                                  SizedBox(
+                                    width: 9,
+                                    height: 9,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 1.5,
+                                      color: p.accent,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                ] else ...[
+                                  Container(
+                                    width: 6,
+                                    height: 6,
+                                    decoration: BoxDecoration(
+                                      color: c.isLiveConnected ? p.accent : p.textMuted,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                ],
+                                Text(
+                                  c.isSyncing
+                                      ? 'SYNC...'
+                                      : (c.isLiveConnected
+                                          ? 'LIVE · ${c.livePollSeconds}s'
+                                          : 'LOCAL · REINTENTAR'),
+                                  style: monoStyle(
+                                    context,
+                                    size: 10,
+                                    color: !c.isSyncing && !c.isLiveConnected
+                                        ? p.textPrimary
+                                        : p.textMuted,
+                                  ),
+                                ),
+                                if (!c.isSyncing && !c.isLiveConnected) ...[
+                                  const SizedBox(width: 4),
+                                  Icon(Icons.refresh_rounded, size: 12, color: p.textPrimary),
+                                ],
+                              ],
                             ),
-                          ],
+                          ),
                         ),
                       ],
                     ),

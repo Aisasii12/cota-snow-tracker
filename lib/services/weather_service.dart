@@ -634,6 +634,56 @@ class WeatherService {
     );
   }
 
+  static ({int code, double visibilityKm}) sanitizeMountainFog({
+    required int weatherCode,
+    required double visibilityKm,
+    required int cloudCoverPct,
+    required double snowfallCm,
+    double? relativeHumidityPct,
+    double? cloudCoverLowPct,
+  }) {
+    final isSnowCode = weatherCode == 71 ||
+        weatherCode == 73 ||
+        weatherCode == 75 ||
+        weatherCode == 77 ||
+        weatherCode == 85 ||
+        weatherCode == 86;
+    final isSnowing = isSnowCode || snowfallCm >= 0.1;
+
+    // En Open-Meteo `visibility` y WMO 45/48 proceden de la cota del valle de la celda del
+    // modelo (inversiones térmicas) y NO se corrigen por `&elevation=`. En cotas de esquí solo
+    // hay niebla real cuando hay nubosidad abundante, nubes bajas (si el dato existe) y aire
+    // casi saturado (>= 90 % HR).
+    final hasDenseCloud = cloudCoverPct >= 75;
+    final hasLowCloud = cloudCoverLowPct == null || cloudCoverLowPct >= 45.0;
+    final hasSaturatedAir = relativeHumidityPct == null || relativeHumidityPct >= 90.0;
+    final canHaveRealFog = hasDenseCloud && hasLowCloud && hasSaturatedAir;
+
+    int cleanCode = weatherCode;
+    double cleanVisKm = visibilityKm;
+
+    if ((cleanCode == 45 || cleanCode == 48) && !canHaveRealFog) {
+      if (cloudCoverPct < 20) {
+        cleanCode = 0;
+      } else if (cloudCoverPct < 50) {
+        cleanCode = 1;
+      } else if (cloudCoverPct < 80) {
+        cleanCode = 2;
+      } else {
+        cleanCode = 3;
+      }
+    }
+
+    if (!canHaveRealFog && !isSnowing && cleanVisKm < 10.0) {
+      cleanVisKm = cloudCoverPct >= 80 ? 10.0 : 18.0;
+    }
+
+    return (
+      code: cleanCode,
+      visibilityKm: double.parse(cleanVisKm.clamp(0.0, 40.0).toStringAsFixed(1)),
+    );
+  }
+
   /// Parses an Open-Meteo batched 3-elevation payload ([base, mid, summit]) — or a single
   /// mid-elevation fallback payload — into typed [ElevationBandWeather] entries with up to
   /// 24 hourly points starting at the current Europe/Madrid hour.
@@ -668,6 +718,8 @@ class WeatherService {
       final hWind = hourly?['wind_speed_10m'] as List?;
       final hGusts = hourly?['wind_gusts_10m'] as List?;
       final hCloud = hourly?['cloud_cover'] as List?;
+      final hCloudLow = hourly?['cloud_cover_low'] as List?;
+      final hRh = hourly?['relative_humidity_2m'] as List?;
       final hVis = hourly?['visibility'] as List?;
       final hUv = hourly?['uv_index'] as List?;
       final hCode = hourly?['weather_code'] as List?;
@@ -704,11 +756,21 @@ class WeatherService {
         final wKmh = (numAt(hWind, i) ?? 0.0).round().clamp(0, 220);
         final gKmh = math.max(wKmh, (numAt(hGusts, i) ?? (wKmh * 1.35)).round().clamp(0, 260));
         final cloudPct = (numAt(hCloud, i) ?? 0.0).round().clamp(0, 100);
+        final cloudLowPct = numAt(hCloudLow, i);
+        final rhPct = numAt(hRh, i);
         final visM = numAt(hVis, i) ?? 12000.0;
-        final visKm = double.parse((visM / 1000.0).clamp(0.0, 40.0).toStringAsFixed(1));
+        final rawVisKm = double.parse((visM / 1000.0).clamp(0.0, 40.0).toStringAsFixed(1));
         final uv = double.parse((numAt(hUv, i) ?? 0.0).clamp(0.0, 15.0).toStringAsFixed(1));
-        final code = (numAt(hCode, i) ?? 3.0).round();
+        final rawCode = (numAt(hCode, i) ?? 3.0).round();
         final freezeRaw = numAt(hFreeze, i);
+        final clean = sanitizeMountainFog(
+          weatherCode: rawCode,
+          visibilityKm: rawVisKm,
+          cloudCoverPct: cloudPct,
+          snowfallCm: snowCm,
+          relativeHumidityPct: rhPct,
+          cloudCoverLowPct: cloudLowPct,
+        );
 
         hourlyPoints.add(HourlyElevationPoint(
           timeIso: iso,
@@ -719,9 +781,9 @@ class WeatherService {
           windKmh: wKmh,
           windGustsKmh: gKmh,
           cloudCoverPct: cloudPct,
-          visibilityKm: visKm,
+          visibilityKm: clean.visibilityKm,
           uvIndex: uv,
-          weatherCode: code,
+          weatherCode: clean.code,
           freezingLevelM: freezeRaw?.round(),
         ));
       }
@@ -742,9 +804,19 @@ class WeatherService {
       );
       final curCloud = (_parseNum(cur?['cloud_cover'])?.round() ?? (firstPt?.cloudCoverPct ?? 40))
           .clamp(0, 100);
-      final curCode = _parseNum(cur?['weather_code'])?.round() ?? (firstPt?.weatherCode ?? 3);
+      final curRh = _parseNum(cur?['relative_humidity_2m']) ?? numAt(hRh, startIdx);
+      final curCloudLow = _parseNum(cur?['cloud_cover_low']) ?? numAt(hCloudLow, startIdx);
+      final rawCurCode = _parseNum(cur?['weather_code'])?.round() ?? (firstPt?.weatherCode ?? 3);
       final curSnow = _parseNum(cur?['snowfall']) ?? (firstPt?.snowfallCm ?? 0.0);
-      final curVisKm = firstPt?.visibilityKm ?? 12.0;
+      final rawCurVisKm = firstPt?.visibilityKm ?? 12.0;
+      final curClean = sanitizeMountainFog(
+        weatherCode: rawCurCode,
+        visibilityKm: rawCurVisKm,
+        cloudCoverPct: curCloud,
+        snowfallCm: curSnow,
+        relativeHumidityPct: curRh,
+        cloudCoverLowPct: curCloudLow,
+      );
       final curUv = firstPt?.uvIndex ?? 0.0;
       final freezeM = firstPt?.freezingLevelM;
       final snowlineM = freezeM != null
@@ -760,11 +832,11 @@ class WeatherService {
         windKmh: curWind,
         windGustsKmh: curGusts,
         cloudCoverPct: curCloud,
-        visibilityKm: curVisKm,
+        visibilityKm: curClean.visibilityKm,
         uvIndex: curUv,
         snowlineM: snowlineM,
         freezingLevelM: freezeM,
-        weatherCode: curCode,
+        weatherCode: curClean.code,
         currentSnowfallCmH: double.parse(curSnow.toStringAsFixed(1)),
         isLive: true,
         hourly: hourlyPoints,
@@ -1037,16 +1109,16 @@ class WeatherService {
         '?latitude=$latStr,$latStr,$latStr'
         '&longitude=$lonStr,$lonStr,$lonStr'
         '&elevation=${resort.elevationMin},${resort.elevationMid},${resort.elevationMax}'
-        '&current=temperature_2m,apparent_temperature,wind_speed_10m,wind_gusts_10m,cloud_cover,weather_code,snowfall'
-        '&hourly=temperature_2m,apparent_temperature,snowfall,wind_speed_10m,wind_gusts_10m,cloud_cover,visibility,uv_index,weather_code,freezing_level_height'
+        '&current=temperature_2m,apparent_temperature,wind_speed_10m,wind_gusts_10m,cloud_cover,cloud_cover_low,relative_humidity_2m,weather_code,snowfall'
+        '&hourly=temperature_2m,apparent_temperature,snowfall,wind_speed_10m,wind_gusts_10m,cloud_cover,cloud_cover_low,relative_humidity_2m,visibility,uv_index,weather_code,freezing_level_height'
         '&forecast_days=2&timezone=Europe%2FMadrid',
       );
 
       final midMinimalUri = Uri.parse(
         'https://api.open-meteo.com/v1/forecast'
         '?latitude=$latStr&longitude=$lonStr&elevation=${resort.elevationMid}'
-        '&current=temperature_2m,apparent_temperature,wind_speed_10m,wind_gusts_10m,cloud_cover,weather_code,snowfall'
-        '&hourly=temperature_2m,apparent_temperature,snowfall,wind_speed_10m,wind_gusts_10m,cloud_cover,uv_index,weather_code'
+        '&current=temperature_2m,apparent_temperature,wind_speed_10m,wind_gusts_10m,cloud_cover,relative_humidity_2m,weather_code,snowfall'
+        '&hourly=temperature_2m,apparent_temperature,snowfall,wind_speed_10m,wind_gusts_10m,cloud_cover,relative_humidity_2m,uv_index,weather_code'
         '&forecast_days=2&timezone=Europe%2FMadrid',
       );
 
@@ -1100,7 +1172,7 @@ class WeatherService {
       final resp = await http.get(
         uri,
         headers: const {
-          'User-Agent': 'COTA-Snow-App/1.4.16 (https://github.com/Aisasii12/cota-snow-tracker)',
+          'User-Agent': 'COTA-Snow-App/1.4.17 (https://github.com/Aisasii12/cota-snow-tracker)',
         },
       ).timeout(const Duration(seconds: 12));
       if (resp.statusCode != 200) return const {};
@@ -1141,6 +1213,8 @@ class WeatherService {
             ? math.max(windKmh, (gustMs * 3.6).round().clamp(0, 260))
             : math.max(windKmh, (windKmh * 1.35).round().clamp(0, 260));
         final cloudPct = (_parseNum(instant['cloud_area_fraction']) ?? 50.0).round().clamp(0, 100);
+        final cloudLowPct = _parseNum(instant['cloud_area_fraction_low']);
+        final rhPct = _parseNum(instant['relative_humidity']);
         final uvClear = _parseNum(instant['ultraviolet_index_clear_sky']) ?? 0.0;
         final uv = double.parse(
           (uvClear * (1.0 - 0.6 * (cloudPct / 100.0))).clamp(0.0, 15.0).toStringAsFixed(1),
@@ -1150,7 +1224,7 @@ class WeatherService {
         final snowCm = isSnow
             ? double.parse((next1h != null ? precipMm : precipMm / 6.0).toStringAsFixed(1))
             : 0.0;
-        final wmo = _metSymbolToWmo(symbol, snowCm);
+        final rawWmo = _metSymbolToWmo(symbol, snowCm);
         final feelsLike = (windKmh >= 8 && tempD <= 10)
             ? (13.12 +
                     0.6215 * tempD -
@@ -1158,9 +1232,19 @@ class WeatherService {
                     0.3965 * tempD * math.pow(windKmh, 0.16))
                 .round()
             : tempC;
-        final visKm = wmo == 45
+        final rawVisKm = rawWmo == 45
             ? 0.6
             : (snowCm >= 1.5 ? 2.2 : (snowCm >= 0.3 ? 5.5 : 14.0));
+        final clean = sanitizeMountainFog(
+          weatherCode: rawWmo,
+          visibilityKm: rawVisKm,
+          cloudCoverPct: cloudPct,
+          snowfallCm: snowCm,
+          relativeHumidityPct: rhPct,
+          cloudCoverLowPct: cloudLowPct,
+        );
+        final wmo = clean.code;
+        final visKm = clean.visibilityKm;
         final isoLocal =
             '${localDt.year.toString().padLeft(4, '0')}-${localDt.month.toString().padLeft(2, '0')}-${localDt.day.toString().padLeft(2, '0')}T${localDt.hour.toString().padLeft(2, '0')}:00';
 
@@ -1531,8 +1615,19 @@ class WeatherService {
     }
 
     final nowSync = DateTime.now();
-    final inCooldown =
-        _openMeteoCooldownUntil != null && nowSync.isBefore(_openMeteoCooldownUntil!);
+    // Si el usuario fuerza manualmente la actualización (tirar para refrescar o pulsar LOCAL),
+    // respetamos solo un respiro mínimo de 8 s tras un 429 en lugar de bloquear 2 minutos enteros.
+    final bool inCooldown;
+    if (_openMeteoCooldownUntil != null && nowSync.isBefore(_openMeteoCooldownUntil!)) {
+      if (forceWeather) {
+        final since429 = nowSync.difference(_openMeteoCooldownUntil!.subtract(const Duration(minutes: 2)));
+        inCooldown = since429 < const Duration(seconds: 8);
+      } else {
+        inCooldown = true;
+      }
+    } else {
+      inCooldown = false;
+    }
     final needWeatherBatch = !inCooldown &&
         (forceWeather ||
             _lastWeatherBatchSyncAt == null ||
@@ -1545,12 +1640,12 @@ class WeatherService {
     final lons = resorts.map((r) => r.lon.toStringAsFixed(4)).join(',');
     final elevs = resorts.map((r) => r.elevationMid.toString()).join(',');
 
-    Uri buildUri(bool withPast30d) => Uri.parse(
+    Uri buildUri(bool withPast30d, {int forecastDays = 8}) => Uri.parse(
       'https://api.open-meteo.com/v1/forecast'
       '?latitude=$lats&longitude=$lons&elevation=$elevs'
       '&current=temperature_2m,apparent_temperature,snowfall,snow_depth,weather_code,wind_speed_10m'
       '&daily=weather_code,temperature_2m_max,temperature_2m_min,snowfall_sum,precipitation_probability_max'
-      '${withPast30d ? '&past_days=30' : ''}&forecast_days=8&timezone=Europe%2FMadrid',
+      '${withPast30d ? '&past_days=30' : ''}&forecast_days=$forecastDays&timezone=Europe%2FMadrid',
     );
 
     final reportsFuture = infonieveService.fetchSnowReports();
@@ -1561,7 +1656,7 @@ class WeatherService {
 
     if (needWeatherBatch) {
       try {
-        weatherResp = await http.get(buildUri(includePast30d)).timeout(const Duration(seconds: 14));
+        weatherResp = await http.get(buildUri(includePast30d)).timeout(const Duration(seconds: 12));
         if (weatherResp.statusCode == 429) {
           _openMeteoCooldownUntil = DateTime.now().add(const Duration(minutes: 2));
           weatherErr = 'HTTP 429';
@@ -1569,23 +1664,27 @@ class WeatherService {
         } else if (weatherResp.statusCode != 200) {
           weatherErr = 'HTTP ${weatherResp.statusCode}';
           weatherResp = null;
+        } else {
+          _openMeteoCooldownUntil = null;
         }
       } catch (e) {
         weatherErr = e.toString();
       }
 
-      // Solo reintenta en modo ligero si NO fue un 429
-      if (weatherResp == null &&
-          includePast30d &&
-          weatherErr != 'HTTP 429') {
+      // Ante un corte fugaz o timeout en red móvil (no 429), reintenta una vez en modo ligero
+      if (weatherResp == null && weatherErr != 'HTTP 429') {
         gotPast30d = false;
+        await Future<void>.delayed(const Duration(milliseconds: 350));
         try {
-          final lightResp = await http.get(buildUri(false)).timeout(const Duration(seconds: 10));
+          final lightResp = await http
+              .get(buildUri(false, forecastDays: 5))
+              .timeout(const Duration(seconds: 9));
           if (lightResp.statusCode == 429) {
             _openMeteoCooldownUntil = DateTime.now().add(const Duration(minutes: 2));
           } else if (lightResp.statusCode == 200) {
             weatherResp = lightResp;
             weatherErr = null;
+            _openMeteoCooldownUntil = null;
           }
         } catch (_) {}
       }
@@ -1827,8 +1926,11 @@ class WeatherService {
       }
     }
 
+    final hasRecentWeatherBatch = _lastWeatherBatchSyncAt != null &&
+        DateTime.now().difference(_lastWeatherBatchSyncAt!) < const Duration(minutes: 20);
+
     return WeatherSyncResult(
-      live: weatherLive || updatedReports > 0 || _lastWeatherBatchSyncAt != null,
+      live: weatherLive || updatedReports > 0 || (!needWeatherBatch && hasRecentWeatherBatch),
       snowReportsLive: updatedReports > 0,
       updatedSnowReports: updatedReports,
       timestamp: DateTime.now(),

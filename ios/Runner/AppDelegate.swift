@@ -39,6 +39,10 @@ import UserNotifications
         lon >= (minLon - extraMarginDeg) &&
         lon <= (maxLon + extraMarginDeg)
     }
+
+    func containsApproach(loc: CLLocation) -> Bool {
+      return distanceMeters(to: loc) <= (geofenceRadiusM + 350.0)
+    }
   }
 
   private static let bgRefreshTaskId = "com.cota.snow.refresh"
@@ -46,6 +50,7 @@ import UserNotifications
   private static let bgBoundsDefaultsKey = "cota_ios_friend_bounds_v1"
   private static let motionWakeRegionId = "cota_motion_wake"
   private static let resortRegionPrefix = "cota_resort_"
+  private static let inMapMarginDeg: Double = 0.0045 // ~500 m alrededor del plano 3D (parking/base/pistas)
 
   private var nativeChannel: FlutterMethodChannel?
   private var locationManager: CLLocationManager?
@@ -69,12 +74,15 @@ import UserNotifications
   private var bgMemberName: String = "Esquiador"
   private var bgColorHex: String = "#06B6D4"
   private var bgInResort: Bool = false
+  private var bgInApproachZone: Bool = false
   private var bgIsResting: Bool = false
   private var bgCurrentResortId: String = ""
   private var bgCurrentResortName: String = ""
   private var bgResortBounds: [IosResortBound] = []
   private var bgLastUploadAt: Date?
   private var bgLastUploadLoc: CLLocation?
+  private var bgUploadInFlight: Bool = false
+  private var bgLastFailedUploadAt: Date?
   private var bgLastMotionWakeAnchor: CLLocation?
   private var bgLastMotionWakeAt: Date?
   private var bgStationaryAnchor: CLLocation?
@@ -98,28 +106,69 @@ import UserNotifications
     }
 
     // Restaura la configuración del grupo de amigos antes de que CoreLocation entregue
-    // eventos de geofence o ubicación tras relanzar la app en segundo plano.
+    // eventos de geofence, visitas o ubicación tras relanzar la app en segundo plano.
     restoreFriendBackgroundState()
     let launchedForLocation = launchOptions?[.location] != nil
     if bgEnabled && !bgDbUrl.isEmpty && !bgGroupCode.isEmpty {
       let mon = ensureMonitorLocationManager()
       let status = mon.authorizationStatus
       if status == .authorizedAlways {
-        refreshResortGeofences(near: mon.location)
+        refreshResortGeofences(near: mon.location, requestStates: true)
+        mon.startMonitoringVisits()
       }
-      if (bgInResort || launchedForLocation) && !isOvernightNow() &&
+      if (bgInResort || bgInApproachZone || launchedForLocation) && !isOvernightNow() &&
           (status == .authorizedAlways || status == .authorizedWhenInUse) {
         if bgInResort {
           startInResortTracking(resting: bgIsResting)
-        } else if let loc = mon.location {
+          if let loc = locationManager?.location ?? mon.location,
+             abs(loc.timestamp.timeIntervalSinceNow) < 180 {
+            handleBackgroundLocationUpload(loc)
+          }
+        } else if let loc = mon.location, abs(loc.timestamp.timeIntervalSinceNow) < 300 {
           handleBackgroundWakeLocation(loc)
-        } else if launchedForLocation {
-          mon.requestLocation()
+        } else if bgInApproachZone || launchedForLocation {
+          startApproachZoneWatch()
         }
       }
     }
 
+    // Observa paso a segundo plano de forma compatible con UIScene (SceneDelegate) y legacy AppDelegate
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(handleAppDidEnterBackgroundNotification),
+      name: UIApplication.didEnterBackgroundNotification,
+      object: nil
+    )
+
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
+  @objc private func handleAppDidEnterBackgroundNotification() {
+    guard bgEnabled, !bgDbUrl.isEmpty, !bgGroupCode.isEmpty else { return }
+    let mgr = ensureLocationManager()
+    let status = mgr.authorizationStatus
+    guard status == .authorizedWhenInUse || status == .authorizedAlways else { return }
+
+    if bgInResort && !isOvernightNow() {
+      // Asegura que CoreLocation mantenga la sesión viva en segundo plano sin distancia mínima
+      // que congele los callbacks al estar en cola de remonte o cafetería.
+      mgr.allowsBackgroundLocationUpdates = true
+      mgr.showsBackgroundLocationIndicator = true
+      mgr.pausesLocationUpdatesAutomatically = false
+      applyInResortAccuracy(resting: bgIsResting)
+      mgr.startUpdatingLocation()
+      startBackgroundHeartbeatTimer()
+      if let loc = bgLastUploadLoc ?? mgr.location {
+        armMotionWakeGeofence(around: loc)
+      }
+    } else if bgInApproachZone && !isOvernightNow() {
+      startApproachZoneWatch()
+    } else if status == .authorizedAlways {
+      let mon = ensureMonitorLocationManager()
+      refreshResortGeofences(near: mgr.location ?? mon.location, requestStates: true)
+      mon.startMonitoringSignificantLocationChanges()
+      mon.startMonitoringVisits()
+    }
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
@@ -138,7 +187,7 @@ import UserNotifications
       }
       switch call.method {
       case "getAppVersion":
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.16"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.17"
         result(version)
       case "hasLocationPermission":
         let mgr = self.locationManager ?? CLLocationManager()
@@ -283,14 +332,12 @@ import UserNotifications
 
   private func isOvernightNow() -> Bool {
     let hour = Calendar.current.component(.hour, from: Date())
-    return hour >= 20 || hour < 7
+    return hour >= 22 || hour < 7
   }
 
   private func isAfterLiftsCloseNow() -> Bool {
-    let comps = Calendar.current.dateComponents([.hour, .minute], from: Date())
-    let hour = comps.hour ?? 12
-    let minute = comps.minute ?? 0
-    return (hour == 17 && minute >= 30) || hour >= 18 || hour < 7
+    let hour = Calendar.current.component(.hour, from: Date())
+    return hour >= 19 || hour < 7
   }
 
   private func saveFriendBackgroundState(boundsJson: String? = nil) {
@@ -303,6 +350,7 @@ import UserNotifications
       "memberName": bgMemberName,
       "colorHex": bgColorHex,
       "inResort": bgInResort,
+      "inApproachZone": bgInApproachZone,
       "isResting": bgIsResting,
       "currentResortId": bgCurrentResortId,
       "currentResortName": bgCurrentResortName
@@ -325,6 +373,7 @@ import UserNotifications
       let color = (cfg["colorHex"] as? String) ?? "#06B6D4"
       bgColorHex = color.isEmpty ? "#06B6D4" : color
       bgInResort = (cfg["inResort"] as? Bool) ?? false
+      bgInApproachZone = (cfg["inApproachZone"] as? Bool) ?? false
       bgIsResting = (cfg["isResting"] as? Bool) ?? false
       bgCurrentResortId = (cfg["currentResortId"] as? String) ?? ""
       bgCurrentResortName = (cfg["currentResortName"] as? String) ?? ""
@@ -394,7 +443,7 @@ import UserNotifications
     return parsed
   }
 
-  private func refreshResortGeofences(near referenceLoc: CLLocation?) {
+  private func refreshResortGeofences(near referenceLoc: CLLocation?, requestStates: Bool = false) {
     guard bgEnabled, !bgResortBounds.isEmpty,
           CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self) else {
       return
@@ -413,10 +462,10 @@ import UserNotifications
     let chosen = Array(sorted.prefix(18))
     let desiredIds = Set(chosen.map { "\(Self.resortRegionPrefix)\($0.id)" })
 
-    var existingIds = Set<String>()
+    var existingRegionsById: [String: CLRegion] = [:]
     for region in mon.monitoredRegions where region.identifier.hasPrefix(Self.resortRegionPrefix) {
       if desiredIds.contains(region.identifier) {
-        existingIds.insert(region.identifier)
+        existingRegionsById[region.identifier] = region
       } else {
         mon.stopMonitoring(for: region)
       }
@@ -424,7 +473,12 @@ import UserNotifications
 
     for r in chosen {
       let regionId = "\(Self.resortRegionPrefix)\(r.id)"
-      if existingIds.contains(regionId) { continue }
+      if let existing = existingRegionsById[regionId] {
+        if requestStates && !bgInResort {
+          mon.requestState(for: existing)
+        }
+        continue
+      }
       let region = CLCircularRegion(
         center: CLLocationCoordinate2D(latitude: r.centerLat, longitude: r.centerLon),
         radius: r.geofenceRadiusM,
@@ -433,11 +487,13 @@ import UserNotifications
       region.notifyOnEntry = true
       region.notifyOnExit = true
       mon.startMonitoring(for: region)
+      // requestState detecta de inmediato si el iPhone YA está dentro de la estación sin esperar a cruzar el borde
+      mon.requestState(for: region)
     }
   }
 
   private func armMotionWakeGeofence(around loc: CLLocation, force: Bool = false) {
-    guard bgEnabled, bgInResort,
+    guard bgEnabled,
           CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self) else {
       return
     }
@@ -485,6 +541,7 @@ import UserNotifications
       }
     }
     mon.stopMonitoringSignificantLocationChanges()
+    mon.stopMonitoringVisits()
     bgLastMotionWakeAnchor = nil
     bgLastMotionWakeAt = nil
   }
@@ -492,7 +549,7 @@ import UserNotifications
   private func startBackgroundHeartbeatTimer() {
     if bgHeartbeatTimer != nil { return }
     let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.main)
-    timer.schedule(deadline: .now() + 90.0, repeating: 90.0, leeway: .seconds(10))
+    timer.schedule(deadline: .now() + 75.0, repeating: 75.0, leeway: .seconds(5))
     timer.setEventHandler { [weak self] in
       self?.onBackgroundHeartbeatTick()
     }
@@ -510,13 +567,13 @@ import UserNotifications
       stopBackgroundHeartbeatTimer()
       return
     }
-    // En primer plano gestiona Flutter; este latido solo actúa en segundo plano sin encender GPS extra
+    // En primer plano gestiona Flutter; este latido refuerza las subidas en segundo plano
     guard UIApplication.shared.applicationState != .active else { return }
 
     let now = Date()
     let stillSec = bgStationarySince != nil ? now.timeIntervalSince(bgStationarySince!) : 0.0
-    if isOvernightNow() || (isAfterLiftsCloseNow() && stillSec >= 1200.0) {
-      exitResortToLowPowerSleep(near: bgLastUploadLoc ?? locationManager?.location)
+    if isOvernightNow() || (isAfterLiftsCloseNow() && stillSec >= 2100.0) {
+      exitResortToLowPowerSleep(near: bgLastUploadLoc ?? locationManager?.location, keepMotionWake: true)
       return
     }
 
@@ -527,17 +584,16 @@ import UserNotifications
       saveFriendBackgroundState()
     }
 
-    // Latido sin encender el GPS: evita que el amigo pase a "Última vez" mientras está en cafetería/cola
+    // Latido de seguridad: mantiene "EN DIRECTO" (ventana 240 s) mientras estás en cafetería/cola
     let elapsed = bgLastUploadAt != nil ? now.timeIntervalSince(bgLastUploadAt!) : 999.0
-    if elapsed >= 85.0,
+    if elapsed >= 70.0,
        let loc = bgLastUploadLoc ?? locationManager?.location {
       let matched = bgResortBounds.first(where: {
-        $0.contains(lat: loc.coordinate.latitude, lon: loc.coordinate.longitude, extraMarginDeg: 0.0032)
+        $0.contains(lat: loc.coordinate.latitude, lon: loc.coordinate.longitude, extraMarginDeg: Self.inMapMarginDeg)
       })
       let rId = matched?.id ?? bgCurrentResortId
       let rName = matched?.name ?? bgCurrentResortName
       if !rId.isEmpty {
-        bgLastUploadAt = now
         uploadLocationToFirebase(loc: loc, resortId: rId, resortName: rName, clearStalePiste: false)
       }
     }
@@ -545,16 +601,47 @@ import UserNotifications
 
   private func applyInResortAccuracy(resting: Bool) {
     let mgr = ensureLocationManager()
-    // En cafetería / parados: 100 m + 25 m de filtro reduce drásticamente el consumo del chip GPS
-    // manteniendo la sesión viva para despertar al instante al volver a esquiar (>= 25 m).
+    // CLAVE iOS: mantener distanceFilter = kCLDistanceFilterNone dentro de la estación evita
+    // que iOS suspenda el proceso al quedarte parado en colas/cafetería (lo que congelaba el latido
+    // y hacía pasar el marcador a "Última ubicación"). En descanso bajamos la precisión a 100 m
+    // y filtramos por software las subidas a Firebase (3 s esquiando / 30 s pausa / 75 s descanso).
     let targetAccuracy = resting ? kCLLocationAccuracyHundredMeters : kCLLocationAccuracyBest
-    let targetFilter: CLLocationDistance = resting ? 25 : 4
+    let targetFilter: CLLocationDistance = kCLDistanceFilterNone
     if mgr.desiredAccuracy != targetAccuracy {
       mgr.desiredAccuracy = targetAccuracy
     }
     if mgr.distanceFilter != targetFilter {
       mgr.distanceFilter = targetFilter
     }
+  }
+
+  /// Zona de aproximación: el iPhone ya entró en el geofence circular exterior de la estación
+  /// (parking/carretera de acceso), pero todavía no cruzó al perímetro estricto del plano 3D.
+  /// Mantiene vigilancia de bajo consumo SIN dormir el GPS y SIN subir todavía a Firebase,
+  /// para pasar a directo al instante en cuanto pise pistas sin abrir la app.
+  private func startApproachZoneWatch() {
+    let mgr = ensureLocationManager()
+    let status = mgr.authorizationStatus
+    guard status == .authorizedWhenInUse || status == .authorizedAlways else { return }
+
+    bgOutsideStreak = 0
+    bgInResort = false
+    bgInApproachZone = true
+    bgIsResting = false
+    stopBackgroundHeartbeatTimer()
+
+    mgr.allowsBackgroundLocationUpdates = true
+    mgr.showsBackgroundLocationIndicator = false
+    mgr.pausesLocationUpdatesAutomatically = false
+    mgr.activityType = .otherNavigation
+    mgr.desiredAccuracy = kCLLocationAccuracyHundredMeters
+    mgr.distanceFilter = 35
+    mgr.startUpdatingLocation()
+
+    if status == .authorizedAlways {
+      refreshResortGeofences(near: mgr.location, requestStates: false)
+    }
+    saveFriendBackgroundState()
   }
 
   private func startInResortTracking(resting: Bool) {
@@ -564,6 +651,7 @@ import UserNotifications
 
     bgOutsideStreak = 0
     bgInResort = true
+    bgInApproachZone = false
     bgIsResting = resting
     monitorLocationManager?.stopMonitoringSignificantLocationChanges()
 
@@ -579,19 +667,28 @@ import UserNotifications
       armMotionWakeGeofence(around: loc)
     }
     if status == .authorizedAlways {
-      refreshResortGeofences(near: bgLastUploadLoc ?? mgr.location)
+      refreshResortGeofences(near: bgLastUploadLoc ?? mgr.location, requestStates: false)
     }
     saveFriendBackgroundState()
   }
 
-  private func exitResortToLowPowerSleep(near refLoc: CLLocation?) {
+  private func exitResortToLowPowerSleep(near refLoc: CLLocation?, keepMotionWake: Bool = false) {
     bgInResort = false
+    bgInApproachZone = false
     bgIsResting = false
     bgOutsideStreak = 0
     bgStationaryAnchor = nil
     bgStationarySince = nil
     stopBackgroundHeartbeatTimer()
-    clearMotionWakeGeofence()
+
+    let anchorLoc = refLoc ?? bgLastUploadLoc ?? locationManager?.location
+    if keepMotionWake, let anchor = anchorLoc {
+      // Hotel/apartamento a pie de pistas: conserva geofence de 80 m para despertar al salir
+      // hacia pistas la mañana siguiente aunque no cruce el borde exterior de la estación.
+      armMotionWakeGeofence(around: anchor, force: true)
+    } else {
+      clearMotionWakeGeofence()
+    }
 
     if let mgr = locationManager {
       mgr.stopUpdatingLocation()
@@ -601,8 +698,9 @@ import UserNotifications
 
     let mon = ensureMonitorLocationManager()
     if bgEnabled && !bgDbUrl.isEmpty && !bgGroupCode.isEmpty && mon.authorizationStatus == .authorizedAlways {
-      refreshResortGeofences(near: refLoc ?? mon.location)
+      refreshResortGeofences(near: anchorLoc ?? mon.location, requestStates: !keepMotionWake)
       mon.startMonitoringSignificantLocationChanges()
+      mon.startMonitoringVisits()
     }
     saveFriendBackgroundState()
   }
@@ -616,7 +714,7 @@ import UserNotifications
     bgMemberName = rawName.isEmpty ? "Esquiador" : rawName
     let rawColor = ((args["colorHex"] as? String) ?? "#06B6D4").trimmingCharacters(in: .whitespacesAndNewlines)
     bgColorHex = rawColor.isEmpty ? "#06B6D4" : rawColor
-    bgInResort = (args["inResort"] as? Bool) ?? false
+    let requestedInResort = (args["inResort"] as? Bool) ?? false
     bgIsResting = (args["isRestingInResort"] as? Bool) ?? false
     if let rId = args["currentResortId"] as? String {
       bgCurrentResortId = rId.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -628,7 +726,6 @@ import UserNotifications
     if let raw = boundsJson, !raw.isEmpty {
       bgResortBounds = parseBoundsJson(raw)
     }
-    saveFriendBackgroundState(boundsJson: boundsJson)
 
     let mgr = ensureLocationManager()
     let status = mgr.authorizationStatus
@@ -636,28 +733,61 @@ import UserNotifications
 
     if !bgEnabled || bgDbUrl.isEmpty || bgGroupCode.isEmpty || !canTrack {
       bgInResort = false
+      bgInApproachZone = false
       stopBackgroundHeartbeatTimer()
       clearAllFriendGeofences()
       mgr.stopUpdatingLocation()
       mgr.allowsBackgroundLocationUpdates = false
       mgr.showsBackgroundLocationIndicator = false
-      saveFriendBackgroundState()
+      saveFriendBackgroundState(boundsJson: boundsJson)
       return
     }
 
-    if bgInResort {
-      startInResortTracking(resting: bgIsResting)
+    // Si Flutter envía inResort = false (p. ej. al bloquear la app antes de terminar el chequeo),
+    // comprobamos la última fijación nativa reciente para no apagar nunca una sesión dentro de pistas.
+    let latestLoc = mgr.location ?? monitorLocationManager?.location
+    let freshLoc: CLLocation?
+    if let loc = latestLoc, abs(loc.timestamp.timeIntervalSinceNow) < 600 {
+      freshLoc = loc
     } else {
-      exitResortToLowPowerSleep(near: mgr.location)
+      freshLoc = nil
+    }
+    let matchedInside = freshLoc.flatMap { loc in
+      bgResortBounds.first(where: {
+        $0.contains(lat: loc.coordinate.latitude, lon: loc.coordinate.longitude, extraMarginDeg: Self.inMapMarginDeg)
+      })
+    }
+    let matchedApproach = (matchedInside == nil) ? freshLoc.flatMap { loc in
+      bgResortBounds.first(where: { $0.containsApproach(loc: loc) })
+    } : nil
+
+    if requestedInResort || (matchedInside != nil && !isOvernightNow()) {
+      if let m = matchedInside {
+        bgCurrentResortId = m.id
+        bgCurrentResortName = m.name
+      }
+      saveFriendBackgroundState(boundsJson: boundsJson)
+      startInResortTracking(resting: bgIsResting)
+      if UIApplication.shared.applicationState != .active, let loc = freshLoc {
+        handleBackgroundLocationUpload(loc)
+      }
+    } else if matchedApproach != nil && !isOvernightNow() {
+      saveFriendBackgroundState(boundsJson: boundsJson)
+      startApproachZoneWatch()
+    } else {
+      saveFriendBackgroundState(boundsJson: boundsJson)
+      exitResortToLowPowerSleep(near: latestLoc, keepMotionWake: matchedInside != nil)
     }
   }
 
   private func startLocationUpdates(result: @escaping FlutterResult) {
     let manager = ensureLocationManager()
-    manager.desiredAccuracy = bgInResort && bgIsResting
-      ? kCLLocationAccuracyHundredMeters
-      : kCLLocationAccuracyBest
-    manager.distanceFilter = bgInResort && bgIsResting ? 25 : 4
+    if bgEnabled && bgInResort {
+      applyInResortAccuracy(resting: bgIsResting)
+    } else {
+      manager.desiredAccuracy = kCLLocationAccuracyBest
+      manager.distanceFilter = 4
+    }
     manager.pausesLocationUpdatesAutomatically = false
 
     let status = manager.authorizationStatus
@@ -685,9 +815,9 @@ import UserNotifications
   }
 
   private func stopLocationUpdates() {
-    // Si seguimos en una estación compartiendo ubicación con el grupo, NO apagamos la sesión
+    // Si seguimos en una estación o aproximación compartiendo con el grupo, NO apagamos la sesión
     // en segundo plano al cerrar la vista del mapa 3D.
-    if bgEnabled && bgInResort {
+    if bgEnabled && (bgInResort || bgInApproachZone) {
       pendingLocationResult = nil
       return
     }
@@ -743,9 +873,11 @@ import UserNotifications
   func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
     let status = manager.authorizationStatus
     if status == .authorizedAlways && bgEnabled && !bgResortBounds.isEmpty {
-      refreshResortGeofences(near: manager.location)
-      if !bgInResort {
-        ensureMonitorLocationManager().startMonitoringSignificantLocationChanges()
+      let mon = ensureMonitorLocationManager()
+      refreshResortGeofences(near: manager.location ?? mon.location, requestStates: !bgInResort)
+      mon.startMonitoringVisits()
+      if !bgInResort && !bgInApproachZone {
+        mon.startMonitoringSignificantLocationChanges()
       }
     }
     if let pendingBg = pendingBackgroundPermResult {
@@ -761,6 +893,7 @@ import UserNotifications
         if bgEnabled && bgInResort {
           manager.allowsBackgroundLocationUpdates = true
           manager.showsBackgroundLocationIndicator = true
+          applyInResortAccuracy(resting: bgIsResting)
           startBackgroundHeartbeatTimer()
         }
         manager.startUpdatingLocation()
@@ -789,6 +922,28 @@ import UserNotifications
     }
   }
 
+  func locationManager(_ manager: CLLocationManager, didDetermineState state: CLRegionState, for region: CLRegion) {
+    guard state == .inside,
+          bgEnabled,
+          !bgDbUrl.isEmpty,
+          !bgGroupCode.isEmpty,
+          region.identifier.hasPrefix(Self.resortRegionPrefix),
+          !isOvernightNow() else {
+      return
+    }
+    let resortId = String(region.identifier.dropFirst(Self.resortRegionPrefix.count))
+    if let matched = bgResortBounds.first(where: { $0.id == resortId }) {
+      bgCurrentResortId = matched.id
+      bgCurrentResortName = matched.name
+    }
+    if let loc = locationManager?.location ?? manager.location,
+       abs(loc.timestamp.timeIntervalSinceNow) < 180 {
+      handleBackgroundWakeLocation(loc)
+    } else if !bgInResort && !bgInApproachZone {
+      startApproachZoneWatch()
+    }
+  }
+
   func locationManager(_ manager: CLLocationManager, didEnterRegion region: CLRegion) {
     guard bgEnabled, !bgDbUrl.isEmpty, !bgGroupCode.isEmpty else { return }
     guard region.identifier.hasPrefix(Self.resortRegionPrefix), !isOvernightNow() else { return }
@@ -797,41 +952,56 @@ import UserNotifications
       bgCurrentResortId = matched.id
       bgCurrentResortName = matched.name
     }
-    startInResortTracking(resting: false)
-    if let loc = locationManager?.location ?? manager.location {
-      handleBackgroundLocationUpload(loc)
+    // Al entrar en el círculo exterior de la estación, entramos en vigilancia de aproximación
+    // (o directo si ya estamos dentro del plano 3D) para NO volver a dormir antes de llegar a pistas.
+    if let loc = locationManager?.location ?? manager.location,
+       abs(loc.timestamp.timeIntervalSinceNow) < 180 {
+      handleBackgroundWakeLocation(loc)
+    } else {
+      startApproachZoneWatch()
     }
   }
 
   func locationManager(_ manager: CLLocationManager, didExitRegion region: CLRegion) {
     guard bgEnabled, !bgDbUrl.isEmpty, !bgGroupCode.isEmpty else { return }
     if region.identifier == Self.motionWakeRegionId {
-      // El usuario se ha movido >80 m tras estar en cafetería o deslizar la app: reanuda directo
+      // El usuario se ha movido >80 m tras estar en cafetería, hotel o deslizar la app: reanuda directo
       if !isOvernightNow() {
-        startInResortTracking(resting: false)
-        if let loc = locationManager?.location ?? manager.location {
-          handleBackgroundLocationUpload(loc)
+        if let loc = locationManager?.location ?? manager.location,
+           abs(loc.timestamp.timeIntervalSinceNow) < 180 {
+          handleBackgroundWakeLocation(loc)
+        } else {
+          startApproachZoneWatch()
         }
       }
       return
     }
     if region.identifier.hasPrefix(Self.resortRegionPrefix) {
       if let loc = locationManager?.location ?? manager.location {
-        let stillInside = bgResortBounds.contains {
-          $0.contains(lat: loc.coordinate.latitude, lon: loc.coordinate.longitude, extraMarginDeg: 0.0032)
+        let stillNearAny = bgResortBounds.contains {
+          $0.contains(lat: loc.coordinate.latitude, lon: loc.coordinate.longitude, extraMarginDeg: Self.inMapMarginDeg) ||
+            $0.containsApproach(loc: loc)
         }
-        if !stillInside {
-          exitResortToLowPowerSleep(near: loc)
+        if !stillNearAny {
+          exitResortToLowPowerSleep(near: loc, keepMotionWake: false)
         }
       } else {
-        exitResortToLowPowerSleep(near: nil)
+        exitResortToLowPowerSleep(near: nil, keepMotionWake: false)
       }
     }
   }
 
+  func locationManager(_ manager: CLLocationManager, didVisit visit: CLVisit) {
+    guard bgEnabled, !bgDbUrl.isEmpty, !bgGroupCode.isEmpty, !isOvernightNow() else { return }
+    guard visit.departureDate == Date.distantFuture else { return }
+    guard CLLocationCoordinate2DIsValid(visit.coordinate) else { return }
+    let visitLoc = CLLocation(latitude: visit.coordinate.latitude, longitude: visit.coordinate.longitude)
+    handleBackgroundWakeLocation(visitLoc)
+  }
+
   func locationManagerDidPauseLocationUpdates(_ manager: CLLocationManager) {
     // Red de seguridad: si iOS llegara a pausar la ubicación, arma el geofence de movimiento
-    if bgEnabled && bgInResort, let loc = bgLastUploadLoc ?? manager.location {
+    if bgEnabled && (bgInResort || bgInApproachZone), let loc = bgLastUploadLoc ?? manager.location {
       armMotionWakeGeofence(around: loc, force: true)
     }
   }
@@ -860,7 +1030,7 @@ import UserNotifications
     if bgEnabled {
       if UIApplication.shared.applicationState != .active {
         handleBackgroundLocationUpload(loc)
-      } else if bgInResort && loc.horizontalAccuracy <= 45.0 {
+      } else if bgInResort && loc.horizontalAccuracy >= 0 && loc.horizontalAccuracy <= 45.0 {
         bgLastUploadLoc = loc
         if bgStationaryAnchor == nil {
           bgStationaryAnchor = loc
@@ -873,42 +1043,79 @@ import UserNotifications
 
   private func handleBackgroundWakeLocation(_ loc: CLLocation) {
     guard bgEnabled, !bgDbUrl.isEmpty, !bgGroupCode.isEmpty else { return }
-    refreshResortGeofences(near: loc)
+    refreshResortGeofences(near: loc, requestStates: false)
     if isOvernightNow() { return }
     let lat = loc.coordinate.latitude
     let lon = loc.coordinate.longitude
-    if let matched = bgResortBounds.first(where: { $0.contains(lat: lat, lon: lon) }) {
+    if let matched = bgResortBounds.first(where: {
+      $0.contains(lat: lat, lon: lon, extraMarginDeg: Self.inMapMarginDeg)
+    }) {
       bgCurrentResortId = matched.id
       bgCurrentResortName = matched.name
       startInResortTracking(resting: false)
-      bgLastUploadAt = Date()
       bgLastUploadLoc = loc
+      bgStationaryAnchor = loc
+      bgStationarySince = Date()
       uploadLocationToFirebase(loc: loc, resortId: matched.id, resortName: matched.name, clearStalePiste: true)
+    } else if bgResortBounds.contains(where: { $0.containsApproach(loc: loc) }) {
+      // Dentro del radio de aproximación de la estación: mantener despierto hasta cruzar al plano 3D
+      if !bgInResort {
+        startApproachZoneWatch()
+      }
     }
   }
 
   private func handleBackgroundLocationUpload(_ loc: CLLocation) {
     guard bgEnabled, !bgDbUrl.isEmpty, !bgGroupCode.isEmpty else { return }
+    guard loc.horizontalAccuracy >= 0 else { return }
     let now = Date()
-    // Descarta picos GPS ruidosos (>45 m) si ya tuvimos un fix reciente
-    if loc.horizontalAccuracy > 45.0, let lastAt = bgLastUploadAt, now.timeIntervalSince(lastAt) < 30.0 {
+    // Descarta picos GPS muy ruidosos (>65 m) si ya tuvimos un fix reciente
+    if loc.horizontalAccuracy > 65.0, let lastAt = bgLastUploadAt, now.timeIntervalSince(lastAt) < 30.0 {
       return
     }
 
     let lat = loc.coordinate.latitude
     let lon = loc.coordinate.longitude
-    let matched = bgResortBounds.first(where: { $0.contains(lat: lat, lon: lon, extraMarginDeg: 0.0032) })
-    if matched == nil || isOvernightNow() {
+    let matched = bgResortBounds.first(where: {
+      $0.contains(lat: lat, lon: lon, extraMarginDeg: Self.inMapMarginDeg)
+    })
+
+    if isOvernightNow() {
+      exitResortToLowPowerSleep(near: loc, keepMotionWake: matched != nil)
+      return
+    }
+
+    if matched == nil {
+      // Comprueba si seguimos dentro de la zona de aproximación (geofence circular exterior):
+      // NO apagar el GPS ni dormir todavía, así al llegar a pistas entra en directo sin abrir la app.
+      let inApproach = bgResortBounds.contains(where: { $0.containsApproach(loc: loc) })
+      if inApproach {
+        bgOutsideStreak = 0
+        if bgInResort || !bgInApproachZone {
+          startApproachZoneWatch()
+        }
+        return
+      }
       bgOutsideStreak += 1
-      if bgOutsideStreak >= 3 || isOvernightNow() {
-        exitResortToLowPowerSleep(near: loc)
+      if bgOutsideStreak >= 3 {
+        exitResortToLowPowerSleep(near: loc, keepMotionWake: false)
       }
       return
     }
 
+    guard let resort = matched else { return }
     bgOutsideStreak = 0
 
-    // Modo ahorro cafetería / parado (>= 4 min en < 20 m): precisión 100 m / 25 m y latido 90 s sin GPS
+    // Si veníamos de la zona de aproximación o dormidos, promociona de inmediato a tracking en directo
+    let justEnteredResort = !bgInResort
+    if justEnteredResort {
+      bgCurrentResortId = resort.id
+      bgCurrentResortName = resort.name
+      startInResortTracking(resting: false)
+    }
+
+    // Modo ahorro cafetería / parado (>= 4 min en < 20 m): precisión 100 m pero manteniendo
+    // distanceFilter = kCLDistanceFilterNone para que iOS no congele los latidos cada 75 s.
     var stillSec: TimeInterval = 0
     if let anchor = bgStationaryAnchor, let since = bgStationarySince {
       if loc.distance(from: anchor) >= 20.0 {
@@ -918,8 +1125,8 @@ import UserNotifications
         stillSec = 0
       } else {
         stillSec = now.timeIntervalSince(since)
-        if isAfterLiftsCloseNow() && stillSec >= 1200.0 {
-          exitResortToLowPowerSleep(near: loc)
+        if isAfterLiftsCloseNow() && stillSec >= 2100.0 {
+          exitResortToLowPowerSleep(near: loc, keepMotionWake: true)
           return
         }
       }
@@ -938,19 +1145,24 @@ import UserNotifications
     let elapsed = bgLastUploadAt != nil ? now.timeIntervalSince(bgLastUploadAt!) : 999.0
     let movedM = bgLastUploadLoc != nil ? loc.distance(from: bgLastUploadLoc!) : 999.0
     let requiredSec: TimeInterval
-    if nextResting {
-      requiredSec = movedM >= 20.0 ? 3.0 : 90.0
+    if justEnteredResort || bgLastUploadAt == nil {
+      requiredSec = 0.0
+    } else if nextResting {
+      requiredSec = movedM >= 20.0 ? 3.0 : 75.0
     } else if movedM >= 5.0 {
       requiredSec = 3.0
     } else {
       requiredSec = 30.0
     }
-    guard bgLastUploadAt == nil || elapsed >= requiredSec, let resort = matched else { return }
+    guard elapsed >= requiredSec else { return }
+
+    // Si acaba de fallar una subida por cobertura débil, espera solo 8 s antes de reintentar
+    if let lastFail = bgLastFailedUploadAt, now.timeIntervalSince(lastFail) < 8.0 {
+      return
+    }
 
     bgCurrentResortId = resort.id
     bgCurrentResortName = resort.name
-    bgLastUploadAt = now
-    bgLastUploadLoc = loc
     armMotionWakeGeofence(around: loc)
     uploadLocationToFirebase(
       loc: loc,
@@ -966,6 +1178,7 @@ import UserNotifications
     resortName: String,
     clearStalePiste: Bool
   ) {
+    if bgUploadInFlight { return }
     let cleanBase = bgDbUrl.hasSuffix("/") ? String(bgDbUrl.dropLast()) : bgDbUrl
     guard let url = URL(string: "\(cleanBase)/groups/\(bgGroupCode)/members/\(bgMemberId).json") else {
       return
@@ -994,6 +1207,8 @@ import UserNotifications
     req.httpBody = data
     req.timeoutInterval = 8
 
+    bgUploadInFlight = true
+
     // beginBackgroundTask evita que iOS congele la petición HTTPS a mitad al estar bloqueado
     var bgTaskId: UIBackgroundTaskIdentifier = .invalid
     bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "cota_friend_loc_upload") {
@@ -1003,8 +1218,19 @@ import UserNotifications
       }
     }
 
-    URLSession.shared.dataTask(with: req) { _, _, _ in
+    URLSession.shared.dataTask(with: req) { [weak self] _, response, error in
+      let ok = error == nil && ((response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false)
       DispatchQueue.main.async {
+        if let self = self {
+          self.bgUploadInFlight = false
+          if ok {
+            self.bgLastUploadAt = Date()
+            self.bgLastUploadLoc = loc
+            self.bgLastFailedUploadAt = nil
+          } else {
+            self.bgLastFailedUploadAt = Date()
+          }
+        }
         if bgTaskId != .invalid {
           UIApplication.shared.endBackgroundTask(bgTaskId)
           bgTaskId = .invalid
@@ -1078,7 +1304,7 @@ import UserNotifications
 
     var req = URLRequest(url: url)
     req.timeoutInterval = 180
-    req.setValue("COTA-Snow-App/1.4.16", forHTTPHeaderField: "User-Agent")
+    req.setValue("COTA-Snow-App/1.4.17", forHTTPHeaderField: "User-Agent")
     if url.host?.contains("api.github.com") == true {
       req.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
     }
@@ -1266,7 +1492,7 @@ import UserNotifications
     let repo = (defaults.string(forKey: "cota_ios_bg_repo") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     let slug = repo.isEmpty ? "Aisasii12/cota-snow-tracker" : repo
     let token = (defaults.string(forKey: "cota_ios_bg_token") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.16"
+    let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.17"
 
     guard let url = URL(string: "https://api.github.com/repos/\(slug)/releases/latest") else {
       task.setTaskCompleted(success: false)

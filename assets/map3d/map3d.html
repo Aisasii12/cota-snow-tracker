@@ -109,6 +109,12 @@
       user-select: none;
       z-index: 15;
       pointer-events: auto;
+      transition: opacity 0.16s ease;
+    }
+
+    .friend-marker.terrain-pending {
+      opacity: 0;
+      pointer-events: none;
     }
 
     .friend-marker.selected {
@@ -262,7 +268,6 @@
       let showLifts = true;
       let liftFilter = 'all';        // 'all' | 'open' | 'closed'
       let visiblePois = new Set(['wc', 'cafe', 'rental', 'school', 'parking', 'medical']);
-      let poiMarkers = [];
       let selectedPisteId = null;
       let selectedLiftId = null;
       let selectedPoiId = null;
@@ -285,8 +290,105 @@
       let lastEmittedDemKey = '';
       let userMovedCamera = false;
       let didTerrainRecenter = false;
+      let terrainReady = false;
+      let initialRevealTimer = null;
 
       const POI_CODE = { wc: 'WC', cafe: 'CF', rental: 'AL', school: 'ES', parking: 'P', medical: '+' };
+      const POI_TYPES = ['wc', 'cafe', 'rental', 'school', 'parking', 'medical', 'other'];
+
+      function createPoiSpriteImageData(label, variant) {
+        const size = variant === 'sel' ? 72 : 60;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const cx = size / 2;
+        const cy = size / 2;
+        const r = variant === 'sel' ? 28 : 22;
+
+        ctx.clearRect(0, 0, size, size);
+
+        // Halo exterior cian cuando está seleccionado
+        if (variant === 'sel') {
+          ctx.beginPath();
+          ctx.arc(cx, cy, r + 5, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(56, 189, 248, 0.45)';
+          ctx.fill();
+        }
+
+        // Sombra sutil debajo de la chapa
+        ctx.save();
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.58)';
+        ctx.shadowBlur = 8;
+        ctx.shadowOffsetY = 3;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fillStyle = (variant === 'dark') ? '#09090b' : '#ffffff';
+        ctx.fill();
+        ctx.restore();
+
+        // Borde nítido
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.lineWidth = variant === 'sel' ? 4.2 : 3.4;
+        ctx.strokeStyle = (variant === 'dark')
+          ? 'rgba(255, 255, 255, 0.90)'
+          : '#09090b';
+        ctx.stroke();
+
+        // Código tipográfico minimalista centrado
+        ctx.fillStyle = (variant === 'dark') ? '#fafafa' : '#09090b';
+        ctx.font = (variant === 'sel' ? '800 20px ' : '800 17px ') + 'ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, cx, cy + 1);
+
+        const img = ctx.getImageData(0, 0, size, size);
+        return { width: size, height: size, data: img.data };
+      }
+
+      function registerPoiSprites() {
+        if (!map) return;
+        for (const t of POI_TYPES) {
+          const code = POI_CODE[t] || '•';
+          for (const variant of ['dark', 'light', 'sel']) {
+            const name = 'poi-' + variant + '-' + t;
+            if (!map.hasImage(name)) {
+              try {
+                map.addImage(name, createPoiSpriteImageData(code, variant), { pixelRatio: 2 });
+              } catch (_) { }
+            }
+          }
+        }
+      }
+
+      function buildPoisGeoJson() {
+        if (!currentData) return { type: 'FeatureCollection', features: [] };
+        const features = [];
+        for (const poi of (currentData.pois || [])) {
+          if (!visiblePois.has(poi.t)) continue;
+          if (!isFinite(poi.x) || !isFinite(poi.y)) continue;
+          const tKey = POI_CODE[poi.t] ? poi.t : 'other';
+          const isSel = selectedPoiId === poi.id;
+          const icon = isSel
+            ? ('poi-sel-' + tKey)
+            : ((isDarkTheme ? 'poi-dark-' : 'poi-light-') + tKey);
+          features.push({
+            type: 'Feature',
+            properties: {
+              id: String(poi.id),
+              t: String(poi.t || 'cafe'),
+              n: String(poi.n || 'Servicio'),
+              x: Number(poi.x),
+              y: Number(poi.y),
+              selected: isSel,
+              icon
+            },
+            geometry: { type: 'Point', coordinates: [Number(poi.x), Number(poi.y)] }
+          });
+        }
+        return { type: 'FeatureCollection', features };
+      }
 
       function notifyFlutter(payload) {
         try {
@@ -593,10 +695,12 @@
       function syncMarkersToTerrain() {
         if (!map) return;
         for (const mk of friendMarkers) {
-          try { mk.setLngLat(mk.getLngLat()); } catch (_) { }
-        }
-        for (const mk of poiMarkers) {
-          try { mk.setLngLat(mk.getLngLat()); } catch (_) { }
+          try {
+            mk.setLngLat(mk.getLngLat());
+            if (terrainReady && mk.getElement) {
+              mk.getElement().classList.remove('terrain-pending');
+            }
+          } catch (_) { }
         }
         emitDemAltitudesIfReady();
       }
@@ -607,6 +711,50 @@
           markerSyncTimer = null;
           syncMarkersToTerrain();
         }, 120);
+      }
+
+      function hasLoadedDemElevation() {
+        if (!map || !map.terrain || !resortBounds) return false;
+        try {
+          const pts = [
+            [resortBounds.pCx, resortBounds.pCy],
+            [resortBounds.cx, resortBounds.cy]
+          ];
+          for (const [lon, lat] of pts) {
+            const elev = map.terrain.getElevationForLngLatZoom(
+              new maplibregl.LngLat(lon, lat),
+              map.transform.tileZoom
+            );
+            if (isFinite(elev) && elev > 20) return true;
+          }
+        } catch (_) { }
+        return false;
+      }
+
+      function revealMapReady(fromDem) {
+        if (terrainReady) return;
+        terrainReady = true;
+        if (initialRevealTimer) {
+          clearTimeout(initialRevealTimer);
+          initialRevealTimer = null;
+        }
+        if (fromDem && map && !userMovedCamera && !didTerrainRecenter && resortBounds) {
+          didTerrainRecenter = true;
+          map.jumpTo({
+            center: [resortBounds.pCx, resortBounds.pCy],
+            zoom: computedFitZoom,
+            pitch: is3DMode ? 48 : 0,
+            bearing: resortBounds.uphillBearing
+          });
+        }
+        if (map && map.getLayer('pois-layer')) {
+          try {
+            map.setPaintProperty('pois-layer', 'icon-opacity', 1);
+          } catch (_) { }
+        }
+        syncMarkersToTerrain();
+        const el = document.getElementById('loading');
+        if (el) el.classList.add('hidden');
       }
 
       function buildStyle(includeTerrain = true) {
@@ -656,6 +804,7 @@
           'resort-mask': { type: 'geojson', data: buildOutsideMaskGeoJson(resortBounds) },
           'pistes': { type: 'geojson', data: buildPistesGeoJson() },
           'lifts': { type: 'geojson', data: buildLiftsGeoJson() },
+          'pois': { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
           'friends-ground': { type: 'geojson', data: buildFriendsGroundGeoJson() },
           'user-gps': { type: 'geojson', data: buildUserGpsGeoJson() }
         };
@@ -974,6 +1123,26 @@
               'circle-stroke-color': '#ffffff',
               'circle-pitch-alignment': 'map'
             }
+          },
+          // Servicios (POIs) renderizados directamente en WebGL sobre el relieve 3D:
+          // se proyectan siempre a la altura exacta del DEM sin aparecer desplazados ni saltar al cargar.
+          {
+            id: 'pois-layer',
+            type: 'symbol',
+            source: 'pois',
+            layout: {
+              'icon-image': ['get', 'icon'],
+              'icon-allow-overlap': true,
+              'icon-ignore-placement': true,
+              'icon-pitch-alignment': 'viewport',
+              'icon-rotation-alignment': 'viewport',
+              'icon-anchor': 'center',
+              'symbol-sort-key': ['case', ['get', 'selected'], 2, 1]
+            },
+            paint: {
+              'icon-opacity': terrainReady ? 1 : 0,
+              'icon-opacity-transition': { duration: 160 }
+            }
           }
         ];
 
@@ -1024,7 +1193,7 @@
           );
         }
 
-        rebuildPoiMarkers();
+        updatePoisSource();
       }
 
       function applyActiveGpsFilters() {
@@ -1039,39 +1208,17 @@
         }
       }
 
-      function rebuildPoiMarkers() {
-        for (const m of poiMarkers) m.remove();
-        poiMarkers = [];
+      function updatePoisSource() {
         if (!map || !currentData) return;
-
-        for (const poi of (currentData.pois || [])) {
-          if (!visiblePois.has(poi.t)) continue;
-          const el = document.createElement('div');
-          el.className = 'poi-marker' + (!isDarkTheme ? ' light' : '') + (selectedPoiId === poi.id ? ' selected' : '');
-          el.textContent = POI_CODE[poi.t] || '•';
-          el.addEventListener('click', (ev) => {
-            ev.stopPropagation();
-            selectedPoiId = poi.id;
-            selectedPisteId = null;
-            selectedLiftId = null;
-            if (map.getLayer('pistes-selected')) {
-              map.setFilter('pistes-selected', ['==', ['get', 'id'], '__none__']);
-            }
-            if (map.getLayer('lifts-selected')) {
-              map.setFilter('lifts-selected', ['==', ['get', 'id'], '__none__']);
-            }
-            rebuildPoiMarkers();
-            notifyFlutter({ type: 'poi', poi });
-          });
-          const marker = new maplibregl.Marker({
-            element: el,
-            anchor: 'center',
-            subpixelPositioning: true,
-            opacityWhenCovered: '0.28'
-          })
-            .setLngLat([poi.x, poi.y])
-            .addTo(map);
-          poiMarkers.push(marker);
+        registerPoiSprites();
+        const poiSrc = map.getSource('pois');
+        if (poiSrc) {
+          poiSrc.setData(buildPoisGeoJson());
+        }
+        if (map.getLayer('pois-layer')) {
+          try {
+            map.setPaintProperty('pois-layer', 'icon-opacity', terrainReady ? 1 : 0);
+          } catch (_) { }
         }
       }
 
@@ -1175,7 +1322,8 @@
           const root = document.createElement('div');
           root.className = 'friend-marker' +
             (isLive ? '' : ' stale') +
-            (selectedFriendId === f.id ? ' selected' : '');
+            (selectedFriendId === f.id ? ' selected' : '') +
+            (!terrainReady ? ' terrain-pending' : '');
 
           const lbl = document.createElement('div');
           lbl.className = 'friend-label';
@@ -1224,7 +1372,7 @@
             if (map.getLayer('lifts-selected')) {
               map.setFilter('lifts-selected', ['==', ['get', 'id'], '__none__']);
             }
-            rebuildPoiMarkers();
+            updatePoisSource();
             renderFriendMarkers();
             notifyFlutter({ type: 'friend', memberId: f.id });
           });
@@ -1244,6 +1392,41 @@
 
       function wireInteractions() {
         map.on('click', (e) => {
+          // 1. Prioridad máxima a los marcadores de servicios (POIs) con zona táctil cómoda
+          if (map.getLayer('pois-layer')) {
+            const pad = 14;
+            const poiFeats = map.queryRenderedFeatures(
+              [[e.point.x - pad, e.point.y - pad], [e.point.x + pad, e.point.y + pad]],
+              { layers: ['pois-layer'] }
+            );
+            if (poiFeats && poiFeats.length) {
+              const props = poiFeats[0].properties;
+              selectedPoiId = String(props.id || '');
+              selectedPisteId = null;
+              selectedLiftId = null;
+              selectedFriendId = null;
+              if (map.getLayer('pistes-selected')) {
+                map.setFilter('pistes-selected', ['==', ['get', 'id'], '__none__']);
+              }
+              if (map.getLayer('lifts-selected')) {
+                map.setFilter('lifts-selected', ['==', ['get', 'id'], '__none__']);
+              }
+              updatePoisSource();
+              renderFriendMarkers();
+              notifyFlutter({
+                type: 'poi',
+                poi: {
+                  id: String(props.id || ''),
+                  t: String(props.t || 'cafe'),
+                  n: String(props.n || 'Servicio'),
+                  x: Number(props.x),
+                  y: Number(props.y)
+                }
+              });
+              return;
+            }
+          }
+
           const layersToQuery = [];
           if (map.getLayer('lifts-hit')) layersToQuery.push('lifts-hit');
           if (map.getLayer('pistes-hit')) layersToQuery.push('pistes-hit');
@@ -1265,7 +1448,7 @@
             if (map.getLayer('pistes-selected')) {
               map.setFilter('pistes-selected', ['==', ['get', 'id'], '__none__']);
             }
-            rebuildPoiMarkers();
+            updatePoisSource();
             notifyFlutter({
               type: 'lift',
               lift: {
@@ -1291,7 +1474,7 @@
             if (map.getLayer('lifts-selected')) {
               map.setFilter('lifts-selected', ['==', ['get', 'id'], '__none__']);
             }
-            rebuildPoiMarkers();
+            updatePoisSource();
             notifyFlutter({
               type: 'piste',
               piste: {
@@ -1315,7 +1498,7 @@
           if (map.getLayer('lifts-selected')) {
             map.setFilter('lifts-selected', ['==', ['get', 'id'], '__none__']);
           }
-          rebuildPoiMarkers();
+          updatePoisSource();
           renderFriendMarkers();
           notifyFlutter({ type: 'clear' });
         });
@@ -1334,6 +1517,7 @@
           activeGpsId = null;
           userMovedCamera = false;
           didTerrainRecenter = false;
+          terrainReady = false;
         }
         isDarkTheme = currentData.isDark !== false;
         is3DMode = currentData.is3D !== false;
@@ -1381,30 +1565,41 @@
 
           map.on('sourcedata', (ev) => {
             if (ev && ev.sourceId === 'terrarium-dem' && ev.isSourceLoaded) {
-              scheduleMarkerTerrainSync();
-              // Re-centra una única vez sobre las pistas tras recibir la altura real del DEM
-              // para que el relieve de 2.000 m no desplace las pistas hacia arriba ni al lateral.
-              if (!userMovedCamera && !didTerrainRecenter && resortBounds && map.terrain) {
-                const elev = map.terrain.getElevationForLngLatZoom(
-                  new maplibregl.LngLat(resortBounds.pCx, resortBounds.pCy),
-                  map.transform.tileZoom
-                );
-                if (isFinite(elev) && elev > 20) {
+              if (!terrainReady && hasLoadedDemElevation()) {
+                revealMapReady(true);
+              } else {
+                scheduleMarkerTerrainSync();
+                if (!userMovedCamera && !didTerrainRecenter && hasLoadedDemElevation() && resortBounds) {
                   didTerrainRecenter = true;
-                  map.easeTo({
+                  map.jumpTo({
                     center: [resortBounds.pCx, resortBounds.pCy],
                     zoom: computedFitZoom,
                     pitch: is3DMode ? 48 : 0,
-                    bearing: resortBounds.uphillBearing,
-                    duration: 240
+                    bearing: resortBounds.uphillBearing
                   });
                 }
               }
             }
           });
 
+          map.on('render', () => {
+            if (!terrainReady && hasLoadedDemElevation()) {
+              revealMapReady(true);
+            }
+          });
+
           map.on('idle', () => {
-            syncMarkersToTerrain();
+            if (!terrainReady) {
+              revealMapReady(hasLoadedDemElevation());
+            } else {
+              syncMarkersToTerrain();
+            }
+          });
+
+          map.on('styleimagemissing', (ev) => {
+            if (ev && typeof ev.id === 'string' && ev.id.startsWith('poi-')) {
+              registerPoiSprites();
+            }
           });
 
           map.on('webglcontextlost', (ev) => {
@@ -1419,36 +1614,47 @@
             reloadStylePreservingOverlays(true);
           });
 
-          const finishInitialLoad = () => {
-            const el = document.getElementById('loading');
-            if (el) el.classList.add('hidden');
-          };
-
-          // Montamos servicios (POIs), amigos, tu ubicación e interacciones en style.load
-          // (instantáneo <50 ms) sin esperar a que descarguen todos los tiles remotos.
+          // Montamos capas vectoriales + sprites POI en style.load, pero esperamos a la primera
+          // altura DEM real (o tope de 1.4 s si offline sin DEM) antes de revelar marcadores y
+          // ocultar #loading, evitando que los servicios salgan a 0 m y salten al recolocarse.
           let initialWired = false;
           const mountOverlaysNow = () => {
             if (initialWired) return;
             initialWired = true;
+            registerPoiSprites();
             applyResortConstraints(true, false);
             applyGeoJsonData();
             renderUserMarker();
             renderFriendMarkers();
             wireInteractions();
-            finishInitialLoad();
             notifyFlutter({ type: 'ready' });
+            if (!is3DMode || hasLoadedDemElevation()) {
+              revealMapReady(hasLoadedDemElevation());
+            } else {
+              if (initialRevealTimer) clearTimeout(initialRevealTimer);
+              initialRevealTimer = setTimeout(() => revealMapReady(false), 1400);
+            }
           };
 
           map.once('style.load', mountOverlaysNow);
           map.on('load', mountOverlaysNow);
 
-          // Respaldo para entornos muy lentos
-          setTimeout(finishInitialLoad, 1400);
+          // Respaldo absoluto para entornos sin conectividad
+          setTimeout(() => revealMapReady(false), 2200);
         } else {
+          if (!sameResort) {
+            const el = document.getElementById('loading');
+            if (el) el.classList.remove('hidden');
+            if (initialRevealTimer) clearTimeout(initialRevealTimer);
+            initialRevealTimer = setTimeout(() => revealMapReady(false), 1400);
+          }
           applyResortConstraints(!sameResort, !sameResort);
           applyGeoJsonData();
           renderUserMarker();
           renderFriendMarkers();
+          if (sameResort || !is3DMode || hasLoadedDemElevation()) {
+            revealMapReady(hasLoadedDemElevation());
+          }
         }
       };
 
@@ -1492,7 +1698,7 @@
         if (map.getLayer('lifts-selected')) {
           map.setFilter('lifts-selected', ['==', ['get', 'id'], '__none__']);
         }
-        rebuildPoiMarkers();
+        updatePoisSource();
         let minX = 180, maxX = -180, minY = 90, maxY = -90;
         for (const [x, y] of allPts) {
           if (x < minX) minX = x;
@@ -1524,7 +1730,7 @@
         if (map.getLayer('pistes-selected')) {
           map.setFilter('pistes-selected', ['==', ['get', 'id'], '__none__']);
         }
-        rebuildPoiMarkers();
+        updatePoisSource();
         const mid = l.c[Math.floor(l.c.length / 2)];
         userMovedCamera = true;
         didTerrainRecenter = true;
@@ -1593,7 +1799,7 @@
         if (map.getLayer('lifts-selected')) {
           map.setFilter('lifts-selected', ['==', ['get', 'id'], '__none__']);
         }
-        rebuildPoiMarkers();
+        updatePoisSource();
         renderFriendMarkers();
         userMovedCamera = true;
         didTerrainRecenter = true;
@@ -1650,6 +1856,7 @@
         map.once('style.load', () => {
           clearTimeout(unlockTimer);
           isReloadingStyle = false;
+          registerPoiSprites();
           map.jumpTo({ center, zoom, pitch, bearing });
           applyGeoJsonData();
           renderUserMarker();

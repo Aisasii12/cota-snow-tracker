@@ -18,6 +18,59 @@ class ElevationWeatherCard extends StatefulWidget {
     this.onRetryHourly,
   });
 
+  static bool isSnowCode(int code) =>
+      code == 71 || code == 73 || code == 75 || code == 77 || code == 85 || code == 86;
+
+  static String visibilityCategory(double km, int weatherCode, {int cloudCoverPct = 100}) {
+    if (weatherCode == 45 ||
+        weatherCode == 48 ||
+        (km < 0.8 && (cloudCoverPct >= 75 || isSnowCode(weatherCode)))) {
+      return 'Muy baja';
+    }
+    if (km < 2.0 && (cloudCoverPct >= 70 || isSnowCode(weatherCode))) return 'Reducida';
+    if (km < 5.0) return 'Moderada';
+    if (km < 10.0) return 'Buena';
+    return 'Excelente';
+  }
+
+  static String skyConditionLabel(int cloudCoverPct, double visKm, int weatherCode) {
+    if (weatherCode == 45 ||
+        weatherCode == 48 ||
+        (!isSnowCode(weatherCode) && visKm < 0.8 && cloudCoverPct >= 75)) {
+      return 'Niebla densa';
+    }
+    if (!isSnowCode(weatherCode) && visKm < 1.0 && cloudCoverPct >= 75) return 'Niebla';
+    if (isSnowCode(weatherCode) && visKm < 2.0) return 'Visibilidad reducida por nieve';
+    if (visKm < 2.0 && cloudCoverPct >= 70) return 'Bruma';
+    if (cloudCoverPct >= 85) return 'Muy nublado';
+    if (cloudCoverPct >= 55) return 'Nublado';
+    if (cloudCoverPct >= 25) return 'Poco nublado';
+    return 'Despejado';
+  }
+
+  static String hourlyConditionTitle(HourlyElevationPoint pt) {
+    if (pt.snowfallCm >= 1.5 || pt.weatherCode == 75 || pt.weatherCode == 86) {
+      return 'Nevada intensa';
+    }
+    if (pt.snowfallCm >= 0.1 || isSnowCode(pt.weatherCode)) {
+      return 'Nieve';
+    }
+    if (pt.weatherCode == 45 ||
+        pt.weatherCode == 48 ||
+        (pt.visibilityKm < 0.8 && pt.cloudCoverPct >= 75)) {
+      return 'Niebla densa';
+    }
+    if (pt.visibilityKm < 1.0 && pt.cloudCoverPct >= 75) {
+      return 'Niebla';
+    }
+    if ((pt.weatherCode >= 51 && pt.weatherCode <= 67) ||
+        (pt.weatherCode >= 80 && pt.weatherCode <= 82)) {
+      return 'Lluvia o aguanieve';
+    }
+    if (pt.weatherCode >= 95) return 'Tormenta';
+    return skyConditionLabel(pt.cloudCoverPct, pt.visibilityKm, pt.weatherCode);
+  }
+
   @override
   State<ElevationWeatherCard> createState() => _ElevationWeatherCardState();
 }
@@ -82,13 +135,13 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
     return '+${cm.round()} cm';
   }
 
-  IconData _wmoIcon(int code, double snowCm, double visKm) {
-    if (snowCm >= 0.4 || code == 71 || code == 73 || code == 75 || code == 77 || code == 85 || code == 86) {
+  IconData _wmoIcon(int code, double snowCm, double visKm, int cloudCoverPct) {
+    if (snowCm >= 0.1 || code == 71 || code == 73 || code == 75 || code == 77 || code == 85 || code == 86) {
       return snowCm >= 1.5 || code == 75 || code == 86
           ? Icons.cloudy_snowing
           : Icons.ac_unit_rounded;
     }
-    if (visKm < 1.2 || code == 45 || code == 48) {
+    if (code == 45 || code == 48 || (visKm < 1.0 && cloudCoverPct >= 75)) {
       return Icons.foggy;
     }
     if (code == 0 || code == 1) return Icons.wb_sunny_outlined;
@@ -100,44 +153,14 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
     return Icons.cloud_outlined;
   }
 
-  static String visibilityCategory(double km, int weatherCode) {
-    if (km < 0.8 || weatherCode == 45 || weatherCode == 48) return 'Muy baja';
-    if (km < 2.5) return 'Reducida';
-    if (km < 5.0) return 'Moderada';
-    if (km < 10.0) return 'Buena';
-    return 'Excelente';
-  }
+  static String visibilityCategory(double km, int weatherCode, {int cloudCoverPct = 100}) =>
+      ElevationWeatherCard.visibilityCategory(km, weatherCode, cloudCoverPct: cloudCoverPct);
 
-  static String skyConditionLabel(int cloudCoverPct, double visKm, int weatherCode) {
-    if (visKm < 0.8 || weatherCode == 45 || weatherCode == 48) return 'Niebla densa';
-    if (visKm < 2.5) return 'Bruma o niebla';
-    if (cloudCoverPct >= 85) return 'Muy nublado';
-    if (cloudCoverPct >= 55) return 'Nublado';
-    if (cloudCoverPct >= 25) return 'Poco nublado';
-    return 'Despejado';
-  }
+  static String skyConditionLabel(int cloudCoverPct, double visKm, int weatherCode) =>
+      ElevationWeatherCard.skyConditionLabel(cloudCoverPct, visKm, weatherCode);
 
-  static String hourlyConditionTitle(HourlyElevationPoint pt) {
-    if (pt.snowfallCm >= 1.5 || pt.weatherCode == 75 || pt.weatherCode == 86) {
-      return 'Nevada intensa';
-    }
-    if (pt.snowfallCm >= 0.3 ||
-        pt.weatherCode == 71 ||
-        pt.weatherCode == 73 ||
-        pt.weatherCode == 77 ||
-        pt.weatherCode == 85) {
-      return 'Nieve';
-    }
-    if (pt.visibilityKm < 0.8 || pt.weatherCode == 45 || pt.weatherCode == 48) {
-      return 'Niebla densa';
-    }
-    if ((pt.weatherCode >= 51 && pt.weatherCode <= 67) ||
-        (pt.weatherCode >= 80 && pt.weatherCode <= 82)) {
-      return 'Lluvia o aguanieve';
-    }
-    if (pt.weatherCode >= 95) return 'Tormenta';
-    return skyConditionLabel(pt.cloudCoverPct, pt.visibilityKm, pt.weatherCode);
-  }
+  static String hourlyConditionTitle(HourlyElevationPoint pt) =>
+      ElevationWeatherCard.hourlyConditionTitle(pt);
 
   String _formatHourLabel(HourlyElevationPoint pt, int idx) {
     if (idx == 0) return 'Ahora';
@@ -153,7 +176,11 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
     final hasHighWind = band.windRiskLevel == 'high';
     final hasModWind = band.windRiskLevel == 'moderate';
     final hasFog = band.hasFogWarning;
-    final visText = visibilityCategory(band.visibilityKm, band.weatherCode);
+    final visText = visibilityCategory(
+      band.visibilityKm,
+      band.weatherCode,
+      cloudCoverPct: band.cloudCoverPct,
+    );
     final skyText = skyConditionLabel(band.cloudCoverPct, band.visibilityKm, band.weatherCode);
 
     final selectedHour = (_selectedHourIdx != null &&
@@ -278,8 +305,8 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
                     icon: Icons.foggy,
                     text: band.visibilityKm < 0.8 || band.weatherCode == 45 || band.weatherCode == 48
                         ? 'Niebla densa · Visibilidad muy baja'
-                        : 'Visibilidad reducida',
-                    strong: band.visibilityKm < 0.8,
+                        : 'Niebla · Visibilidad reducida',
+                    strong: band.visibilityKm < 0.8 || band.weatherCode == 45 || band.weatherCode == 48,
                   ),
               ],
             ),
@@ -632,7 +659,7 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
             ),
             const SizedBox(height: 6),
             Icon(
-              _wmoIcon(pt.weatherCode, pt.snowfallCm, pt.visibilityKm),
+              _wmoIcon(pt.weatherCode, pt.snowfallCm, pt.visibilityKm, pt.cloudCoverPct),
               size: 16,
               color: isSelected ? p.accentInk : p.textPrimary,
             ),
@@ -674,7 +701,11 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
     final p = context.cota;
     final hh = '${pt.hour.toString().padLeft(2, '0')}:00';
     final condTitle = hourlyConditionTitle(pt);
-    final visText = visibilityCategory(pt.visibilityKm, pt.weatherCode);
+    final visText = visibilityCategory(
+      pt.visibilityKm,
+      pt.weatherCode,
+      cloudCoverPct: pt.cloudCoverPct,
+    );
     final skyText = skyConditionLabel(pt.cloudCoverPct, pt.visibilityKm, pt.weatherCode);
     final hasSnow = pt.snowfallCm >= 0.1;
 
@@ -692,7 +723,7 @@ class _ElevationWeatherCardState extends State<ElevationWeatherCard> {
           Row(
             children: [
               Icon(
-                _wmoIcon(pt.weatherCode, pt.snowfallCm, pt.visibilityKm),
+                _wmoIcon(pt.weatherCode, pt.snowfallCm, pt.visibilityKm, pt.cloudCoverPct),
                 size: 18,
                 color: p.textPrimary,
               ),

@@ -27,6 +27,8 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
 
   SharedPreferences? _prefs;
   Timer? _liveTimer;
+  Timer? _syncRetryTimer;
+  int _consecutiveSyncFailures = 0;
 
   bool isLoaded = false;
   bool isSyncing = false;
@@ -461,6 +463,8 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     } else if (state == AppLifecycleState.paused) {
       friendGroupService.onAppPaused();
       _liveTimer?.cancel();
+      _syncRetryTimer?.cancel();
+      _syncRetryTimer = null;
     }
   }
 
@@ -575,39 +579,84 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  void _scheduleQuickSyncRetry() {
+    _syncRetryTimer?.cancel();
+    _syncRetryTimer = null;
+    if (_consecutiveSyncFailures <= 0 || _consecutiveSyncFailures > 3) return;
+    final delaySec = _consecutiveSyncFailures == 1
+        ? 10
+        : (_consecutiveSyncFailures == 2 ? 20 : 35);
+    _syncRetryTimer = Timer(Duration(seconds: delaySec), () {
+      _syncRetryTimer = null;
+      if (!isLiveConnected && !isSyncing) {
+        unawaited(syncNow(silent: true));
+      }
+    });
+  }
+
   Future<bool> syncNow({bool silent = false}) async {
     if (isSyncing) return isLiveConnected;
     isSyncing = true;
+    _syncRetryTimer?.cancel();
+    _syncRetryTimer = null;
     if (!silent) notifyListeners();
 
-    // Lanza en paralelo los forfaits diarios (GitHub + tarifas dinámicas FGC en directo)
-    // para que la portada actualice precios al instante sin esperar al resto de APIs.
-    unawaited(_refreshAllLiveDynamicForfaits(force: !silent));
-    await Future.wait([
-      _syncRemoteDailyHistory(),
-      _syncRemoteDailyForfaits(force: !silent),
-    ]);
-    final res = await weatherService.refreshAll(
-      resorts,
-      allDailyLogs: _dailyHistoryLog,
-      forceWeather: !silent,
+    WeatherSyncResult res = WeatherSyncResult(
+      live: false,
+      timestamp: DateTime.now(),
     );
-    isSyncing = false;
-    isLiveConnected = res.live;
-    isSnowReportsLive = res.snowReportsLive;
-    updatedSnowReportsCount = res.updatedSnowReports;
-    lastSyncedAt = res.timestamp;
 
-    if (res.live) {
-      _recordTodaySnapshots();
-      _captureRealLastSnowfalls();
-      _captureResortStatuses();
-      _captureCachedResortsState();
-      await _evaluateAlertTransitions();
+    try {
+      // Lanza en paralelo los forfaits diarios (GitHub + tarifas dinámicas FGC en directo)
+      // para que nunca bloqueen ni retrasen el refresco principal de partes y meteo.
+      unawaited(_refreshAllLiveDynamicForfaits(force: !silent));
+      unawaited(_syncRemoteDailyForfaits(force: !silent));
+      await _syncRemoteDailyHistory()
+          .timeout(const Duration(seconds: 7))
+          .catchError((_) {});
+
+      res = await weatherService
+          .refreshAll(
+            resorts,
+            allDailyLogs: _dailyHistoryLog,
+            forceWeather: !silent,
+          )
+          .timeout(
+            const Duration(seconds: 28),
+            onTimeout: () => WeatherSyncResult(
+              live: false,
+              timestamp: DateTime.now(),
+              error: 'Timeout de sincronización',
+            ),
+          );
+
+      isLiveConnected = res.live;
+      isSnowReportsLive = res.snowReportsLive;
+      updatedSnowReportsCount = res.updatedSnowReports;
+      if (res.live) {
+        lastSyncedAt = res.timestamp;
+        _consecutiveSyncFailures = 0;
+        _recordTodaySnapshots();
+        _captureRealLastSnowfalls();
+        _captureResortStatuses();
+        _captureCachedResortsState();
+        await _evaluateAlertTransitions();
+      } else {
+        _consecutiveSyncFailures++;
+      }
+
+      await _persist();
+    } catch (_) {
+      isLiveConnected = false;
+      _consecutiveSyncFailures++;
+    } finally {
+      isSyncing = false;
+      notifyListeners();
     }
 
-    await _persist();
-    notifyListeners();
+    if (!isLiveConnected) {
+      _scheduleQuickSyncRetry();
+    }
 
     // Enriquecimiento en segundo plano para tarjetas (km estimados con pistas reales,
     // espesor mínimo real y feed oficial FGC) para que no salten cifras al abrir detalles.
@@ -631,10 +680,10 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
             await _persist();
             notifyListeners();
           }
-        }),
+        }).catchError((_) {}),
       );
     }
-    return res.live;
+    return isLiveConnected;
   }
 
   void _recordTodaySnapshots() {
@@ -1416,6 +1465,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _liveTimer?.cancel();
+    _syncRetryTimer?.cancel();
     friendGroupService.removeListener(notifyListeners);
     friendGroupService.dispose();
     notificationService.dispose();

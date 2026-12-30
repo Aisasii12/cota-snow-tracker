@@ -289,7 +289,7 @@ class FriendGroupService extends ChangeNotifier {
     bool isStationaryAfterSki = false,
   }) {
     final t = now ?? DateTime.now();
-    final isOvernight = t.hour >= 20 || t.hour < 7;
+    final isOvernight = t.hour >= 22 || t.hour < 7;
 
     Duration daytimeInterval(double dKm) {
       if (!dKm.isFinite) return const Duration(minutes: 60);
@@ -1514,7 +1514,7 @@ class FriendGroupService extends ChangeNotifier {
     _lastCoarseDistKm = eval.distanceToMapKm;
 
     final inResort = eval.insideResort;
-    final isOvernight = now.hour >= 20 || now.hour < 7;
+    final isOvernight = now.hour >= 22 || now.hour < 7;
 
     if (inResort == null) {
       // Fuera de cualquier mapa 3D: GPS completamente apagado + espera adaptativa según distancia
@@ -1681,7 +1681,7 @@ class FriendGroupService extends ChangeNotifier {
         currentResortId = null;
         currentResortName = null;
         currentPisteOrLift = null;
-        final isNight = now.hour >= 20 || now.hour < 7;
+        final isNight = now.hour >= 22 || now.hour < 7;
         trackingMode = isNight && eval.distanceToMapKm <= 25.0
             ? FriendTrackingMode.sleepingAfterSki
             : FriendTrackingMode.sleepingOutsideResorts;
@@ -1720,8 +1720,7 @@ class FriendGroupService extends ChangeNotifier {
         stillMins = 0;
       } else {
         stillMins = _stationarySince != null ? now.difference(_stationarySince!).inMinutes : 0;
-        final isAfterLiftsClose =
-            (now.hour == 17 && now.minute >= 30) || now.hour >= 18 || now.hour < 7;
+        final isAfterLiftsClose = now.hour >= 19 || now.hour < 7;
         if (isAfterLiftsClose && stillMins >= _afterSkiStationaryMinutes) {
           currentResortId = null;
           currentResortName = null;
@@ -2153,7 +2152,9 @@ class FriendGroupService extends ChangeNotifier {
             return;
           }
         }
-        unawaited(evaluateResortPresence(requestPermissionIfNeeded: false, forceCheck: false));
+        final shouldForce = _lastCoarseCheckAt == null ||
+            DateTime.now().difference(_lastCoarseCheckAt!) >= const Duration(minutes: 2);
+        unawaited(evaluateResortPresence(requestPermissionIfNeeded: false, forceCheck: shouldForce));
       } else {
         unawaited(_syncNativeBackgroundTracking());
       }
