@@ -2,7 +2,7 @@
   "date": "2026-12-30",
   "targetDate": "2026-12-30",
   "targetDay": "today",
-  "updatedAtUtc": "2026-12-30T06:06:13Z",
+  "updatedAtUtc": "2026-12-30T09:06:43Z",
   "season": "2026-2027",
   "seasonMode": "high",
   "resorts": {
@@ -486,10 +486,11 @@
       "mode": "live_official",
       "season": "2026-2027",
       "seasonMode": "high",
-      "source": "infonieve.es (port-del-comte)",
+      "source": "portdelcomte.net",
       "tiers": {
         "adulto": 45.5,
-        "infantil": 38.5
+        "infantil": 38.5,
+        "veterano": 38.5
       },
       "lastSeasonStandard": {
         "adulto": 45.5,
@@ -536,7 +537,7 @@
       },
       "targetDate": "2026-12-29",
       "updatedDate": "2026-12-29",
-      "consecutiveMisses": 6,
+      "consecutiveMisses": 7,
       "stale": true
     },
     "sierra-bejar": {
@@ -563,10 +564,10 @@
       "seasonMode": "high",
       "source": "sierranevada.es (hoy)",
       "tiers": {
-        "adulto": 66.0
+        "adulto": 64.68
       },
       "lastSeasonStandard": {
-        "adulto": 66.0
+        "adulto": 64.68
       },
       "targetDate": "2026-12-30",
       "updatedDate": "2026-12-30",
@@ -584,9 +585,8 @@
         "adulto": 12.0
       },
       "targetDate": "2026-12-30",
-      "updatedDate": "2026-12-29",
-      "consecutiveMisses": 1,
-      "stale": true
+      "updatedDate": "2026-12-30",
+      "consecutiveMisses": 0
     },
     "tavascan": {
       "mode": "live_official",
@@ -683,7 +683,7 @@
       },
       "targetDate": "2026-12-30",
       "updatedDate": "2026-12-29",
-      "consecutiveMisses": 1,
+      "consecutiveMisses": 2,
       "stale": true
     },
     "valgrande-pajares": {
@@ -702,9 +702,8 @@
         "veterano": 25.0
       },
       "targetDate": "2026-12-30",
-      "updatedDate": "2026-12-29",
-      "consecutiveMisses": 1,
-      "stale": true
+      "updatedDate": "2026-12-30",
+      "consecutiveMisses": 0
     },
     "vall-de-nuria": {
       "mode": "live_official",
@@ -746,7 +745,7 @@
       },
       "targetDate": "2026-12-29",
       "updatedDate": "2026-12-29",
-      "consecutiveMisses": 6,
+      "consecutiveMisses": 7,
       "stale": true
     },
     "vallter-2000": {
