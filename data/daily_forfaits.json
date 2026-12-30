@@ -2,7 +2,7 @@
   "date": "2026-12-30",
   "targetDate": "2026-12-31",
   "targetDay": "tomorrow",
-  "updatedAtUtc": "2026-12-30T17:43:22Z",
+  "updatedAtUtc": "2026-12-30T21:12:08Z",
   "season": "2026-2027",
   "seasonMode": "high",
   "resorts": {
@@ -231,7 +231,7 @@
       "mode": "live_official",
       "season": "2026-2027",
       "seasonMode": "high",
-      "source": "grandvalira.com (hoy)",
+      "source": "grandvalira.com (mañana)",
       "tiers": {
         "adulto": 73.96,
         "júnior": 63.06,
@@ -242,10 +242,9 @@
         "júnior": 63.06,
         "infantil": 48.27
       },
-      "targetDate": "2026-12-30",
+      "targetDate": "2026-12-31",
       "updatedDate": "2026-12-30",
-      "consecutiveMisses": 2,
-      "stale": true
+      "consecutiveMisses": 0
     },
     "guils-fontanera": {
       "mode": "live_official",
@@ -437,7 +436,7 @@
       },
       "targetDate": "2026-12-30",
       "updatedDate": "2026-12-30",
-      "consecutiveMisses": 2,
+      "consecutiveMisses": 3,
       "stale": true
     },
     "pal-arinsal": {
@@ -457,7 +456,7 @@
       },
       "targetDate": "2026-12-30",
       "updatedDate": "2026-12-30",
-      "consecutiveMisses": 2,
+      "consecutiveMisses": 3,
       "stale": true
     },
     "port-aine": {
