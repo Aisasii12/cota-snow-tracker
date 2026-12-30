@@ -20,12 +20,22 @@
       "iconURL": "https://raw.githubusercontent.com/Aisasii12/cota-snow-tracker/main/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png",
       "tintColor": "#18181B",
       "category": "weather",
-      "version": "1.4.16",
-      "versionDate": "2026-12-27T15:13:49Z",
-      "versionDescription": "Nueva versión de **COTA** (España y Andorra).\n\n- **Android:** instala o actualiza con 1 toque desde la propia app o descarga el `.apk`.\n- **iPhone (iOS):** actualiza con 1 toque desde la app (SideStore / AltStore) o añade la fuente automática una sola vez:\n  - Fuente SideStore / AltStore: `https://raw.githubusercontent.com/Aisasii12/cota-snow-tracker/main/docs/altstore-source.json`\n  - O descarga directamente el archivo `.ipa` adjunto.",
-      "downloadURL": "https://github.com/Aisasii12/cota-snow-tracker/releases/download/v1.4.16/cota-ios-v1.4.16.ipa",
-      "size": 9351885,
+      "version": "1.4.17",
+      "versionDate": "2026-12-30T20:49:13Z",
+      "versionDescription": "Nueva versión **COTA v1.4.17** (España y Andorra):\n\n- **Ubicación de amigos en tiempo real en iPhone (sin abrir la app):** corregido el seguimiento en segundo plano dentro del perímetro de la estación (detección de zona de aproximación, estado inicial de geofence con didDetermineState, latidos continuos sin suspensión en colas/cafetería y despertar al salir del hotel). Recuerda tener activado *Ajustes → COTA → Ubicación → Siempre* y *Ubicación exacta*.\n- **Previsión 24 h sin niebla falsa:** filtradas las falsas alertas de niebla por inversión térmica en valle comprobando humedad relativa y nubosidad baja real en cotas de esquí.\n- **Sincronización y recuperación desde LOCAL:** reintento automático rápido tras cortes de cobertura, protección contra bloqueos en refresco y botón LOCAL · REINTENTAR pulsable en portada.\n- **Mapa 3D sin saltos en servicios (POIs):** migrados los marcadores de servicios a capas WebGL sobre el relieve real esperando a la carga inicial del DEM para que aparezcan en su posición exacta desde el primer instante.\n\n- **Android:** actualiza con 1 toque desde la propia app o descarga cota-android-v1.4.17.apk.\n- **iPhone (iOS):** actualiza con 1 toque desde la app (SideStore / AltStore) o descarga cota-ios-v1.4.17.ipa.\n  - Fuente SideStore / AltStore: `https://raw.githubusercontent.com/Aisasii12/cota-snow-tracker/main/docs/altstore-source.json`",
+      "downloadURL": "https://github.com/Aisasii12/cota-snow-tracker/releases/download/v1.4.17/cota-ios-v1.4.17.ipa",
+      "size": 9360628,
       "versions": [
+        {
+          "version": "1.4.17",
+          "buildVersion": "38",
+          "date": "2026-12-30T20:49:13Z",
+          "localizedDescription": "Nueva versión **COTA v1.4.17** (España y Andorra):\n\n- **Ubicación de amigos en tiempo real en iPhone (sin abrir la app):** corregido el seguimiento en segundo plano dentro del perímetro de la estación (detección de zona de aproximación, estado inicial de geofence con didDetermineState, latidos continuos sin suspensión en colas/cafetería y despertar al salir del hotel). Recuerda tener activado *Ajustes → COTA → Ubicación → Siempre* y *Ubicación exacta*.\n- **Previsión 24 h sin niebla falsa:** filtradas las falsas alertas de niebla por inversión térmica en valle comprobando humedad relativa y nubosidad baja real en cotas de esquí.\n- **Sincronización y recuperación desde LOCAL:** reintento automático rápido tras cortes de cobertura, protección contra bloqueos en refresco y botón LOCAL · REINTENTAR pulsable en portada.\n- **Mapa 3D sin saltos en servicios (POIs):** migrados los marcadores de servicios a capas WebGL sobre el relieve real esperando a la carga inicial del DEM para que aparezcan en su posición exacta desde el primer instante.\n\n- **Android:** actualiza con 1 toque desde la propia app o descarga cota-android-v1.4.17.apk.\n- **iPhone (iOS):** actualiza con 1 toque desde la app (SideStore / AltStore) o descarga cota-ios-v1.4.17.ipa.\n  - Fuente SideStore / AltStore: `https://raw.githubusercontent.com/Aisasii12/cota-snow-tracker/main/docs/altstore-source.json`",
+          "downloadURL": "https://github.com/Aisasii12/cota-snow-tracker/releases/download/v1.4.17/cota-ios-v1.4.17.ipa",
+          "size": 9360628,
+          "minOSVersion": "15.0",
+          "sha256": "2bfad001e8b1f1ec978345026dca57c643de9b7290c87cf23340e8496e326063"
+        },
         {
           "version": "1.4.16",
           "buildVersion": "37",
@@ -67,10 +77,10 @@
   ],
   "news": [
     {
-      "title": "COTA v1.4.16 disponible",
-      "identifier": "cota-release-1.4.16",
-      "caption": "Nueva versión de **COTA** (España y Andorra).",
-      "date": "2026-12-27T15:13:49Z",
+      "title": "COTA v1.4.17 disponible",
+      "identifier": "cota-release-1.4.17",
+      "caption": "Nueva versión **COTA v1.4.17** (España y Andorra):",
+      "date": "2026-12-30T20:49:13Z",
       "tintColor": "#18181B",
       "appID": "com.cota.snow.cotaSnow",
       "notify": false
