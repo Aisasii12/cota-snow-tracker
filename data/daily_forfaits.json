@@ -2,7 +2,7 @@
   "date": "2026-12-30",
   "targetDate": "2026-12-31",
   "targetDay": "tomorrow",
-  "updatedAtUtc": "2026-12-30T17:04:30Z",
+  "updatedAtUtc": "2026-12-30T17:43:22Z",
   "season": "2026-2027",
   "seasonMode": "high",
   "resorts": {
@@ -244,7 +244,7 @@
       },
       "targetDate": "2026-12-30",
       "updatedDate": "2026-12-30",
-      "consecutiveMisses": 1,
+      "consecutiveMisses": 2,
       "stale": true
     },
     "guils-fontanera": {
@@ -437,7 +437,7 @@
       },
       "targetDate": "2026-12-30",
       "updatedDate": "2026-12-30",
-      "consecutiveMisses": 1,
+      "consecutiveMisses": 2,
       "stale": true
     },
     "pal-arinsal": {
@@ -457,7 +457,7 @@
       },
       "targetDate": "2026-12-30",
       "updatedDate": "2026-12-30",
-      "consecutiveMisses": 1,
+      "consecutiveMisses": 2,
       "stale": true
     },
     "port-aine": {
