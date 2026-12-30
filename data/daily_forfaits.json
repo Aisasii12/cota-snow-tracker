@@ -2,7 +2,7 @@
   "date": "2026-12-30",
   "targetDate": "2026-12-30",
   "targetDay": "today",
-  "updatedAtUtc": "2026-12-30T09:06:43Z",
+  "updatedAtUtc": "2026-12-30T14:05:07Z",
   "season": "2026-2027",
   "seasonMode": "high",
   "resorts": {
@@ -86,14 +86,14 @@
       "mode": "live_official",
       "season": "2026-2027",
       "seasonMode": "high",
-      "source": "baqueira.es",
+      "source": "infonieve.es (baqueira)",
       "tiers": {
-        "adulto": 70.0,
-        "infantil": 46.5
+        "adulto": 74.0,
+        "infantil": 49.0
       },
       "lastSeasonStandard": {
-        "adulto": 70.0,
-        "infantil": 46.5
+        "adulto": 74.0,
+        "infantil": 49.0
       },
       "targetDate": "2026-12-30",
       "updatedDate": "2026-12-30",
@@ -535,19 +535,19 @@
         "infantil": 26.0,
         "veterano": 26.0
       },
-      "targetDate": "2026-12-29",
-      "updatedDate": "2026-12-29",
-      "consecutiveMisses": 7,
-      "stale": true
+      "targetDate": "2026-12-30",
+      "updatedDate": "2026-12-30",
+      "consecutiveMisses": 0
     },
     "sierra-bejar": {
       "mode": "live_official",
       "season": "2026-2027",
       "seasonMode": "high",
-      "source": "infonieve.es (sierra-bejar)",
+      "source": "sierradebejar-lacovatilla.com",
       "tiers": {
         "adulto": 29.0,
-        "infantil": 20.0
+        "infantil": 20.0,
+        "veterano": 20.0
       },
       "lastSeasonStandard": {
         "adulto": 29.0,
@@ -682,9 +682,8 @@
         "menor": 4.0
       },
       "targetDate": "2026-12-30",
-      "updatedDate": "2026-12-29",
-      "consecutiveMisses": 2,
-      "stale": true
+      "updatedDate": "2026-12-30",
+      "consecutiveMisses": 0
     },
     "valgrande-pajares": {
       "mode": "live_official",
@@ -743,10 +742,9 @@
         "infantil": 16.0,
         "veterano": 16.0
       },
-      "targetDate": "2026-12-29",
-      "updatedDate": "2026-12-29",
-      "consecutiveMisses": 7,
-      "stale": true
+      "targetDate": "2026-12-30",
+      "updatedDate": "2026-12-30",
+      "consecutiveMisses": 0
     },
     "vallter-2000": {
       "mode": "live_official",
