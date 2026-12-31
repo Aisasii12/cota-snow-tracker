@@ -2,7 +2,7 @@
   "date": "2026-12-31",
   "targetDate": "2026-12-31",
   "targetDay": "today",
-  "updatedAtUtc": "2026-12-31T14:05:13Z",
+  "updatedAtUtc": "2026-12-31T14:26:01Z",
   "season": "2026-2027",
   "seasonMode": "high",
   "resorts": {
@@ -436,7 +436,7 @@
       },
       "targetDate": "2026-12-30",
       "updatedDate": "2026-12-30",
-      "consecutiveMisses": 6,
+      "consecutiveMisses": 7,
       "stale": true
     },
     "pal-arinsal": {
@@ -456,7 +456,7 @@
       },
       "targetDate": "2026-12-30",
       "updatedDate": "2026-12-30",
-      "consecutiveMisses": 6,
+      "consecutiveMisses": 7,
       "stale": true
     },
     "port-aine": {
