@@ -1,8 +1,8 @@
 {
-  "date": "2026-12-31",
+  "date": "2027-01-01",
   "targetDate": "2027-01-01",
-  "targetDay": "tomorrow",
-  "updatedAtUtc": "2026-12-31T21:18:50Z",
+  "targetDay": "today",
+  "updatedAtUtc": "2027-01-01T06:04:25Z",
   "season": "2026-2027",
   "seasonMode": "high",
   "resorts": {
@@ -24,7 +24,7 @@
         "mayor +70": 5.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "aransa": {
@@ -43,7 +43,7 @@
         "veterano": 9.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "astun": {
@@ -62,7 +62,7 @@
         "sénior": 46.5
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "balneario-panticosa": {
@@ -79,7 +79,7 @@
         "infantil": 6.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "baqueira-beret": {
@@ -96,7 +96,7 @@
         "infantil": 49.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "boi-taull": {
@@ -121,7 +121,7 @@
         "veterano ii": 7.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "candanchu": {
@@ -140,14 +140,14 @@
         "sénior": 46.5
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "cerler": {
       "mode": "live_official",
       "season": "2026-2027",
       "seasonMode": "high",
-      "source": "aramon.com (mañana)",
+      "source": "aramon.com (hoy)",
       "tiers": {
         "adulto": 62.0,
         "infantil": 49.5,
@@ -161,7 +161,7 @@
         "veterano": 49.5
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "espot-esqui": {
@@ -184,14 +184,14 @@
         "menor": 7.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "formigal-panticosa": {
       "mode": "live_official",
       "season": "2026-2027",
       "seasonMode": "high",
-      "source": "aramon.com (mañana)",
+      "source": "aramon.com (hoy)",
       "tiers": {
         "adulto": 67.0,
         "infantil": 53.5,
@@ -205,7 +205,7 @@
         "veterano": 53.5
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "fuentes-de-invierno": {
@@ -224,14 +224,14 @@
         "veterano": 22.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "grandvalira": {
       "mode": "live_official",
       "season": "2026-2027",
       "seasonMode": "high",
-      "source": "grandvalira.com (mañana)",
+      "source": "grandvalira.com (hoy)",
       "tiers": {
         "adulto": 73.96,
         "júnior": 63.06,
@@ -243,7 +243,7 @@
         "infantil": 48.27
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "guils-fontanera": {
@@ -262,14 +262,14 @@
         "veterano": 9.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "javalambre": {
       "mode": "live_official",
       "season": "2026-2027",
       "seasonMode": "high",
-      "source": "aramon.com (mañana)",
+      "source": "aramon.com (hoy)",
       "tiers": {
         "adulto": 46.5,
         "infantil": 37.0,
@@ -283,7 +283,7 @@
         "veterano": 37.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "la-molina": {
@@ -304,7 +304,7 @@
         "joven": 41.5
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "la-pinilla": {
@@ -321,7 +321,7 @@
         "infantil": 29.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "llanos-del-hospital": {
@@ -338,7 +338,7 @@
         "infantil": 6.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "llessui-lles": {
@@ -357,7 +357,7 @@
         "veterano": 9.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "manzaneda": {
@@ -374,7 +374,7 @@
         "infantil": 23.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "masella": {
@@ -399,7 +399,7 @@
         "veterano ii": 10.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "navafria": {
@@ -416,14 +416,14 @@
         "infantil": 12.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "ordino-arcalis": {
       "mode": "live_official",
       "season": "2026-2027",
       "seasonMode": "high",
-      "source": "ordinoarcalis.com (mañana)",
+      "source": "ordinoarcalis.com (hoy)",
       "tiers": {
         "adulto": 50.0,
         "júnior": 44.0,
@@ -435,14 +435,14 @@
         "infantil": 41.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "pal-arinsal": {
       "mode": "live_official",
       "season": "2026-2027",
       "seasonMode": "high",
-      "source": "palarinsal.com (mañana)",
+      "source": "palarinsal.com (hoy)",
       "tiers": {
         "adulto": 54.0,
         "júnior": 47.5,
@@ -454,7 +454,7 @@
         "infantil": 42.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "port-aine": {
@@ -479,7 +479,7 @@
         "veterano ii": 7.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "port-del-comte": {
@@ -498,7 +498,7 @@
         "veterano": 38.5
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "puerto-navacerrada": {
@@ -517,7 +517,7 @@
         "veterano": 22.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "san-isidro": {
@@ -536,7 +536,7 @@
         "veterano": 26.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "sierra-bejar": {
@@ -555,22 +555,22 @@
         "veterano": 20.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "sierra-nevada": {
       "mode": "live_official",
       "season": "2026-2027",
       "seasonMode": "high",
-      "source": "sierranevada.es (mañana)",
+      "source": "sierranevada.es (hoy)",
       "tiers": {
-        "adulto": 64.68
+        "adulto": 66.0
       },
       "lastSeasonStandard": {
-        "adulto": 64.68
+        "adulto": 66.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "somport-candanchu": {
@@ -585,7 +585,7 @@
         "adulto": 12.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "tavascan": {
@@ -603,7 +603,8 @@
       },
       "targetDate": "2027-01-01",
       "updatedDate": "2026-12-31",
-      "consecutiveMisses": 0
+      "consecutiveMisses": 1,
+      "stale": true
     },
     "tuixent-la-vansa": {
       "mode": "live_official",
@@ -621,14 +622,14 @@
         "veterano": 9.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "valdelinares": {
       "mode": "live_official",
       "season": "2026-2027",
       "seasonMode": "high",
-      "source": "aramon.com (mañana)",
+      "source": "aramon.com (hoy)",
       "tiers": {
         "adulto": 46.5,
         "infantil": 37.0,
@@ -642,7 +643,7 @@
         "veterano": 37.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "valdesqui": {
@@ -661,7 +662,7 @@
         "veterano": 41.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "valdezcaray": {
@@ -682,7 +683,7 @@
         "menor": 4.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "valgrande-pajares": {
@@ -701,7 +702,7 @@
         "veterano": 25.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "vall-de-nuria": {
@@ -724,7 +725,7 @@
         "veterano ii": 7.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "valle-laciana-leitariegos": {
@@ -743,7 +744,7 @@
         "veterano": 16.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     },
     "vallter-2000": {
@@ -768,7 +769,7 @@
         "veterano ii": 7.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
+      "updatedDate": "2027-01-01",
       "consecutiveMisses": 0
     }
   }
