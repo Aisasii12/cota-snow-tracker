@@ -2,7 +2,7 @@
   "date": "2027-01-01",
   "targetDate": "2027-01-02",
   "targetDay": "tomorrow",
-  "updatedAtUtc": "2027-01-01T18:14:03Z",
+  "updatedAtUtc": "2027-01-01T21:41:37Z",
   "season": "2026-2027",
   "seasonMode": "high",
   "resorts": {
@@ -193,7 +193,10 @@
       "seasonMode": "high",
       "source": "aramon.com (mañana)",
       "tiers": {
-        "adulto": 67.0
+        "adulto": 67.0,
+        "infantil": 53.5,
+        "chiquitín": 10.0,
+        "veterano": 53.5
       },
       "lastSeasonStandard": {
         "adulto": 67.0,
