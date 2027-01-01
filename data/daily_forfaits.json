@@ -2,7 +2,7 @@
   "date": "2027-01-01",
   "targetDate": "2027-01-01",
   "targetDay": "today",
-  "updatedAtUtc": "2027-01-01T06:04:25Z",
+  "updatedAtUtc": "2027-01-01T09:03:50Z",
   "season": "2026-2027",
   "seasonMode": "high",
   "resorts": {
@@ -602,9 +602,8 @@
         "infantil": 18.0
       },
       "targetDate": "2027-01-01",
-      "updatedDate": "2026-12-31",
-      "consecutiveMisses": 1,
-      "stale": true
+      "updatedDate": "2027-01-01",
+      "consecutiveMisses": 0
     },
     "tuixent-la-vansa": {
       "mode": "live_official",
