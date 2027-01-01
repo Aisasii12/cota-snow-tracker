@@ -2,7 +2,7 @@
   "date": "2027-01-01",
   "targetDate": "2027-01-01",
   "targetDay": "today",
-  "updatedAtUtc": "2027-01-01T09:03:50Z",
+  "updatedAtUtc": "2027-01-01T14:05:10Z",
   "season": "2026-2027",
   "seasonMode": "high",
   "resorts": {
@@ -564,10 +564,10 @@
       "seasonMode": "high",
       "source": "sierranevada.es (hoy)",
       "tiers": {
-        "adulto": 66.0
+        "adulto": 64.68
       },
       "lastSeasonStandard": {
-        "adulto": 66.0
+        "adulto": 64.68
       },
       "targetDate": "2027-01-01",
       "updatedDate": "2027-01-01",
