@@ -2,7 +2,7 @@
   "date": "2027-01-02",
   "targetDate": "2027-01-03",
   "targetDay": "tomorrow",
-  "updatedAtUtc": "2027-01-02T16:58:19Z",
+  "updatedAtUtc": "2027-01-02T17:03:42Z",
   "season": "2026-2027",
   "seasonMode": "high",
   "resorts": {
@@ -86,14 +86,14 @@
       "mode": "live_official",
       "season": "2026-2027",
       "seasonMode": "high",
-      "source": "baqueira.es",
+      "source": "infonieve.es (baqueira)",
       "tiers": {
-        "adulto": 70.0,
-        "infantil": 46.5
+        "adulto": 74.0,
+        "infantil": 49.0
       },
       "lastSeasonStandard": {
-        "adulto": 70.0,
-        "infantil": 46.5
+        "adulto": 74.0,
+        "infantil": 49.0
       },
       "targetDate": "2027-01-03",
       "updatedDate": "2027-01-02",
@@ -486,10 +486,11 @@
       "mode": "live_official",
       "season": "2026-2027",
       "seasonMode": "high",
-      "source": "infonieve.es (port-del-comte)",
+      "source": "portdelcomte.net",
       "tiers": {
         "adulto": 45.5,
-        "infantil": 38.5
+        "infantil": 38.5,
+        "veterano": 38.5
       },
       "lastSeasonStandard": {
         "adulto": 45.5,
@@ -542,10 +543,11 @@
       "mode": "live_official",
       "season": "2026-2027",
       "seasonMode": "high",
-      "source": "infonieve.es (sierra-bejar)",
+      "source": "sierradebejar-lacovatilla.com",
       "tiers": {
         "adulto": 29.0,
-        "infantil": 20.0
+        "infantil": 20.0,
+        "veterano": 20.0
       },
       "lastSeasonStandard": {
         "adulto": 29.0,
@@ -582,10 +584,9 @@
       "lastSeasonStandard": {
         "adulto": 12.0
       },
-      "targetDate": "2027-01-02",
+      "targetDate": "2027-01-03",
       "updatedDate": "2027-01-02",
-      "consecutiveMisses": 1,
-      "stale": true
+      "consecutiveMisses": 0
     },
     "tavascan": {
       "mode": "live_official",
@@ -680,10 +681,9 @@
         "veterano": 5.5,
         "menor": 4.0
       },
-      "targetDate": "2027-01-02",
+      "targetDate": "2027-01-03",
       "updatedDate": "2027-01-02",
-      "consecutiveMisses": 1,
-      "stale": true
+      "consecutiveMisses": 0
     },
     "valgrande-pajares": {
       "mode": "live_official",
